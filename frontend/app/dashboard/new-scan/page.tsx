@@ -246,12 +246,12 @@ export default function NewScanPage() {
     <div className="max-w-5xl mx-auto">
       <div className="mb-8">
         <div className="flex items-center gap-4">
-          <div className="flex items-center justify-center w-12 h-12 rounded-full bg-purple-100">
-            <Shield className="h-6 w-6 text-purple-600" />
+          <div className="flex items-center justify-center w-12 h-12 rounded-full bg-purple-100 dark:bg-green-900">
+            <Shield className="h-6 w-6 text-purple-600 dark:text-green-400" />
           </div>
           <div>
-            <h1 className="text-3xl font-bold text-slate-900">New Security Scan</h1>
-            <p className="text-slate-600 mt-1">
+            <h1 className="text-3xl font-bold text-slate-900 dark:text-white">New Security Scan</h1>
+            <p className="text-slate-600 dark:text-slate-400 mt-1">
               Configure and launch a comprehensive OWASP security audit
             </p>
           </div>
@@ -271,8 +271,8 @@ export default function NewScanPage() {
                 <div
                   className={`flex items-center justify-center w-10 h-10 rounded-full border-2 transition-colors ${
                     currentStep >= step.num
-                      ? 'border-purple-600 bg-purple-600 text-white'
-                      : 'border-slate-300 bg-white text-slate-400'
+                      ? 'border-purple-600 dark:border-green-500 bg-purple-600 dark:bg-green-600 text-white'
+                      : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-400 dark:text-slate-500'
                   }`}
                 >
                   {currentStep > step.num ? (
@@ -283,7 +283,7 @@ export default function NewScanPage() {
                 </div>
                 <span
                   className={`ml-3 text-sm font-medium ${
-                    currentStep >= step.num ? 'text-slate-900' : 'text-slate-500'
+                    currentStep >= step.num ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   {step.label}
@@ -292,7 +292,7 @@ export default function NewScanPage() {
               {idx < 2 && (
                 <div
                   className={`flex-1 h-0.5 mx-4 transition-colors ${
-                    currentStep > step.num ? 'bg-purple-600' : 'bg-slate-200'
+                    currentStep > step.num ? 'bg-purple-600 dark:bg-green-500' : 'bg-slate-200 dark:bg-slate-700'
                   }`}
                 />
               )}
@@ -303,9 +303,9 @@ export default function NewScanPage() {
 
       <form onSubmit={handleSubmit}>
         {error && (
-          <Card className="mb-6 border-red-200 bg-red-50">
+          <Card className="mb-6 border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20">
             <CardContent className="pt-6">
-              <p className="text-red-800">{error}</p>
+              <p className="text-red-800 dark:text-red-300">{error}</p>
             </CardContent>
           </Card>
         )}
@@ -315,7 +315,7 @@ export default function NewScanPage() {
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <Globe className="h-5 w-5 text-purple-600" />
+                <Globe className="h-5 w-5 text-purple-600 dark:text-green-500" />
                 Target Configuration
               </CardTitle>
               <CardDescription>
@@ -328,7 +328,7 @@ export default function NewScanPage() {
                 <Label className="text-base font-semibold">Target Selection</Label>
                 
                 {/* Mode Toggle */}
-                <div className="flex rounded-lg border-2 border-slate-200 p-1 bg-slate-50">
+                <div className="flex rounded-lg border-2 border-slate-200 dark:border-slate-700 p-1 bg-slate-50 dark:bg-slate-800">
                   <button
                     type="button"
                     onClick={() => {
@@ -339,8 +339,8 @@ export default function NewScanPage() {
                     }}
                     className={`flex-1 py-2 px-4 rounded-md text-sm font-medium transition-all flex items-center justify-center gap-2 ${
                       inputMode === 'select'
-                        ? 'bg-white text-purple-700 shadow-sm border border-purple-200'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white dark:bg-slate-700 text-purple-700 dark:text-green-400 shadow-sm border border-purple-200 dark:border-green-600'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                   >
                     <Bookmark className="h-4 w-4" />
@@ -355,8 +355,8 @@ export default function NewScanPage() {
                     }}
                     className={`flex-1 py-2 px-4 rounded-md text-sm font-medium transition-all flex items-center justify-center gap-2 ${
                       inputMode === 'custom'
-                        ? 'bg-white text-purple-700 shadow-sm border border-purple-200'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white dark:bg-slate-700 text-purple-700 dark:text-green-400 shadow-sm border border-purple-200 dark:border-green-600'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                   >
                     <Globe className="h-4 w-4" />
@@ -368,13 +368,13 @@ export default function NewScanPage() {
                 {inputMode === 'select' && (
                   <div className="space-y-3">
                     {loadingEndpoints ? (
-                      <div className="p-4 border-2 border-dashed border-slate-200 rounded-lg text-center text-slate-500">
+                      <div className="p-4 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-lg text-center text-slate-500 dark:text-slate-400">
                         Loading endpoints...
                       </div>
                     ) : endpoints.length === 0 ? (
-                      <div className="p-6 border-2 border-dashed border-slate-200 rounded-lg text-center">
-                        <Bookmark className="h-8 w-8 text-slate-400 mx-auto mb-2" />
-                        <p className="text-slate-600 mb-3">No saved endpoints yet</p>
+                      <div className="p-6 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-lg text-center">
+                        <Bookmark className="h-8 w-8 text-slate-400 dark:text-slate-500 mx-auto mb-2" />
+                        <p className="text-slate-600 dark:text-slate-400 mb-3">No saved endpoints yet</p>
                         <Button 
                           variant="outline" 
                           size="sm"
@@ -391,46 +391,46 @@ export default function NewScanPage() {
                           onClick={() => setShowEndpointDropdown(!showEndpointDropdown)}
                           className={`w-full p-4 text-left border-2 rounded-lg transition-all flex items-center justify-between ${
                             selectedEndpoint
-                              ? 'border-purple-600 bg-purple-50'
-                              : 'border-slate-200 hover:border-purple-300'
+                              ? 'border-purple-600 dark:border-green-500 bg-purple-50 dark:bg-green-900/20'
+                              : 'border-slate-200 dark:border-slate-700 hover:border-purple-300 dark:hover:border-green-600'
                           }`}
                         >
                           <div className="flex-1">
                             {selectedEndpoint ? (
                               <>
-                                <div className="font-semibold text-slate-900">
+                                <div className="font-semibold text-slate-900 dark:text-white">
                                   {endpoints.find(e => e.id === selectedEndpoint)?.name}
                                 </div>
-                                <div className="text-sm text-slate-500 truncate">
+                                <div className="text-sm text-slate-500 dark:text-slate-400 truncate">
                                   {endpoints.find(e => e.id === selectedEndpoint)?.url}
                                 </div>
                               </>
                             ) : (
-                              <span className="text-slate-500">Select an endpoint to scan...</span>
+                              <span className="text-slate-500 dark:text-slate-400">Select an endpoint to scan...</span>
                             )}
                           </div>
-                          <ChevronDown className={`h-5 w-5 text-slate-400 transition-transform ${showEndpointDropdown ? 'rotate-180' : ''}`} />
+                          <ChevronDown className={`h-5 w-5 text-slate-400 dark:text-slate-500 transition-transform ${showEndpointDropdown ? 'rotate-180' : ''}`} />
                         </button>
                         
                         {showEndpointDropdown && (
-                          <div className="absolute z-20 w-full mt-2 bg-white border-2 border-slate-200 rounded-lg shadow-xl max-h-72 overflow-y-auto">
+                          <div className="absolute z-20 w-full mt-2 bg-white dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 rounded-lg shadow-xl max-h-72 overflow-y-auto">
                             {endpoints.map((endpoint) => (
                               <button
                                 key={endpoint.id}
                                 type="button"
                                 onClick={() => handleSelectEndpoint(endpoint)}
-                                className={`w-full p-4 text-left hover:bg-purple-50 border-b border-slate-100 last:border-b-0 ${
-                                  selectedEndpoint === endpoint.id ? 'bg-purple-50' : ''
+                                className={`w-full p-4 text-left hover:bg-purple-50 dark:hover:bg-green-900/20 border-b border-slate-100 dark:border-slate-700 last:border-b-0 ${
+                                  selectedEndpoint === endpoint.id ? 'bg-purple-50 dark:bg-green-900/20' : ''
                                 }`}
                               >
                                 <div className="flex items-center gap-3">
-                                  <div className={`w-2 h-2 rounded-full ${selectedEndpoint === endpoint.id ? 'bg-purple-600' : 'bg-slate-300'}`} />
+                                  <div className={`w-2 h-2 rounded-full ${selectedEndpoint === endpoint.id ? 'bg-purple-600 dark:bg-green-500' : 'bg-slate-300 dark:bg-slate-600'}`} />
                                   <div className="flex-1">
-                                    <div className="font-medium text-slate-900">{endpoint.name}</div>
-                                    <div className="text-sm text-slate-500 truncate">{endpoint.url}</div>
+                                    <div className="font-medium text-slate-900 dark:text-white">{endpoint.name}</div>
+                                    <div className="text-sm text-slate-500 dark:text-slate-400 truncate">{endpoint.url}</div>
                                   </div>
                                   {selectedEndpoint === endpoint.id && (
-                                    <CheckCircle2 className="h-5 w-5 text-purple-600" />
+                                    <CheckCircle2 className="h-5 w-5 text-purple-600 dark:text-green-500" />
                                   )}
                                 </div>
                               </button>
@@ -441,7 +441,7 @@ export default function NewScanPage() {
                                 setShowEndpointDropdown(false)
                                 setShowAddEndpointModal(true)
                               }}
-                              className="block w-full p-4 text-left text-purple-600 hover:bg-purple-50 border-t-2 border-slate-100"
+                              className="block w-full p-4 text-left text-purple-600 dark:text-green-400 hover:bg-purple-50 dark:hover:bg-green-900/20 border-t-2 border-slate-100 dark:border-slate-700"
                             >
                               <div className="flex items-center gap-2">
                                 <Plus className="h-4 w-4" />
@@ -468,7 +468,7 @@ export default function NewScanPage() {
                       disabled={isLoading}
                       className="text-lg h-14"
                     />
-                    <p className="text-sm text-slate-500">
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
                       Enter any URL, IP address, or domain to scan
                     </p>
                   </div>
@@ -481,17 +481,17 @@ export default function NewScanPage() {
                   <Label htmlFor="tags" className="text-base font-semibold">
                     Tags (optional)
                   </Label>
-                  <div className="flex flex-wrap gap-2 p-3 min-h-[52px] border-2 border-slate-200 rounded-lg focus-within:border-purple-500 focus-within:ring-1 focus-within:ring-purple-500 bg-white">
+                  <div className="flex flex-wrap gap-2 p-3 min-h-[52px] border-2 border-slate-200 dark:border-slate-700 rounded-lg focus-within:border-purple-500 dark:focus-within:border-green-500 focus-within:ring-1 focus-within:ring-purple-500 dark:focus-within:ring-green-500 bg-white dark:bg-slate-800">
                     {tags.map((tag, index) => (
                       <span
                         key={index}
-                        className="inline-flex items-center gap-1 px-3 py-1 bg-purple-100 text-purple-700 rounded-full text-sm font-medium"
+                        className="inline-flex items-center gap-1 px-3 py-1 bg-purple-100 dark:bg-green-900 text-purple-700 dark:text-green-300 rounded-full text-sm font-medium"
                       >
                         {tag}
                         <button
                           type="button"
                           onClick={() => setTags(tags.filter((_, i) => i !== index))}
-                          className="hover:bg-purple-200 rounded-full p-0.5 transition-colors"
+                          className="hover:bg-purple-200 dark:hover:bg-green-800 rounded-full p-0.5 transition-colors"
                         >
                           <X className="h-3 w-3" />
                         </button>
@@ -516,10 +516,10 @@ export default function NewScanPage() {
                         }
                       }}
                       disabled={isLoading}
-                      className="flex-1 min-w-[120px] outline-none bg-transparent text-sm"
+                      className="flex-1 min-w-[120px] outline-none bg-transparent text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500"
                     />
                   </div>
-                  <p className="text-sm text-slate-500">
+                  <p className="text-sm text-slate-500 dark:text-slate-400">
                     Press Enter to add a tag, Backspace to remove the last one
                   </p>
                 </div>
@@ -529,7 +529,7 @@ export default function NewScanPage() {
                 <Button
                   type="button"
                   onClick={() => setCurrentStep(2)}
-                  className="bg-purple-600 hover:bg-purple-700"
+                  className="bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700"
                   disabled={!formData.target}
                 >
                   Next: Options
@@ -546,7 +546,7 @@ export default function NewScanPage() {
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
-                  <Database className="h-5 w-5 text-purple-600" />
+                  <Database className="h-5 w-5 text-purple-600 dark:text-green-500" />
                   Database Type (Optional)
                 </CardTitle>
                 <CardDescription>
@@ -560,8 +560,8 @@ export default function NewScanPage() {
                     onClick={() => setFormData({ ...formData, database: '' })}
                     className={`p-3 rounded-lg border-2 text-sm font-medium transition-all ${
                       formData.database === ''
-                        ? 'border-purple-600 bg-purple-50 text-purple-700'
-                        : 'border-slate-200 text-slate-700 hover:border-slate-300'
+                        ? 'border-purple-600 dark:border-green-500 bg-purple-50 dark:bg-green-900/20 text-purple-700 dark:text-green-400'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600'
                     }`}
                   >
                     Auto-detect
@@ -575,14 +575,14 @@ export default function NewScanPage() {
                         onClick={() => setFormData({ ...formData, database: db.id })}
                         className={`p-3 rounded-lg border-2 text-sm font-medium transition-all ${
                           isSelected
-                            ? 'border-purple-600 bg-purple-50 text-purple-700'
-                            : 'border-slate-200 text-slate-700 hover:border-slate-300'
+                            ? 'border-purple-600 dark:border-green-500 bg-purple-50 dark:bg-green-900/20 text-purple-700 dark:text-green-400'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600'
                         }`}
                       >
                         {db.name}
                       </button>
                     )
-                  })}
+                  })}>
                 </div>
               </CardContent>
             </Card>
@@ -591,7 +591,7 @@ export default function NewScanPage() {
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
-                  <Sparkles className="h-5 w-5 text-purple-600" />
+                  <Sparkles className="h-5 w-5 text-purple-600 dark:text-green-500" />
                   AI-Powered Analysis
                 </CardTitle>
                 <CardDescription>
@@ -600,15 +600,15 @@ export default function NewScanPage() {
               </CardHeader>
               <CardContent className="space-y-6">
                 {/* AI Toggle */}
-                <div className="flex items-start justify-between p-4 bg-gradient-to-r from-purple-50 to-pink-50 rounded-lg border border-purple-200">
+                <div className="flex items-start justify-between p-4 bg-gradient-to-r from-purple-50 to-pink-50 dark:from-green-900/20 dark:to-emerald-900/20 rounded-lg border border-purple-200 dark:border-green-700">
                   <div className="space-y-1 flex-1">
                     <div className="flex items-center gap-2">
-                      <Zap className="h-5 w-5 text-purple-600" />
+                      <Zap className="h-5 w-5 text-purple-600 dark:text-green-400" />
                       <Label htmlFor="useAI" className="text-base font-semibold">
                         Enable AI Analysis
                       </Label>
                     </div>
-                    <p className="text-sm text-slate-600">
+                    <p className="text-sm text-slate-600 dark:text-slate-400">
                       Use AI to enhance vulnerability detection, provide intelligent recommendations,
                       and prioritize remediation efforts
                     </p>
@@ -631,7 +631,7 @@ export default function NewScanPage() {
 
               {/* AI Configuration */}
               {formData.useAI && (
-                <div className="space-y-6 p-6 bg-white border-2 border-purple-200 rounded-lg">
+                <div className="space-y-6 p-6 bg-white dark:bg-slate-800 border-2 border-purple-200 dark:border-green-700 rounded-lg">
                   <div className="space-y-4">
                     <Label className="text-base font-semibold">AI Provider</Label>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -650,12 +650,12 @@ export default function NewScanPage() {
                             }
                             className={`p-4 rounded-lg border-2 text-left transition-all ${
                               isSelected
-                                ? 'border-purple-600 bg-purple-50'
-                                : 'border-slate-200 hover:border-slate-300'
+                                ? 'border-purple-600 dark:border-green-500 bg-purple-50 dark:bg-green-900/20'
+                                : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
                             }`}
                           >
-                            <h4 className="font-semibold text-slate-900">{provider.name}</h4>
-                            <p className="text-xs text-slate-600 mt-1">{provider.description}</p>
+                            <h4 className="font-semibold text-slate-900 dark:text-white">{provider.name}</h4>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{provider.description}</p>
                           </button>
                         )
                       })}
@@ -676,21 +676,21 @@ export default function NewScanPage() {
                               onClick={() => setFormData({ ...formData, aiModel: model.id })}
                               className={`p-4 rounded-lg border-2 text-left transition-all ${
                                 isSelected
-                                  ? 'border-purple-600 bg-purple-50'
-                                  : 'border-slate-200 hover:border-slate-300'
+                                  ? 'border-purple-600 dark:border-green-500 bg-purple-50 dark:bg-green-900/20'
+                                  : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
                               }`}
                             >
                               <div className="flex items-center justify-between">
                                 <div>
-                                  <h4 className="font-semibold text-slate-900">{model.name}</h4>
+                                  <h4 className="font-semibold text-slate-900 dark:text-white">{model.name}</h4>
                                   {model.description && (
-                                    <p className="text-sm text-slate-600 mt-1">
+                                    <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
                                       {model.description}
                                     </p>
                                   )}
                                 </div>
                                 {model.recommended && (
-                                  <span className="px-2 py-1 text-xs font-medium bg-green-100 text-green-800 rounded-full">
+                                  <span className="px-2 py-1 text-xs font-medium bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-300 rounded-full">
                                     Recommended
                                   </span>
                                 )}
@@ -718,7 +718,7 @@ export default function NewScanPage() {
             </Button>
             <Button
               type="submit"
-              className="bg-purple-600 hover:bg-purple-700 px-8"
+              className="bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700 px-8"
               size="lg"
               disabled={isLoading || (formData.useAI && (!formData.aiProvider || !formData.aiModel))}
             >
@@ -744,7 +744,7 @@ export default function NewScanPage() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Plus className="h-5 w-5 text-purple-600" />
+              <Plus className="h-5 w-5 text-purple-600 dark:text-green-500" />
               Add New Endpoint
             </DialogTitle>
             <DialogDescription>
@@ -776,7 +776,7 @@ export default function NewScanPage() {
                 className={newEndpoint.url && !isValidUrl(newEndpoint.url) ? 'border-red-500 focus-visible:ring-red-500' : ''}
               />
               {newEndpoint.url && !isValidUrl(newEndpoint.url) && (
-                <p className="text-sm text-red-500">
+                <p className="text-sm text-red-500 dark:text-red-400">
                   Please enter a valid URL (must start with http:// or https://)
                 </p>
               )}
@@ -792,7 +792,7 @@ export default function NewScanPage() {
               </Button>
               <Button 
                 type="submit" 
-                className="bg-purple-600 hover:bg-purple-700"
+                className="bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700"
                 disabled={addingEndpoint || !newEndpoint.name || !newEndpoint.url || !isValidUrl(newEndpoint.url)}
               >
                 {addingEndpoint ? (
