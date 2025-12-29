@@ -319,274 +319,100 @@ curl -X POST http://localhost:8000/scans \
 
 ### Requirements
 
-**Minimum**:
-- Docker 20.10+ and Docker Compose 2.0+
-- OR Python 3.11+ with pip
-- 4 GB RAM
+**System**:
+- Ubuntu 22.04 LTS / Debian 11+ / macOS
+- 4 GB RAM (8 GB recommended)
 - 20 GB disk space
 
-**Recommended**:
-- Docker 24.0+
-- 8 GB RAM
-- 50 GB SSD
-- Ubuntu 22.04 LTS or macOS
+**Software**:
+- Node.js 20+
+- Python 3.11+
+- MySQL 8.0+
+- Redis 6.0+
 
-### Option 1: Ubuntu/Debian Installation (Recommended for Production)
+### Step-by-Step Installation
 
 ```bash
-# ============================================
-# STEP 1: System Update & Prerequisites
-# ============================================
-sudo apt update && sudo apt upgrade -y
-sudo apt install -y curl git build-essential
+# 1. Install dependencies
+sudo apt update
+sudo apt install -y curl git mysql-server redis-server python3-pip
 
-# ============================================
-# STEP 2: Install Node.js 20 (for Frontend)
-# ============================================
+# Install Node.js 20
 curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
 sudo apt install -y nodejs
-node --version  # Should be v20.x
 
-# ============================================
-# STEP 3: Install Python 3.11+ (for Backend)
-# ============================================
-sudo apt install -y python3 python3-pip python3-venv
-python3 --version  # Should be 3.11+
+# Install security tools (nmap, nikto, sqlmap, etc.)
+sudo apt install -y nmap nikto sqlmap dirb gobuster wpscan whatweb wafw00f wapiti
 
-# ============================================
-# STEP 4: Install PostgreSQL 15
-# ============================================
-sudo apt install -y postgresql postgresql-contrib
-sudo systemctl start postgresql
-sudo systemctl enable postgresql
-
-# Create database and user
-sudo -u postgres psql << EOF
-CREATE DATABASE owaspauditor;
-CREATE USER owaspauditor WITH PASSWORD 'change_this_password';
-GRANT ALL PRIVILEGES ON DATABASE owaspauditor TO owaspauditor;
-\q
-EOF
-
-# ============================================
-# STEP 5: Install Redis (for Celery)
-# ============================================
-sudo apt install -y redis-server
-sudo systemctl start redis
-sudo systemctl enable redis
-
-# ============================================
-# STEP 6: Install Security Tools
-# ============================================
-sudo apt install -y nmap nikto sqlmap dirb gobuster wpscan whatweb \
-  wafw00f wapiti commix testssl.sh
-
-# Install ProjectDiscovery tools (Nuclei, subfinder, httpx)
+# Install Nuclei and other ProjectDiscovery tools
 sudo apt install -y golang-go
-export GOPATH=$HOME/go
-export PATH=$PATH:$GOPATH/bin
-
 go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
 go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
 go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest
 
-# Add Go binaries to PATH permanently
+# Add Go binaries to PATH
 echo 'export PATH=$PATH:$HOME/go/bin' >> ~/.bashrc
 source ~/.bashrc
 
-# Update Nuclei templates
-nuclei -update-templates
-
-# ============================================
-# STEP 7: Clone Repository
-# ============================================
-cd ~
+# 2. Clone repository
 git clone https://github.com/saun1790/OpenPenTest.git
 cd OpenPenTest
 
-# ============================================
-# STEP 8: Configure Environment
-# ============================================
-cp .env.example .env
-nano .env  # Edit configuration
-
-# IMPORTANT: Update these values in .env:
-# - DB_PASSWORD=your_secure_password
-# - SECRET_KEY=$(openssl rand -hex 32)
-# - NEXTAUTH_SECRET=$(openssl rand -hex 32)
-# - NEXTAUTH_URL=http://your-server-ip:3000
-# - Add your AI API keys if needed
-
-# ============================================
-# STEP 9: Setup Backend
-# ============================================
+# 3. Install backend dependencies
 cd backend
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 
-# Run database migrations (if using Prisma)
-# npx prisma migrate deploy
-
-# ============================================
-# STEP 10: Setup Frontend
-# ============================================
+# 4. Install frontend dependencies
 cd ../frontend
 npm install
-npm run build  # Build for production
 
-# ============================================
-# STEP 11: Setup Systemd Services
-# ============================================
+# 5. Start MySQL and Redis
+sudo systemctl start mysql redis-server
+sudo systemctl enable mysql redis-server
 
-# Backend API Service
-sudo tee /etc/systemd/system/opt-backend.service > /dev/null << EOF
-[Unit]
-Description=OPT Backend API
-After=network.target postgresql.service redis.service
+# 6. Start the application
+cd ../backend
+source venv/bin/activate
+uvicorn api_server:app --host 0.0.0.0 --port 8000 &
+celery -A celery_app worker --loglevel=info &
 
-[Service]
-Type=simple
-User=$USER
-WorkingDirectory=$HOME/OpenPenTest/backend
-Environment="PATH=$HOME/OpenPenTest/backend/venv/bin:/usr/local/bin:/usr/bin:/bin"
-ExecStart=$HOME/OpenPenTest/backend/venv/bin/uvicorn api_server:app --host 0.0.0.0 --port 8000 --workers 4
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-# Celery Worker Service
-sudo tee /etc/systemd/system/opt-celery.service > /dev/null << EOF
-[Unit]
-Description=OPT Celery Worker
-After=network.target redis.service
-
-[Service]
-Type=simple
-User=$USER
-WorkingDirectory=$HOME/OpenPenTest/backend
-Environment="PATH=$HOME/OpenPenTest/backend/venv/bin:/usr/local/bin:/usr/bin:/bin"
-ExecStart=$HOME/OpenPenTest/backend/venv/bin/celery -A celery_app worker --loglevel=info --concurrency=4
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-# Frontend Service
-sudo tee /etc/systemd/system/opt-frontend.service > /dev/null << EOF
-[Unit]
-Description=OPT Frontend
-After=network.target
-
-[Service]
-Type=simple
-User=$USER
-WorkingDirectory=$HOME/OpenPenTest/frontend
-Environment="PATH=/usr/bin:/bin"
-Environment="NODE_ENV=production"
-ExecStart=/usr/bin/npm start
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-# Enable and start services
-sudo systemctl daemon-reload
-sudo systemctl enable opt-backend opt-celery opt-frontend
-sudo systemctl start opt-backend opt-celery opt-frontend
-
-# Check status
-sudo systemctl status opt-backend
-sudo systemctl status opt-celery
-sudo systemctl status opt-frontend
-
-# ============================================
-# STEP 12: Setup Nginx Reverse Proxy (Optional)
-# ============================================
-sudo apt install -y nginx
-
-sudo tee /etc/nginx/sites-available/opt > /dev/null << EOF
-server {
-    listen 80;
-    server_name your-domain.com;  # Change this
-
-    # Frontend
-    location / {
-        proxy_pass http://localhost:3000;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade \$http_upgrade;
-        proxy_set_header Connection 'upgrade';
-        proxy_set_header Host \$host;
-        proxy_cache_bypass \$http_upgrade;
-    }
-
-    # Backend API
-    location /api {
-        proxy_pass http://localhost:8000;
-        proxy_http_version 1.1;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-    }
-}
-EOF
-
-sudo ln -s /etc/nginx/sites-available/opt /etc/nginx/sites-enabled/
-sudo nginx -t
-sudo systemctl restart nginx
-
-# ============================================
-# STEP 13: Setup Firewall
-# ============================================
-sudo ufw allow 22/tcp   # SSH
-sudo ufw allow 80/tcp   # HTTP
-sudo ufw allow 443/tcp  # HTTPS (if using SSL)
-sudo ufw enable
-
-# ============================================
-# STEP 14: Access Application
-# ============================================
-echo "=========================================="
-echo "Installation complete!"
-echo "=========================================="
-echo "Frontend: http://your-server-ip:3000"
-echo "Backend API: http://your-server-ip:8000"
-echo "API Docs: http://your-server-ip:8000/docs"
-echo "=========================================="
-echo "Default credentials (change these!):"
-echo "Email: admin@example.com"
-echo "Password: admin123"
-echo "=========================================="
+cd ../frontend
+npm run dev
 ```
 
-**Post-Installation**:
-- Change default admin password immediately
-- Configure SSL certificate (Let's Encrypt recommended)
-- Set up regular database backups
-- Configure log rotation
-- Review security settings in .env
+### 🧙‍♂️ First-Time Setup Wizard
 
-### Option 2: Docker Installation (Development)
+When you first access the application at `http://localhost:3000`, you'll be greeted by the **Setup Wizard** that will guide you through:
+
+1. **Database Configuration** - Connect to MySQL and create tables
+2. **Admin User Creation** - Set up your first administrator account
+3. **Security Keys** - Generate secure secret keys automatically
+4. **Tool Verification** - Check that all security tools are installed
+5. **Finish** - Complete setup and start scanning!
+
+**No manual database setup required** - the wizard handles everything!
+
+### Quick Start (Development)
 
 ```bash
-# 1. Install Docker
-curl -fsSL https://get.docker.com | sudo sh
+# Backend
+cd backend
+source venv/bin/activate
+uvicorn api_server:app --reload --host 0.0.0.0 --port 8000
 
-# 2. Install Docker Compose (if not included)
-sudo curl -L "https://github.com/docker/compose/releases/latest/download/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose
-sudo chmod +x /usr/local/bin/docker-compose
+# Celery Worker (new terminal)
+cd backend
+source venv/bin/activate
+celery -A celery_app worker --loglevel=info
 
-# 3. Clone and deploy
-git clone https://github.com/saun1790/OpenPenTest.git
-cd OpenPenTest
-./docker-deploy.sh
+# Frontend (new terminal)
+cd frontend
+npm run dev
 ```
 
-**Note**: Docker configuration needs additional adjustments before production use.
+Access at: `http://localhost:3000`
 
 ---
 
