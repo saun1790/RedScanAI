@@ -34,6 +34,7 @@ try:
     from scanners.advanced_sqlmap import AdvancedSQLMap
     from scanners.openvas_scanner import OpenVASScanner
     from scanners.nuclei_scanner import NucleiScanner
+    from scanners.ssl_certificate_scanner import SSLCertificateScanner
     # New v6.0 scanners
     from scanners.nosql_scanner import NoSQLScanner
     from scanners.xxe_scanner import XXEScanner
@@ -375,6 +376,22 @@ class OWASPAuditor:
                 'Port Scan (common ports only - FAST)',
                 120  # 2 minutes max
             )
+
+        # 1.6 SSL/TLS Certificate Validation
+        if self.target.startswith('https://') or ':443' in self.target:
+            print(f"{Colors.CYAN}[*] Validating SSL/TLS certificate...{Colors.RESET}")
+            try:
+                ssl_scanner = SSLCertificateScanner(self.target, self.output_dir)
+                ssl_vulns = ssl_scanner.scan()
+
+                print(f"{Colors.GREEN}[✓] SSL certificate validation completed - Found {len(ssl_vulns)} issues{Colors.RESET}")
+                phase_results['ssl_certificate'] = {
+                    'success': True,
+                    'vulnerabilities': len(ssl_vulns)
+                }
+            except Exception as e:
+                print(f"{Colors.RED}[!] Error validating SSL certificate: {e}{Colors.RESET}")
+                phase_results['ssl_certificate'] = {'success': False, 'error': str(e)}
 
         self.results['reconnaissance'] = phase_results
         return phase_results
@@ -1397,6 +1414,73 @@ class OWASPAuditor:
                                 emoji = '🔑'
                             elif 'API' in vuln.get('type', ''):
                                 emoji = '🌐'
+
+                            vuln_entry = {
+                                'type': f"Node.js/JS: {vuln.get('type', 'Unknown')}",
+                                'severity': vuln.get('severity', 'MEDIUM'),
+                                'description': vuln.get('description', ''),
+                                'source': 'Node.js/JavaScript Scanner',
+                                'file': nodejs_scan,
+                                'emoji': emoji
+                            }
+
+                            # Add verification if available
+                            if vuln.get('verification'):
+                                vuln_entry['verification'] = vuln['verification']
+                            if vuln.get('url'):
+                                vuln_entry['url'] = vuln['url']
+
+                            vulnerabilities.append(vuln_entry)
+            except Exception as e:
+                print(f"[!] Error extracting Node.js/JavaScript vulnerabilities: {e}")
+
+        # 10. Extract from SSL Certificate Scanner
+        ssl_cert_scan = os.path.join(self.output_dir, 'ssl_certificate_scan.json')
+        if os.path.exists(ssl_cert_scan):
+            try:
+                with open(ssl_cert_scan, 'r') as f:
+                    data = json.load(f)
+                    if data.get('vulnerabilities'):
+                        for vuln in data['vulnerabilities']:
+                            # Add emoji based on type
+                            emoji = '🔒'
+                            if 'Expired' in vuln.get('type', ''):
+                                emoji = '❌'
+                            elif 'Expiring' in vuln.get('type', ''):
+                                emoji = '⏰'
+                            elif 'Self-Signed' in vuln.get('type', ''):
+                                emoji = '⚠️'
+                            elif 'Weak' in vuln.get('type', ''):
+                                emoji = '🔓'
+
+                            vuln_entry = {
+                                'type': vuln.get('type', 'SSL/TLS Issue'),
+                                'severity': vuln.get('severity', 'MEDIUM'),
+                                'description': vuln.get('description', ''),
+                                'source': 'SSL Certificate Scanner',
+                                'file': ssl_cert_scan,
+                                'emoji': emoji
+                            }
+
+                            # Add additional fields if available
+                            if vuln.get('recommendation'):
+                                vuln_entry['recommendation'] = vuln['recommendation']
+                            if vuln.get('testing_command'):
+                                vuln_entry['verification'] = vuln['testing_command']
+                            if vuln.get('url'):
+                                vuln_entry['url'] = vuln['url']
+                            if vuln.get('owasp_category'):
+                                vuln_entry['owasp_category'] = vuln['owasp_category']
+                            if vuln.get('cwe_id'):
+                                vuln_entry['cwe_id'] = vuln['cwe_id']
+                            if vuln.get('impact'):
+                                vuln_entry['impact'] = vuln['impact']
+                            if vuln.get('references'):
+                                vuln_entry['references'] = vuln['references']
+
+                            vulnerabilities.append(vuln_entry)
+            except Exception as e:
+                print(f"[!] Error extracting SSL certificate vulnerabilities: {e}")
 
                             vuln_entry = {
                                 'type': f"JavaScript: {vuln.get('type', 'Unknown')}",
