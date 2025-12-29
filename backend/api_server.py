@@ -46,7 +46,9 @@ API_DESCRIPTION = "REST API for comprehensive web security auditing with AI anal
 
 # Get configuration from environment
 ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
-SCAN_RESULTS_DIR = Path(os.getenv("SCAN_RESULTS_DIR", "./scans"))
+# Use absolute path based on the location of this file
+BACKEND_DIR = Path(__file__).parent.absolute()
+SCAN_RESULTS_DIR = Path(os.getenv("SCAN_RESULTS_DIR", str(BACKEND_DIR / "scans")))
 MAX_CONCURRENT_SCANS = int(os.getenv("MAX_CONCURRENT_SCANS", "3"))
 
 # Create scan results directory
@@ -413,7 +415,12 @@ async def get_scan_results(scan_id: str, db: Session = Depends(get_db)):
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Scan is {current_status}. Results only available for completed scans."
             )
-        output_dir = Path(scan.outputDir) if scan.outputDir else SCAN_RESULTS_DIR / (scan.backendScanId or scan.id)
+        # Handle relative paths by prepending BACKEND_DIR
+        if scan.outputDir:
+            output_path = Path(scan.outputDir)
+            output_dir = output_path if output_path.is_absolute() else BACKEND_DIR / output_path
+        else:
+            output_dir = SCAN_RESULTS_DIR / (scan.backendScanId or scan.id)
     else:
         # Scan not in database, try to find it on disk (old scans)
         output_dir = SCAN_RESULTS_DIR / scan_id
@@ -446,18 +453,21 @@ async def get_scan_results(scan_id: str, db: Session = Depends(get_db)):
         "ai_analysis": None
     }
 
-    # Load AI analysis if available
-    ai_file = output_dir / "ai_vulnerability_analysis.json"
-    if ai_file.exists():
-        try:
-            with open(ai_file, 'r') as f:
-                ai_data = json.load(f)
-                results["ai_analysis"] = ai_data
-                # Also enhance vulnerabilities from AI analysis
-                if "vulnerabilities" in ai_data:
-                    results["vulnerabilities"].extend(ai_data["vulnerabilities"])
-        except:
-            pass
+    # Load AI analysis if available (check both old and new file names)
+    ai_files = [
+        output_dir / "ai_analysis.json",  # New enhanced AI analyzer
+        output_dir / "ai_vulnerability_analysis.json"  # Legacy analyzer
+    ]
+    for ai_file in ai_files:
+        if ai_file.exists():
+            try:
+                with open(ai_file, 'r') as f:
+                    ai_data = json.load(f)
+                    results["ai_analysis"] = ai_data
+                    results["ai_analysis_available"] = True
+                    break  # Use first found
+            except:
+                pass
 
     # Load vulnerability files
     json_files = list(output_dir.glob("*.json"))
@@ -573,8 +583,12 @@ async def delete_scan(scan_id: str, db: Session = Depends(get_db)):
             detail="Cannot delete a running scan. Cancel it first."
         )
 
-    # Delete output directory
-    output_dir = Path(scan.outputDir) if scan.outputDir else SCAN_RESULTS_DIR / (scan.backendScanId or scan.id)
+    # Delete output directory (handle relative paths)
+    if scan.outputDir:
+        output_path = Path(scan.outputDir)
+        output_dir = output_path if output_path.is_absolute() else BACKEND_DIR / output_path
+    else:
+        output_dir = SCAN_RESULTS_DIR / (scan.backendScanId or scan.id)
     if output_dir.exists():
         import shutil
         shutil.rmtree(output_dir)
@@ -640,7 +654,12 @@ async def download_scan_report(scan_id: str, file_type: str, db: Session = Depen
             detail="Scan must be completed before downloading reports"
         )
 
-    output_dir = Path(scan.outputDir) if scan.outputDir else SCAN_RESULTS_DIR / (scan.backendScanId or scan.id)
+    # Handle relative paths by prepending BACKEND_DIR
+    if scan.outputDir:
+        output_path = Path(scan.outputDir)
+        output_dir = output_path if output_path.is_absolute() else BACKEND_DIR / output_path
+    else:
+        output_dir = SCAN_RESULTS_DIR / (scan.backendScanId or scan.id)
 
     # Map file types to actual files
     file_map = {
@@ -681,7 +700,12 @@ async def export_scan_pdf(scan_id: str, db: Session = Depends(get_db)):
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Scan must be completed before exporting PDF"
             )
-        output_dir = Path(scan.outputDir) if scan.outputDir else SCAN_RESULTS_DIR / (scan.backendScanId or scan.id)
+        # Handle relative paths by prepending BACKEND_DIR
+        if scan.outputDir:
+            output_path = Path(scan.outputDir)
+            output_dir = output_path if output_path.is_absolute() else BACKEND_DIR / output_path
+        else:
+            output_dir = SCAN_RESULTS_DIR / (scan.backendScanId or scan.id)
     else:
         # Scan not in database, try to find it on disk (old scans)
         output_dir = SCAN_RESULTS_DIR / scan_id
@@ -821,6 +845,414 @@ async def get_tools_status():
         "installed": sum(status.values()),
         "missing": len(tools) - sum(status.values())
     }
+
+
+# ============================================================================
+# ENDPOINTS MANAGEMENT API
+# ============================================================================
+
+from database import (
+    Endpoint, ScheduledScan, EndpointType, ScheduledScanStatus,
+    create_endpoint, get_endpoint_by_id, get_endpoints_by_user,
+    update_endpoint, delete_endpoint,
+    create_scheduled_scan, get_scheduled_scan_by_id,
+    get_scheduled_scans_by_user, update_scheduled_scan, cancel_scheduled_scan
+)
+import re
+from datetime import timezone
+
+
+class EndpointRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100, description="Friendly name for the endpoint")
+    url: str = Field(..., description="URL, domain or IP address")
+    targetType: Optional[str] = Field("web", description="Target type: web, api, database")
+    technologies: Optional[List[str]] = Field(default_factory=list, description="Technologies detected")
+    database: Optional[str] = Field(None, description="Database type if known")
+
+
+class EndpointResponse(BaseModel):
+    id: str
+    name: str
+    url: str
+    type: str
+    targetType: Optional[str]
+    technologies: Optional[List[str]]
+    database: Optional[str]
+    isActive: bool
+    lastScannedAt: Optional[datetime]
+    totalScans: int
+    createdAt: datetime
+
+
+class ScheduledScanRequest(BaseModel):
+    endpointId: str = Field(..., description="ID of the endpoint to scan")
+    scheduledAt: datetime = Field(..., description="When to execute the scan (ISO 8601 with timezone)")
+    timezone: str = Field("UTC", description="Timezone for the scheduled time")
+    targetType: Optional[str] = Field(None, description="Override endpoint target type")
+    technologies: Optional[List[str]] = Field(None, description="Override endpoint technologies")
+    database: Optional[str] = Field(None, description="Override endpoint database")
+    useAI: bool = Field(False, description="Enable AI analysis")
+    aiProvider: Optional[str] = Field(None, description="AI provider to use")
+    aiModel: Optional[str] = Field(None, description="AI model to use")
+    aiApiKey: Optional[str] = Field(None, description="API key for AI provider")
+
+
+class ScheduledScanResponse(BaseModel):
+    id: str
+    endpointId: str
+    endpointName: Optional[str]
+    endpointUrl: Optional[str]
+    scheduledAt: datetime
+    timezone: str
+    status: str
+    celeryTaskId: Optional[str]
+    scanId: Optional[str]
+    createdAt: datetime
+
+
+def validate_and_normalize_url(url: str) -> tuple[str, str]:
+    """
+    Validate and normalize URL/domain/IP input.
+    Returns (normalized_url, endpoint_type)
+    """
+    url = url.strip()
+    
+    # IP address pattern (with optional port)
+    ip_pattern = r'^(\d{1,3}\.){3}\d{1,3}(:\d+)?$'
+    # Domain pattern (without protocol)
+    domain_pattern = r'^[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?(\.[a-zA-Z]{2,})+$'
+    
+    if re.match(ip_pattern, url):
+        # It's an IP address
+        return f"http://{url}" if "://" not in url else url, EndpointType.IP.value
+    
+    if url.startswith("http://") or url.startswith("https://"):
+        # Already a full URL
+        return url, EndpointType.URL.value
+    
+    if re.match(domain_pattern, url):
+        # It's a domain, add https://
+        return f"https://{url}", EndpointType.DOMAIN.value
+    
+    # Try adding https:// and see if it looks valid
+    if "." in url and not url.startswith("http"):
+        return f"https://{url}", EndpointType.DOMAIN.value
+    
+    raise ValueError(f"Invalid URL, domain or IP: {url}")
+
+
+# --- Endpoints CRUD ---
+
+@app.post("/endpoints", response_model=EndpointResponse)
+async def create_new_endpoint(
+    request: EndpointRequest,
+    db: Session = Depends(get_db)
+):
+    """Create a new endpoint for scanning"""
+    try:
+        # Validate and normalize URL
+        normalized_url, endpoint_type = validate_and_normalize_url(request.url)
+        
+        # Get user ID (for now use a default, in production get from auth)
+        # In a real app, get this from the authenticated user
+        user_id = "default-user"  # TODO: Get from auth session
+        
+        endpoint_data = {
+            "userId": user_id,
+            "name": request.name,
+            "url": normalized_url,
+            "type": endpoint_type,
+            "targetType": request.targetType,
+            "technologies": json.dumps(request.technologies) if request.technologies else None,
+            "database": request.database,
+        }
+        
+        endpoint = create_endpoint(db, endpoint_data)
+        
+        return EndpointResponse(
+            id=endpoint.id,
+            name=endpoint.name,
+            url=endpoint.url,
+            type=endpoint.type,
+            targetType=endpoint.targetType,
+            technologies=json.loads(endpoint.technologies) if endpoint.technologies else [],
+            database=endpoint.database,
+            isActive=endpoint.isActive,
+            lastScannedAt=endpoint.lastScannedAt,
+            totalScans=endpoint.totalScans,
+            createdAt=endpoint.createdAt
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/endpoints", response_model=List[EndpointResponse])
+async def list_endpoints(
+    include_inactive: bool = False,
+    db: Session = Depends(get_db)
+):
+    """List all endpoints for the current user"""
+    user_id = "default-user"  # TODO: Get from auth session
+    
+    endpoints = get_endpoints_by_user(db, user_id, active_only=not include_inactive)
+    
+    return [
+        EndpointResponse(
+            id=ep.id,
+            name=ep.name,
+            url=ep.url,
+            type=ep.type,
+            targetType=ep.targetType,
+            technologies=json.loads(ep.technologies) if ep.technologies else [],
+            database=ep.database,
+            isActive=ep.isActive,
+            lastScannedAt=ep.lastScannedAt,
+            totalScans=ep.totalScans,
+            createdAt=ep.createdAt
+        )
+        for ep in endpoints
+    ]
+
+
+@app.get("/endpoints/{endpoint_id}", response_model=EndpointResponse)
+async def get_endpoint(endpoint_id: str, db: Session = Depends(get_db)):
+    """Get endpoint by ID"""
+    endpoint = get_endpoint_by_id(db, endpoint_id)
+    if not endpoint:
+        raise HTTPException(status_code=404, detail="Endpoint not found")
+    
+    return EndpointResponse(
+        id=endpoint.id,
+        name=endpoint.name,
+        url=endpoint.url,
+        type=endpoint.type,
+        targetType=endpoint.targetType,
+        technologies=json.loads(endpoint.technologies) if endpoint.technologies else [],
+        database=endpoint.database,
+        isActive=endpoint.isActive,
+        lastScannedAt=endpoint.lastScannedAt,
+        totalScans=endpoint.totalScans,
+        createdAt=endpoint.createdAt
+    )
+
+
+@app.put("/endpoints/{endpoint_id}", response_model=EndpointResponse)
+async def update_existing_endpoint(
+    endpoint_id: str,
+    request: EndpointRequest,
+    db: Session = Depends(get_db)
+):
+    """Update an existing endpoint"""
+    endpoint = get_endpoint_by_id(db, endpoint_id)
+    if not endpoint:
+        raise HTTPException(status_code=404, detail="Endpoint not found")
+    
+    try:
+        normalized_url, endpoint_type = validate_and_normalize_url(request.url)
+        
+        update_data = {
+            "name": request.name,
+            "url": normalized_url,
+            "type": endpoint_type,
+            "targetType": request.targetType,
+            "technologies": json.dumps(request.technologies) if request.technologies else None,
+            "database": request.database,
+        }
+        
+        updated = update_endpoint(db, endpoint_id, update_data)
+        
+        return EndpointResponse(
+            id=updated.id,
+            name=updated.name,
+            url=updated.url,
+            type=updated.type,
+            targetType=updated.targetType,
+            technologies=json.loads(updated.technologies) if updated.technologies else [],
+            database=updated.database,
+            isActive=updated.isActive,
+            lastScannedAt=updated.lastScannedAt,
+            totalScans=updated.totalScans,
+            createdAt=updated.createdAt
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.delete("/endpoints/{endpoint_id}")
+async def delete_existing_endpoint(endpoint_id: str, db: Session = Depends(get_db)):
+    """Delete (deactivate) an endpoint"""
+    success = delete_endpoint(db, endpoint_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Endpoint not found")
+    
+    return {"message": "Endpoint deleted successfully", "id": endpoint_id}
+
+
+@app.post("/endpoints/{endpoint_id}/test")
+async def test_endpoint_connectivity(endpoint_id: str, db: Session = Depends(get_db)):
+    """Test if an endpoint is reachable"""
+    import httpx
+    
+    endpoint = get_endpoint_by_id(db, endpoint_id)
+    if not endpoint:
+        raise HTTPException(status_code=404, detail="Endpoint not found")
+    
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            response = await client.get(endpoint.url)
+            return {
+                "reachable": True,
+                "status_code": response.status_code,
+                "response_time_ms": response.elapsed.total_seconds() * 1000,
+                "final_url": str(response.url)
+            }
+    except httpx.RequestError as e:
+        return {
+            "reachable": False,
+            "error": str(e)
+        }
+
+
+# --- Scheduled Scans API ---
+
+@app.post("/scans/schedule", response_model=ScheduledScanResponse)
+async def schedule_new_scan(
+    request: ScheduledScanRequest,
+    db: Session = Depends(get_db)
+):
+    """Schedule a scan for a specific time using Celery ETA"""
+    # Validate endpoint exists
+    endpoint = get_endpoint_by_id(db, request.endpointId)
+    if not endpoint:
+        raise HTTPException(status_code=404, detail="Endpoint not found")
+    
+    user_id = "default-user"  # TODO: Get from auth session
+    
+    # Make sure scheduledAt is timezone-aware
+    scheduled_at = request.scheduledAt
+    if scheduled_at.tzinfo is None:
+        scheduled_at = scheduled_at.replace(tzinfo=timezone.utc)
+    
+    # Validate scheduled time is in the future
+    now = datetime.now(timezone.utc)
+    if scheduled_at <= now:
+        raise HTTPException(
+            status_code=400,
+            detail="Scheduled time must be in the future"
+        )
+    
+    # Create scheduled scan record
+    scheduled_data = {
+        "userId": user_id,
+        "endpointId": request.endpointId,
+        "scheduledAt": scheduled_at,
+        "timezone": request.timezone,
+        "targetType": request.targetType or endpoint.targetType,
+        "technologies": json.dumps(request.technologies) if request.technologies else endpoint.technologies,
+        "database": request.database or endpoint.database,
+        "useAI": request.useAI,
+        "aiProvider": request.aiProvider,
+        "aiModel": request.aiModel,
+        "status": ScheduledScanStatus.PENDING.value,
+    }
+    
+    scheduled = create_scheduled_scan(db, scheduled_data)
+    
+    # Create the scan options
+    scan_options = {
+        "target_type": request.targetType or endpoint.targetType or "web",
+        "technologies": request.technologies or (json.loads(endpoint.technologies) if endpoint.technologies else []),
+        "database": request.database or endpoint.database,
+    }
+    
+    # Schedule the Celery task with ETA
+    task = run_scan.apply_async(
+        args=[
+            scheduled.id,  # Use scheduled scan ID
+            endpoint.url,
+            scan_options,
+            request.useAI,
+            request.aiProvider,
+            request.aiModel,
+            request.aiApiKey,
+        ],
+        eta=scheduled_at,  # Execute at this exact time
+        task_id=f"scheduled-{scheduled.id}"
+    )
+    
+    # Update with Celery task ID
+    update_scheduled_scan(db, scheduled.id, {
+        "celeryTaskId": task.id,
+        "status": ScheduledScanStatus.QUEUED.value
+    })
+    
+    return ScheduledScanResponse(
+        id=scheduled.id,
+        endpointId=endpoint.id,
+        endpointName=endpoint.name,
+        endpointUrl=endpoint.url,
+        scheduledAt=scheduled.scheduledAt,
+        timezone=scheduled.timezone,
+        status=ScheduledScanStatus.QUEUED.value,
+        celeryTaskId=task.id,
+        scanId=None,
+        createdAt=scheduled.createdAt
+    )
+
+
+@app.get("/scans/scheduled", response_model=List[ScheduledScanResponse])
+async def list_scheduled_scans(
+    include_completed: bool = False,
+    db: Session = Depends(get_db)
+):
+    """List all scheduled scans for the current user"""
+    user_id = "default-user"  # TODO: Get from auth session
+    
+    scheduled_scans = get_scheduled_scans_by_user(db, user_id, include_completed)
+    
+    result = []
+    for ss in scheduled_scans:
+        endpoint = get_endpoint_by_id(db, ss.endpointId)
+        result.append(ScheduledScanResponse(
+            id=ss.id,
+            endpointId=ss.endpointId,
+            endpointName=endpoint.name if endpoint else None,
+            endpointUrl=endpoint.url if endpoint else None,
+            scheduledAt=ss.scheduledAt,
+            timezone=ss.timezone,
+            status=ss.status,
+            celeryTaskId=ss.celeryTaskId,
+            scanId=ss.scanId,
+            createdAt=ss.createdAt
+        ))
+    
+    return result
+
+
+@app.delete("/scans/scheduled/{scheduled_id}")
+async def cancel_scheduled_scan_endpoint(
+    scheduled_id: str,
+    db: Session = Depends(get_db)
+):
+    """Cancel a scheduled scan"""
+    scheduled = get_scheduled_scan_by_id(db, scheduled_id)
+    if not scheduled:
+        raise HTTPException(status_code=404, detail="Scheduled scan not found")
+    
+    if scheduled.status not in [ScheduledScanStatus.PENDING.value, ScheduledScanStatus.QUEUED.value]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot cancel scan with status: {scheduled.status}"
+        )
+    
+    # Revoke the Celery task
+    if scheduled.celeryTaskId:
+        celery_app.control.revoke(scheduled.celeryTaskId, terminate=True)
+    
+    # Update status
+    cancel_scheduled_scan(db, scheduled_id)
+    
+    return {"message": "Scheduled scan cancelled", "id": scheduled_id}
 
 # ============================================================================
 # MAIN

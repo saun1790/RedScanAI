@@ -53,6 +53,17 @@ class LaravelScanner:
             # Check session security
             self.check_session_security()
 
+            # === NEW v6.0 DEEP SCANS ===
+            
+            # Check storage directory permissions
+            self.scan_storage_permissions()
+
+            # Check debug/admin endpoints
+            self.scan_debug_endpoints()
+
+            # Check exposed config files
+            self.scan_exposed_configs()
+
             # Generate report
             self.generate_report()
 
@@ -420,6 +431,205 @@ class LaravelScanner:
 
         except Exception as e:
             print(f"[!] Error checking session security: {e}")
+
+    def scan_storage_permissions(self):
+        """Scan for storage directory with weak permissions (v6.0)"""
+        print("[*] Checking storage/ directory permissions and access...")
+
+        storage_paths = [
+            '/storage/',
+            '/storage/logs/',
+            '/storage/app/',
+            '/storage/app/public/',
+            '/storage/framework/',
+            '/storage/framework/sessions/',
+            '/storage/framework/cache/',
+            '/storage/framework/views/',
+        ]
+
+        for path in storage_paths:
+            try:
+                url = urljoin(self.url, path)
+                resp = self.session.get(url, timeout=5, verify=False)
+
+                # Check for directory listing
+                if resp.status_code == 200:
+                    content = resp.text.lower()
+
+                    # Directory listing indicators
+                    if any(indicator in content for indicator in ['index of', 'parent directory', '[dir]', '<table>']):
+                        print(f"[!] CRITICAL: Directory listing enabled on {path}")
+
+                        self.vulnerabilities.append({
+                            'type': 'Directory Listing',
+                            'severity': 'CRITICAL' if 'sessions' in path or 'logs' in path else 'HIGH',
+                            'description': f'Directory listing enabled on {path} - Files and folders are publicly visible',
+                            'url': url,
+                            'recommendation': 'Disable directory listing and restrict access to storage/ directory',
+                            'verification': f"curl {url}"
+                        })
+
+                    # Check for direct file access in storage
+                    elif len(content) > 0 and resp.status_code == 200:
+                        # Try to detect if we can access the path
+                        print(f"[+] Storage path accessible: {path}")
+
+                        severity = 'HIGH'
+                        if 'sessions' in path:
+                            severity = 'CRITICAL'
+                            desc = 'Session files may be accessible - possible session hijacking'
+                        elif 'logs' in path:
+                            severity = 'HIGH'
+                            desc = 'Log files may be accessible - information disclosure'
+                        else:
+                            desc = 'Storage directory is publicly accessible'
+
+                        self.vulnerabilities.append({
+                            'type': 'Exposed Storage Directory',
+                            'severity': severity,
+                            'description': f'{desc}: {path}',
+                            'url': url,
+                            'recommendation': 'Configure web server to block access to storage/ directory',
+                            'verification': f"curl {url}"
+                        })
+
+                # Try path traversal
+                traversal_url = urljoin(self.url, path + '../.env')
+                resp_traversal = self.session.get(traversal_url, timeout=5, verify=False)
+                if resp_traversal.status_code == 200 and 'APP_KEY' in resp_traversal.text:
+                    print(f"[!] CRITICAL: Path traversal possible from {path}")
+
+                    self.vulnerabilities.append({
+                        'type': 'Path Traversal',
+                        'severity': 'CRITICAL',
+                        'description': f'Path traversal vulnerability in {path} allows reading sensitive files like .env',
+                        'url': traversal_url,
+                        'recommendation': 'Sanitize file paths and restrict directory access',
+                        'verification': f"curl {traversal_url}"
+                    })
+
+            except Exception as e:
+                pass  # Path not accessible, which is good
+
+    def scan_debug_endpoints(self):
+        """Scan for Laravel debug/admin endpoints (v6.0)"""
+        print("[*] Checking for debug and admin endpoints...")
+
+        debug_endpoints = {
+            '/telescope': 'Laravel Telescope (monitoring)',
+            '/horizon': 'Laravel Horizon (queue monitoring)',
+            '/log-viewer': 'Log Viewer package',
+            '/_ignition': 'Ignition error page',
+            '/_ignition/health-check': 'Ignition health check',
+            '/_ignition/execute-solution': 'Ignition command execution (RCE)',
+            '/debug': 'Debug endpoint',
+            '/debugbar': 'Laravel Debugbar',
+            '/.well-known/': 'Well-known directory',
+        }
+
+        for endpoint, description in debug_endpoints.items():
+            try:
+                url = urljoin(self.url, endpoint)
+                resp = self.session.get(url, timeout=5, verify=False)
+
+                if resp.status_code in [200, 401, 403]:
+                    # Check if it's the actual tool or just a 200
+                    content = resp.text.lower()
+
+                    # Verify it's actually the debug tool
+                    verified = False
+                    if 'telescope' in endpoint and 'telescope' in content:
+                        verified = True
+                    elif 'horizon' in endpoint and 'horizon' in content:
+                        verified = True
+                    elif 'log-viewer' in endpoint and ('log' in content or 'laravel' in content):
+                        verified = True
+                    elif '_ignition' in endpoint and ('ignition' in content or 'laravel' in content):
+                        verified = True
+                    elif resp.status_code in [401, 403]:
+                        verified = True  # Exists but protected
+
+                    if verified:
+                        print(f"[!] Found debug endpoint: {endpoint}")
+
+                        # Check if authentication is required
+                        auth_required = resp.status_code in [401, 403]
+                        
+                        severity = 'MEDIUM' if auth_required else 'CRITICAL'
+                        if 'execute-solution' in endpoint and not auth_required:
+                            severity = 'CRITICAL'
+                            description += ' - POSSIBLE RCE'
+
+                        auth_status = 'Protected (requires auth)' if auth_required else 'Publicly accessible'
+
+                        self.vulnerabilities.append({
+                            'type': 'Debug Endpoint Exposed',
+                            'severity': severity,
+                            'description': f'{description} found at {endpoint} - {auth_status}',
+                            'url': url,
+                            'recommendation': 'Disable debug tools in production or add authentication',
+                            'verification': f"curl {url}"
+                        })
+
+            except:
+                pass
+
+    def scan_exposed_configs(self):
+        """Scan for exposed configuration and build files (v6.0)"""
+        print("[*] Checking for exposed configuration files...")
+
+        config_files = {
+            '/composer.json': ('Composer dependencies', 'MEDIUM'),
+            '/composer.lock': ('Composer lock file with versions', 'MEDIUM'),
+            '/package.json': ('NPM dependencies', 'LOW'),
+            '/package-lock.json': ('NPM lock file', 'LOW'),
+            '/yarn.lock': ('Yarn lock file', 'LOW'),
+            '/.git/config': ('Git configuration', 'CRITICAL'),
+            '/.git/HEAD': ('Git HEAD reference', 'HIGH'),
+            '/.gitignore': ('Git ignore rules', 'LOW'),
+            '/.gitlab-ci.yml': ('GitLab CI configuration', 'MEDIUM'),
+            '/.github/workflows/': ('GitHub Actions', 'MEDIUM'),
+            '/Dockerfile': ('Docker configuration', 'MEDIUM'),
+            '/docker-compose.yml': ('Docker Compose config', 'MEDIUM'),
+            '/.dockerignore': ('Docker ignore file', 'LOW'),
+            '/phpunit.xml': ('PHPUnit test configuration', 'LOW'),
+            '/webpack.mix.js': ('Laravel Mix configuration', 'LOW'),
+            '/.env.example': ('Example environment file', 'LOW'),
+            '/README.md': ('Project README', 'LOW'),
+        }
+
+        for file_path, (description, severity) in config_files.items():
+            try:
+                url = urljoin(self.url, file_path)
+                resp = self.session.get(url, timeout=5, verify=False)
+
+                if resp.status_code == 200 and len(resp.text) > 10:
+                    print(f"[+] Found exposed file: {file_path}")
+
+                    # Extract useful info
+                    extra_info = ""
+                    if 'composer.json' in file_path:
+                        try:
+                            data = resp.json()
+                            if 'require' in data:
+                                packages = list(data['require'].keys())[:5]
+                                extra_info = f" - Packages: {', '.join(packages)}"
+                        except:
+                            pass
+                    elif '.git' in file_path:
+                        extra_info = " - Full source code may be downloadable via .git directory"
+
+                    self.vulnerabilities.append({
+                        'type': 'Information Disclosure',
+                        'severity': severity,
+                        'description': f'{description} exposed at {file_path}{extra_info}',
+                        'url': url,
+                        'recommendation': 'Remove or restrict access to configuration and build files',
+                        'verification': f"curl {url}"
+                    })
+
+            except:
+                pass
 
     def generate_report(self):
         """Generate Laravel/PHP scan report"""

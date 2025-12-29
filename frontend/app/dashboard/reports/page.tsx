@@ -245,13 +245,6 @@ export default function ReportsPage() {
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <Link
-          href="/dashboard"
-          className="inline-flex items-center text-sm text-slate-600 hover:text-slate-900 mb-4"
-        >
-          <ArrowLeft className="h-4 w-4 mr-1" />
-          Back to Dashboard
-        </Link>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
             <div className="flex items-center justify-center w-14 h-14 rounded-xl bg-purple-100">

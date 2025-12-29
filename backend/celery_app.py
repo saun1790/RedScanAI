@@ -122,10 +122,18 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
     """
     from database import get_db, update_scan, get_scan_by_id
     from owasp_auditor import OWASPAuditor
-    from ai_vulnerability_analyzer import AIVulnerabilityAnalyzer
+    from enhanced_ai_analyzer import AIVulnerabilityAnalyzer  # Uses real AI APIs
     from pathlib import Path
 
     db = next(get_db())
+
+    # Debug: Print AI configuration
+    print(f"\n{'='*70}")
+    print(f"[AI CONFIG] Scan: {scan_id}")
+    print(f"[AI CONFIG] use_ai: {use_ai}")
+    print(f"[AI CONFIG] ai_provider: {ai_provider}")
+    print(f"[AI CONFIG] ai_api_key: {'***' + ai_api_key[-4:] if ai_api_key and len(ai_api_key) > 4 else 'None'}")
+    print(f"{'='*70}\n")
 
     try:
         # Update scan status to RUNNING

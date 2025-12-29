@@ -201,3 +201,201 @@ def get_all_scans(db, user_id: Optional[str] = None, status: Optional[str] = Non
         query = query.filter(Scan.status == status)
 
     return query.order_by(Scan.createdAt.desc()).all()
+
+
+# ============================================================================
+# ENDPOINT MANAGEMENT - New feature for saving target endpoints
+# ============================================================================
+
+class EndpointType(str, Enum):
+    URL = "URL"
+    DOMAIN = "DOMAIN"
+    IP = "IP"
+
+
+class ScheduledScanStatus(str, Enum):
+    PENDING = "PENDING"
+    QUEUED = "QUEUED"
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    CANCELLED = "CANCELLED"
+    FAILED = "FAILED"
+
+
+class Endpoint(Base):
+    """Saved endpoints for scanning"""
+    __tablename__ = "Endpoint"
+
+    id = Column(String(191), primary_key=True)
+    userId = Column(String(191), nullable=False)  # No FK - compatible with Prisma User table
+    
+    # Endpoint details
+    name = Column(String(100), nullable=False)  # Friendly name like "SIJEC", "Portal Cajamag"
+    url = Column(String(500), nullable=False)   # Full URL or IP
+    type = Column(String(20), nullable=False, default=EndpointType.URL.value)
+    
+    # Scan configuration defaults
+    targetType = Column(String(50), nullable=True, default="web")
+    technologies = Column(Text, nullable=True)  # JSON array
+    database = Column(String(50), nullable=True)
+    
+    # Status
+    isActive = Column(Boolean, nullable=False, default=True)
+    lastScannedAt = Column(DateTime, nullable=True)
+    totalScans = Column(Integer, nullable=False, default=0)
+    
+    # Timestamps
+    createdAt = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updatedAt = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    scheduled_scans = relationship("ScheduledScan", back_populates="endpoint", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('Endpoint_userId_idx', 'userId'),
+        Index('Endpoint_name_idx', 'name'),
+        Index('Endpoint_isActive_idx', 'isActive'),
+    )
+
+
+class ScheduledScan(Base):
+    """Scheduled scans for endpoints"""
+    __tablename__ = "ScheduledScan"
+
+    id = Column(String(191), primary_key=True)
+    userId = Column(String(191), nullable=False)  # No FK - compatible with Prisma User table
+    endpointId = Column(String(191), ForeignKey("Endpoint.id", ondelete="CASCADE"), nullable=False)
+    
+    # Schedule configuration
+    scheduledAt = Column(DateTime, nullable=False)  # When to execute
+    timezone = Column(String(50), nullable=False, default="UTC")
+    
+    # Scan configuration
+    targetType = Column(String(50), nullable=True)
+    technologies = Column(Text, nullable=True)
+    database = Column(String(50), nullable=True)
+    useAI = Column(Boolean, nullable=False, default=False)
+    aiProvider = Column(String(20), nullable=True)
+    aiModel = Column(String(100), nullable=True)
+    
+    # Celery task tracking
+    celeryTaskId = Column(String(191), nullable=True)  # To cancel if needed
+    scanId = Column(String(191), nullable=True)  # Link to actual Scan when created
+    
+    # Status
+    status = Column(String(20), nullable=False, default=ScheduledScanStatus.PENDING.value)
+    error = Column(Text, nullable=True)
+    
+    # Timestamps
+    createdAt = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updatedAt = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    executedAt = Column(DateTime, nullable=True)
+
+    # Relationships
+    endpoint = relationship("Endpoint", back_populates="scheduled_scans")
+
+    __table_args__ = (
+        Index('ScheduledScan_userId_idx', 'userId'),
+        Index('ScheduledScan_endpointId_idx', 'endpointId'),
+        Index('ScheduledScan_scheduledAt_idx', 'scheduledAt'),
+        Index('ScheduledScan_status_idx', 'status'),
+    )
+
+
+# Endpoint CRUD functions
+def create_endpoint(db, endpoint_data: dict) -> Endpoint:
+    """Create a new endpoint"""
+    import uuid
+    endpoint_data['id'] = str(uuid.uuid4())
+    endpoint = Endpoint(**endpoint_data)
+    db.add(endpoint)
+    db.commit()
+    db.refresh(endpoint)
+    return endpoint
+
+
+def get_endpoint_by_id(db, endpoint_id: str) -> Optional[Endpoint]:
+    """Get endpoint by ID"""
+    return db.query(Endpoint).filter(Endpoint.id == endpoint_id).first()
+
+
+def get_endpoints_by_user(db, user_id: str, active_only: bool = True):
+    """Get all endpoints for a user"""
+    query = db.query(Endpoint).filter(Endpoint.userId == user_id)
+    if active_only:
+        query = query.filter(Endpoint.isActive == True)
+    return query.order_by(Endpoint.name).all()
+
+
+def update_endpoint(db, endpoint_id: str, update_data: dict) -> Optional[Endpoint]:
+    """Update an endpoint"""
+    endpoint = get_endpoint_by_id(db, endpoint_id)
+    if endpoint:
+        for key, value in update_data.items():
+            setattr(endpoint, key, value)
+        endpoint.updatedAt = datetime.utcnow()
+        db.commit()
+        db.refresh(endpoint)
+    return endpoint
+
+
+def delete_endpoint(db, endpoint_id: str) -> bool:
+    """Soft delete an endpoint"""
+    endpoint = get_endpoint_by_id(db, endpoint_id)
+    if endpoint:
+        endpoint.isActive = False
+        endpoint.updatedAt = datetime.utcnow()
+        db.commit()
+        return True
+    return False
+
+
+# Scheduled Scan CRUD functions
+def create_scheduled_scan(db, scheduled_data: dict) -> ScheduledScan:
+    """Create a new scheduled scan"""
+    import uuid
+    scheduled_data['id'] = str(uuid.uuid4())
+    scheduled_scan = ScheduledScan(**scheduled_data)
+    db.add(scheduled_scan)
+    db.commit()
+    db.refresh(scheduled_scan)
+    return scheduled_scan
+
+
+def get_scheduled_scan_by_id(db, scheduled_id: str) -> Optional[ScheduledScan]:
+    """Get scheduled scan by ID"""
+    return db.query(ScheduledScan).filter(ScheduledScan.id == scheduled_id).first()
+
+
+def get_scheduled_scans_by_user(db, user_id: str, include_completed: bool = False):
+    """Get all scheduled scans for a user"""
+    query = db.query(ScheduledScan).filter(ScheduledScan.userId == user_id)
+    if not include_completed:
+        query = query.filter(ScheduledScan.status.in_([
+            ScheduledScanStatus.PENDING.value,
+            ScheduledScanStatus.QUEUED.value
+        ]))
+    return query.order_by(ScheduledScan.scheduledAt).all()
+
+
+def update_scheduled_scan(db, scheduled_id: str, update_data: dict) -> Optional[ScheduledScan]:
+    """Update a scheduled scan"""
+    scheduled = get_scheduled_scan_by_id(db, scheduled_id)
+    if scheduled:
+        for key, value in update_data.items():
+            setattr(scheduled, key, value)
+        scheduled.updatedAt = datetime.utcnow()
+        db.commit()
+        db.refresh(scheduled)
+    return scheduled
+
+
+def cancel_scheduled_scan(db, scheduled_id: str) -> bool:
+    """Cancel a scheduled scan"""
+    scheduled = get_scheduled_scan_by_id(db, scheduled_id)
+    if scheduled and scheduled.status == ScheduledScanStatus.PENDING.value:
+        scheduled.status = ScheduledScanStatus.CANCELLED.value
+        scheduled.updatedAt = datetime.utcnow()
+        db.commit()
+        return True
+    return False

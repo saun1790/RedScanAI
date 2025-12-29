@@ -1,36 +1,36 @@
 'use client'
 
-import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useState, useEffect } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { ArrowLeft, Sparkles, Shield, Database, Globe, Code, Zap, CheckCircle2, Clock } from 'lucide-react'
+import { ArrowLeft, Sparkles, Shield, Database, Globe, Code, Zap, CheckCircle2, Clock, Bookmark, ChevronDown, Plus, X, Loader2 } from 'lucide-react'
 import Link from 'next/link'
 import { AI_PROVIDERS, getProviderModels } from '@/lib/ai-models'
 import { Switch } from '@/components/ui/switch'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from '@/components/ui/dialog'
+import { toast } from 'sonner'
 
-const TARGET_TYPES = [
-  { id: 'web', name: 'Web Application', icon: Globe, description: 'Websites and web apps' },
-  { id: 'api', name: 'API Endpoint', icon: Code, description: 'REST, GraphQL, SOAP APIs' },
-  { id: 'database', name: 'Database Server', icon: Database, description: 'Database services' },
-]
-
-const TECHNOLOGIES = [
-  { id: 'PHP', category: 'Backend' },
-  { id: 'Laravel', category: 'Framework' },
-  { id: 'WordPress', category: 'CMS' },
-  { id: 'Drupal', category: 'CMS' },
-  { id: 'Joomla', category: 'CMS' },
-  { id: 'React', category: 'Frontend' },
-  { id: 'Vue', category: 'Frontend' },
-  { id: 'Angular', category: 'Frontend' },
-  { id: 'Node.js', category: 'Backend' },
-  { id: 'Express', category: 'Framework' },
-  { id: 'Django', category: 'Framework' },
-  { id: 'Flask', category: 'Framework' },
-]
+interface Endpoint {
+  id: string;
+  name: string;
+  url: string;
+  description?: string | null;
+  type?: string;
+  targetType?: string;
+  technologies?: string[];
+  database?: string;
+  isActive: boolean;
+}
 
 const DATABASES = [
   { id: 'mysql', name: 'MySQL' },
@@ -43,24 +43,89 @@ const DATABASES = [
 
 export default function NewScanPage() {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState('')
   const [currentStep, setCurrentStep] = useState(1)
+  
+  // Endpoints
+  const [endpoints, setEndpoints] = useState<Endpoint[]>([])
+  const [loadingEndpoints, setLoadingEndpoints] = useState(true)
+  const [selectedEndpoint, setSelectedEndpoint] = useState<string>('')
+  const [showEndpointDropdown, setShowEndpointDropdown] = useState(false)
+  const [inputMode, setInputMode] = useState<'select' | 'custom'>('select')
+  
+  // Quick Add Endpoint Modal
+  const [showAddEndpointModal, setShowAddEndpointModal] = useState(false)
+  const [addingEndpoint, setAddingEndpoint] = useState(false)
+  const [newEndpoint, setNewEndpoint] = useState({ name: '', url: '' })
+
+  // Tags input
+  const [tagInput, setTagInput] = useState('')
+  const [tags, setTags] = useState<string[]>([])
 
   const [formData, setFormData] = useState({
     target: '',
-    tags: '',
-    targetType: 'web',
-    technologies: [] as string[],
     database: '',
     useAI: false,
     aiProvider: '',
     aiModel: '',
   })
 
+  // Load saved endpoints
+  useEffect(() => {
+    const loadEndpoints = async () => {
+      try {
+        const response = await fetch('/api/endpoints')
+        if (response.ok) {
+          const data = await response.json()
+          setEndpoints(data.filter((e: Endpoint) => e.isActive))
+        }
+      } catch (err) {
+        console.error('Error loading endpoints:', err)
+      } finally {
+        setLoadingEndpoints(false)
+      }
+    }
+    loadEndpoints()
+  }, [])
+
+  // Check for endpoint_id in URL params (from Endpoints page)
+  useEffect(() => {
+    const endpointId = searchParams.get('endpoint_id')
+    if (endpointId && endpoints.length > 0) {
+      const endpoint = endpoints.find(e => e.id === endpointId)
+      if (endpoint) {
+        setSelectedEndpoint(endpoint.id)
+        setFormData(prev => ({
+          ...prev,
+          target: endpoint.url,
+        }))
+        setTags([endpoint.name])
+      }
+    }
+  }, [searchParams, endpoints])
+
   const selectedProviderModels = formData.aiProvider
     ? getProviderModels(formData.aiProvider)
     : []
+
+  // Get API key from localStorage based on selected provider
+  const getApiKeyForProvider = (provider: string): string | null => {
+    try {
+      const saved = localStorage.getItem('ai_settings')
+      if (!saved) return null
+      const settings = JSON.parse(saved)
+      switch (provider) {
+        case 'openai': return settings.openaiApiKey || null
+        case 'anthropic': return settings.anthropicApiKey || null
+        case 'gemini': return settings.googleApiKey || null
+        default: return null
+      }
+    } catch {
+      return null
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -68,12 +133,25 @@ export default function NewScanPage() {
     setIsLoading(true)
 
     try {
+      // Get the API key for the selected provider
+      let aiApiKey: string | null = null
+      if (formData.useAI && formData.aiProvider) {
+        aiApiKey = getApiKeyForProvider(formData.aiProvider)
+        if (!aiApiKey) {
+          throw new Error(`No API key configured for ${formData.aiProvider}. Please configure it in Settings.`)
+        }
+      }
+
       const response = await fetch('/api/scans', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          ...formData,
+          tags: tags.join(', '), // Convert array to comma-separated string
+          aiApiKey, // Include the API key from settings
+        }),
       })
 
       if (!response.ok) {
@@ -90,30 +168,91 @@ export default function NewScanPage() {
     }
   }
 
-  const toggleTechnology = (tech: string) => {
-    if (formData.technologies.includes(tech)) {
-      setFormData({ ...formData, technologies: formData.technologies.filter(t => t !== tech) })
-    } else {
-      setFormData({ ...formData, technologies: [...formData.technologies, tech] })
+  const handleSelectEndpoint = (endpoint: Endpoint) => {
+    setSelectedEndpoint(endpoint.id)
+    setFormData(prev => ({
+      ...prev,
+      target: endpoint.url,
+    }))
+    // Add endpoint name as a tag if not already present
+    if (!tags.includes(endpoint.name)) {
+      setTags([endpoint.name])
+    }
+    setShowEndpointDropdown(false)
+  }
+
+  const clearEndpointSelection = () => {
+    setSelectedEndpoint('')
+    setFormData(prev => ({
+      ...prev,
+      target: '',
+    }))
+    setTags([])
+  }
+
+  // Validate URL format
+  const isValidUrl = (urlString: string): boolean => {
+    try {
+      const url = new URL(urlString)
+      return url.protocol === 'http:' || url.protocol === 'https:'
+    } catch {
+      return false
     }
   }
 
-  const techsByCategory = TECHNOLOGIES.reduce((acc, tech) => {
-    if (!acc[tech.category]) acc[tech.category] = []
-    acc[tech.category].push(tech)
-    return acc
-  }, {} as Record<string, typeof TECHNOLOGIES>)
+  // Quick add endpoint
+  const handleQuickAddEndpoint = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!newEndpoint.name || !newEndpoint.url) return
+    
+    // Validate URL before submitting
+    if (!isValidUrl(newEndpoint.url)) {
+      toast.error('Please enter a valid URL (must start with http:// or https://)')
+      return
+    }
+    
+    setAddingEndpoint(true)
+    try {
+      const response = await fetch('/api/endpoints', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: newEndpoint.name,
+          url: newEndpoint.url,
+          type: 'URL',
+          targetType: 'web',
+        }),
+      })
+      
+      if (!response.ok) {
+        throw new Error('Failed to create endpoint')
+      }
+      
+      const created = await response.json()
+      
+      // Add to list and select it
+      setEndpoints(prev => [...prev, created])
+      setSelectedEndpoint(created.id)
+      setFormData(prev => ({
+        ...prev,
+        target: created.url,
+        tags: created.name,
+      }))
+      
+      // Close modal and reset
+      setShowAddEndpointModal(false)
+      setNewEndpoint({ name: '', url: '' })
+      toast.success(`Endpoint "${created.name}" created and selected`)
+    } catch (err) {
+      toast.error('Failed to create endpoint')
+    } finally {
+      setAddingEndpoint(false)
+    }
+  }
 
   return (
     <div className="max-w-5xl mx-auto">
       <div className="mb-8">
-        <Link
-          href="/dashboard"
-          className="inline-flex items-center text-sm text-slate-600 hover:text-slate-900 mb-4"
-        >
-          <ArrowLeft className="h-4 w-4 mr-1" />
-          Back to Dashboard
-        </Link>
         <div className="flex items-center gap-4">
           <div className="flex items-center justify-center w-12 h-12 rounded-full bg-purple-100">
             <Shield className="h-6 w-6 text-purple-600" />
@@ -192,43 +331,207 @@ export default function NewScanPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
-              {/* Target URL */}
-              <div className="space-y-2">
-                <Label htmlFor="target" className="text-base font-semibold">
-                  Target URL *
-                </Label>
-                <Input
-                  id="target"
-                  type="url"
-                  placeholder="https://example.com"
-                  value={formData.target}
-                  onChange={(e) => setFormData({ ...formData, target: e.target.value })}
-                  required
-                  disabled={isLoading}
-                  className="text-lg h-12"
-                />
-                <p className="text-sm text-slate-600">
-                  The website, API, or service to scan for vulnerabilities
-                </p>
+              {/* Target Selection Mode */}
+              <div className="space-y-4">
+                <Label className="text-base font-semibold">Target Selection</Label>
+                
+                {/* Mode Toggle */}
+                <div className="flex rounded-lg border-2 border-slate-200 p-1 bg-slate-50">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInputMode('select')
+                      if (!selectedEndpoint) {
+                        setFormData(prev => ({ ...prev, target: '', tags: '' }))
+                      }
+                    }}
+                    className={`flex-1 py-2 px-4 rounded-md text-sm font-medium transition-all flex items-center justify-center gap-2 ${
+                      inputMode === 'select'
+                        ? 'bg-white text-purple-700 shadow-sm border border-purple-200'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Bookmark className="h-4 w-4" />
+                    Saved Endpoints {endpoints.length > 0 && `(${endpoints.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInputMode('custom')
+                      setSelectedEndpoint('')
+                      setFormData(prev => ({ ...prev, target: '', tags: '' }))
+                    }}
+                    className={`flex-1 py-2 px-4 rounded-md text-sm font-medium transition-all flex items-center justify-center gap-2 ${
+                      inputMode === 'custom'
+                        ? 'bg-white text-purple-700 shadow-sm border border-purple-200'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Globe className="h-4 w-4" />
+                    Custom URL
+                  </button>
+                </div>
+
+                {/* Saved Endpoints Mode */}
+                {inputMode === 'select' && (
+                  <div className="space-y-3">
+                    {loadingEndpoints ? (
+                      <div className="p-4 border-2 border-dashed border-slate-200 rounded-lg text-center text-slate-500">
+                        Loading endpoints...
+                      </div>
+                    ) : endpoints.length === 0 ? (
+                      <div className="p-6 border-2 border-dashed border-slate-200 rounded-lg text-center">
+                        <Bookmark className="h-8 w-8 text-slate-400 mx-auto mb-2" />
+                        <p className="text-slate-600 mb-3">No saved endpoints yet</p>
+                        <Button 
+                          variant="outline" 
+                          size="sm"
+                          onClick={() => setShowAddEndpointModal(true)}
+                        >
+                          <Plus className="h-4 w-4 mr-2" />
+                          Add Endpoint
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() => setShowEndpointDropdown(!showEndpointDropdown)}
+                          className={`w-full p-4 text-left border-2 rounded-lg transition-all flex items-center justify-between ${
+                            selectedEndpoint
+                              ? 'border-purple-600 bg-purple-50'
+                              : 'border-slate-200 hover:border-purple-300'
+                          }`}
+                        >
+                          <div className="flex-1">
+                            {selectedEndpoint ? (
+                              <>
+                                <div className="font-semibold text-slate-900">
+                                  {endpoints.find(e => e.id === selectedEndpoint)?.name}
+                                </div>
+                                <div className="text-sm text-slate-500 truncate">
+                                  {endpoints.find(e => e.id === selectedEndpoint)?.url}
+                                </div>
+                              </>
+                            ) : (
+                              <span className="text-slate-500">Select an endpoint to scan...</span>
+                            )}
+                          </div>
+                          <ChevronDown className={`h-5 w-5 text-slate-400 transition-transform ${showEndpointDropdown ? 'rotate-180' : ''}`} />
+                        </button>
+                        
+                        {showEndpointDropdown && (
+                          <div className="absolute z-20 w-full mt-2 bg-white border-2 border-slate-200 rounded-lg shadow-xl max-h-72 overflow-y-auto">
+                            {endpoints.map((endpoint) => (
+                              <button
+                                key={endpoint.id}
+                                type="button"
+                                onClick={() => handleSelectEndpoint(endpoint)}
+                                className={`w-full p-4 text-left hover:bg-purple-50 border-b border-slate-100 last:border-b-0 ${
+                                  selectedEndpoint === endpoint.id ? 'bg-purple-50' : ''
+                                }`}
+                              >
+                                <div className="flex items-center gap-3">
+                                  <div className={`w-2 h-2 rounded-full ${selectedEndpoint === endpoint.id ? 'bg-purple-600' : 'bg-slate-300'}`} />
+                                  <div className="flex-1">
+                                    <div className="font-medium text-slate-900">{endpoint.name}</div>
+                                    <div className="text-sm text-slate-500 truncate">{endpoint.url}</div>
+                                  </div>
+                                  {selectedEndpoint === endpoint.id && (
+                                    <CheckCircle2 className="h-5 w-5 text-purple-600" />
+                                  )}
+                                </div>
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowEndpointDropdown(false)
+                                setShowAddEndpointModal(true)
+                              }}
+                              className="block w-full p-4 text-left text-purple-600 hover:bg-purple-50 border-t-2 border-slate-100"
+                            >
+                              <div className="flex items-center gap-2">
+                                <Plus className="h-4 w-4" />
+                                <span className="font-medium">Add New Endpoint</span>
+                              </div>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Custom URL Mode */}
+                {inputMode === 'custom' && (
+                  <div className="space-y-2">
+                    <Input
+                      id="target"
+                      type="url"
+                      placeholder="https://example.com"
+                      value={formData.target}
+                      onChange={(e) => setFormData({ ...formData, target: e.target.value })}
+                      required
+                      disabled={isLoading}
+                      className="text-lg h-14"
+                    />
+                    <p className="text-sm text-slate-500">
+                      Enter any URL, IP address, or domain to scan
+                    </p>
+                  </div>
+                )}
               </div>
 
-              {/* Tags */}
-              <div className="space-y-2">
-                <Label htmlFor="tags" className="text-base font-semibold">
-                  Tags (optional)
-                </Label>
-                <Input
-                  id="tags"
-                  type="text"
-                  placeholder="production, api, critical"
-                  value={formData.tags}
-                  onChange={(e) => setFormData({ ...formData, tags: e.target.value })}
-                  disabled={isLoading}
-                />
-                <p className="text-sm text-slate-600">
-                  Add tags to organize and group scans (comma-separated)
-                </p>
-              </div>
+              {/* Tags - only show when endpoint selected or custom URL entered */}
+              {(selectedEndpoint || (inputMode === 'custom' && formData.target)) && (
+                <div className="space-y-2">
+                  <Label htmlFor="tags" className="text-base font-semibold">
+                    Tags (optional)
+                  </Label>
+                  <div className="flex flex-wrap gap-2 p-3 min-h-[52px] border-2 border-slate-200 rounded-lg focus-within:border-purple-500 focus-within:ring-1 focus-within:ring-purple-500 bg-white">
+                    {tags.map((tag, index) => (
+                      <span
+                        key={index}
+                        className="inline-flex items-center gap-1 px-3 py-1 bg-purple-100 text-purple-700 rounded-full text-sm font-medium"
+                      >
+                        {tag}
+                        <button
+                          type="button"
+                          onClick={() => setTags(tags.filter((_, i) => i !== index))}
+                          className="hover:bg-purple-200 rounded-full p-0.5 transition-colors"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                    <input
+                      id="tags"
+                      type="text"
+                      placeholder={tags.length === 0 ? "Type a tag and press Enter..." : ""}
+                      value={tagInput}
+                      onChange={(e) => setTagInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && tagInput.trim()) {
+                          e.preventDefault()
+                          const newTag = tagInput.trim()
+                          if (!tags.includes(newTag)) {
+                            setTags([...tags, newTag])
+                          }
+                          setTagInput('')
+                        } else if (e.key === 'Backspace' && !tagInput && tags.length > 0) {
+                          setTags(tags.slice(0, -1))
+                        }
+                      }}
+                      disabled={isLoading}
+                      className="flex-1 min-w-[120px] outline-none bg-transparent text-sm"
+                    />
+                  </div>
+                  <p className="text-sm text-slate-500">
+                    Press Enter to add a tag, Backspace to remove the last one
+                  </p>
+                </div>
+              )}
 
               <div className="flex justify-end pt-4">
                 <Button
@@ -237,47 +540,54 @@ export default function NewScanPage() {
                   className="bg-purple-600 hover:bg-purple-700"
                   disabled={!formData.target}
                 >
-                  Next: Configuration
+                  Next: Options
                 </Button>
               </div>
             </CardContent>
           </Card>
         )}
 
-        {/* Step 2: Configuration */}
+        {/* Step 2: Options (Database + AI) */}
         {currentStep === 2 && (
           <div className="space-y-6">
-            {/* Target Type */}
+            {/* Database Type (Optional) */}
             <Card>
               <CardHeader>
-                <CardTitle>Target Type</CardTitle>
+                <CardTitle className="flex items-center gap-2">
+                  <Database className="h-5 w-5 text-purple-600" />
+                  Database Type (Optional)
+                </CardTitle>
                 <CardDescription>
-                  Select the type of target you're scanning
+                  Help SQLMap with targeted SQL injection testing. Leave on Auto-detect if unsure.
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {TARGET_TYPES.map((type) => {
-                    const Icon = type.icon
-                    const isSelected = formData.targetType === type.id
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setFormData({ ...formData, database: '' })}
+                    className={`p-3 rounded-lg border-2 text-sm font-medium transition-all ${
+                      formData.database === ''
+                        ? 'border-purple-600 bg-purple-50 text-purple-700'
+                        : 'border-slate-200 text-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    Auto-detect
+                  </button>
+                  {DATABASES.map((db) => {
+                    const isSelected = formData.database === db.id
                     return (
                       <button
-                        key={type.id}
+                        key={db.id}
                         type="button"
-                        onClick={() => setFormData({ ...formData, targetType: type.id })}
-                        className={`p-4 rounded-lg border-2 transition-all text-left ${
+                        onClick={() => setFormData({ ...formData, database: db.id })}
+                        className={`p-3 rounded-lg border-2 text-sm font-medium transition-all ${
                           isSelected
-                            ? 'border-purple-600 bg-purple-50'
-                            : 'border-slate-200 hover:border-slate-300'
+                            ? 'border-purple-600 bg-purple-50 text-purple-700'
+                            : 'border-slate-200 text-slate-700 hover:border-slate-300'
                         }`}
                       >
-                        <Icon
-                          className={`h-8 w-8 mb-3 ${
-                            isSelected ? 'text-purple-600' : 'text-slate-400'
-                          }`}
-                        />
-                        <h3 className="font-semibold text-slate-900 mb-1">{type.name}</h3>
-                        <p className="text-sm text-slate-600">{type.description}</p>
+                        {db.name}
                       </button>
                     )
                   })}
@@ -285,146 +595,41 @@ export default function NewScanPage() {
               </CardContent>
             </Card>
 
-            {/* Technologies */}
+            {/* AI Analysis */}
             <Card>
               <CardHeader>
-                <CardTitle>Technologies</CardTitle>
+                <CardTitle className="flex items-center gap-2">
+                  <Sparkles className="h-5 w-5 text-purple-600" />
+                  AI-Powered Analysis
+                </CardTitle>
                 <CardDescription>
-                  Select technologies used by the target for specialized testing
+                  Enhance vulnerability detection with artificial intelligence
                 </CardDescription>
               </CardHeader>
-              <CardContent>
-                <div className="space-y-4">
-                  {Object.entries(techsByCategory).map(([category, techs]) => (
-                    <div key={category}>
-                      <h4 className="text-sm font-semibold text-slate-700 mb-3">{category}</h4>
-                      <div className="flex flex-wrap gap-2">
-                        {techs.map((tech) => {
-                          const isSelected = formData.technologies.includes(tech.id)
-                          return (
-                            <button
-                              key={tech.id}
-                              type="button"
-                              onClick={() => toggleTechnology(tech.id)}
-                              className={`px-4 py-2 rounded-full border-2 text-sm font-medium transition-all ${
-                                isSelected
-                                  ? 'border-purple-600 bg-purple-600 text-white'
-                                  : 'border-slate-200 text-slate-700 hover:border-slate-300'
-                              }`}
-                            >
-                              {tech.id}
-                            </button>
-                          )
-                        })}
-                      </div>
+              <CardContent className="space-y-6">
+                {/* AI Toggle */}
+                <div className="flex items-start justify-between p-4 bg-gradient-to-r from-purple-50 to-pink-50 rounded-lg border border-purple-200">
+                  <div className="space-y-1 flex-1">
+                    <div className="flex items-center gap-2">
+                      <Zap className="h-5 w-5 text-purple-600" />
+                      <Label htmlFor="useAI" className="text-base font-semibold">
+                        Enable AI Analysis
+                      </Label>
                     </div>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Database Type */}
-            {(formData.targetType === 'database' || formData.technologies.length > 0) && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <Database className="h-5 w-5 text-purple-600" />
-                    Database Type
-                  </CardTitle>
-                  <CardDescription>
-                    Specify database type for targeted SQL injection testing
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setFormData({ ...formData, database: '' })}
-                      className={`p-3 rounded-lg border-2 text-sm font-medium transition-all ${
-                        formData.database === ''
-                          ? 'border-purple-600 bg-purple-50 text-purple-700'
-                          : 'border-slate-200 text-slate-700 hover:border-slate-300'
-                      }`}
-                    >
-                      Auto-detect
-                    </button>
-                    {DATABASES.map((db) => {
-                      const isSelected = formData.database === db.id
-                      return (
-                        <button
-                          key={db.id}
-                          type="button"
-                          onClick={() => setFormData({ ...formData, database: db.id })}
-                          className={`p-3 rounded-lg border-2 text-sm font-medium transition-all ${
-                            isSelected
-                              ? 'border-purple-600 bg-purple-50 text-purple-700'
-                              : 'border-slate-200 text-slate-700 hover:border-slate-300'
-                          }`}
-                        >
-                          {db.name}
-                        </button>
-                      )
-                    })}
+                    <p className="text-sm text-slate-600">
+                      Use AI to enhance vulnerability detection, provide intelligent recommendations,
+                      and prioritize remediation efforts
+                    </p>
                   </div>
-                </CardContent>
-              </Card>
-            )}
-
-            <div className="flex justify-between pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setCurrentStep(1)}
-              >
-                Back
-              </Button>
-              <Button
-                type="button"
-                onClick={() => setCurrentStep(3)}
-                className="bg-purple-600 hover:bg-purple-700"
-              >
-                Next: AI Analysis
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 3: AI Analysis */}
-        {currentStep === 3 && (
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Sparkles className="h-5 w-5 text-purple-600" />
-                AI-Powered Analysis
-              </CardTitle>
-              <CardDescription>
-                Enhance vulnerability detection with artificial intelligence
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              {/* AI Toggle */}
-              <div className="flex items-start justify-between p-4 bg-gradient-to-r from-purple-50 to-pink-50 rounded-lg border border-purple-200">
-                <div className="space-y-1 flex-1">
-                  <div className="flex items-center gap-2">
-                    <Zap className="h-5 w-5 text-purple-600" />
-                    <Label htmlFor="useAI" className="text-base font-semibold">
-                      Enable AI Analysis
-                    </Label>
-                  </div>
-                  <p className="text-sm text-slate-600">
-                    Use AI to enhance vulnerability detection, provide intelligent recommendations,
-                    and prioritize remediation efforts
-                  </p>
-                </div>
-                <Switch
-                  id="useAI"
-                  checked={formData.useAI}
-                  onCheckedChange={(checked) =>
-                    setFormData({
-                      ...formData,
-                      useAI: checked,
-                      aiProvider: checked ? formData.aiProvider : '',
-                      aiModel: checked ? formData.aiModel : '',
+                  <Switch
+                    id="useAI"
+                    checked={formData.useAI}
+                    onCheckedChange={(checked) =>
+                      setFormData({
+                        ...formData,
+                        useAI: checked,
+                        aiProvider: checked ? formData.aiProvider : '',
+                        aiModel: checked ? formData.aiModel : '',
                     })
                   }
                   disabled={isLoading}
@@ -506,40 +711,114 @@ export default function NewScanPage() {
                   )}
                 </div>
               )}
-
-              {/* Actions */}
-              <div className="flex justify-between pt-4 border-t">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setCurrentStep(2)}
-                  disabled={isLoading}
-                >
-                  Back
-                </Button>
-                <Button
-                  type="submit"
-                  className="bg-purple-600 hover:bg-purple-700 px-8"
-                  size="lg"
-                  disabled={isLoading || (formData.useAI && (!formData.aiProvider || !formData.aiModel))}
-                >
-                  {isLoading ? (
-                    <>
-                      <Clock className="h-4 w-4 mr-2 animate-spin" />
-                      Launching...
-                    </>
-                  ) : (
-                    <>
-                      <Shield className="h-4 w-4 mr-2" />
-                      Launch Security Scan
-                    </>
-                  )}
-                </Button>
-              </div>
             </CardContent>
           </Card>
+
+          {/* Actions */}
+          <div className="flex justify-between pt-4">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCurrentStep(1)}
+              disabled={isLoading}
+            >
+              Back
+            </Button>
+            <Button
+              type="submit"
+              className="bg-purple-600 hover:bg-purple-700 px-8"
+              size="lg"
+              disabled={isLoading || (formData.useAI && (!formData.aiProvider || !formData.aiModel))}
+            >
+              {isLoading ? (
+                <>
+                  <Clock className="h-4 w-4 mr-2 animate-spin" />
+                  Launching...
+                </>
+              ) : (
+                <>
+                  <Shield className="h-4 w-4 mr-2" />
+                  Launch Security Scan
+                </>
+              )}
+            </Button>
+          </div>
+        </div>
         )}
       </form>
+
+      {/* Quick Add Endpoint Modal */}
+      <Dialog open={showAddEndpointModal} onOpenChange={setShowAddEndpointModal}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Plus className="h-5 w-5 text-purple-600" />
+              Add New Endpoint
+            </DialogTitle>
+            <DialogDescription>
+              Add a new endpoint to scan. You can add more details later in the Endpoints page.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleQuickAddEndpoint} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="endpoint-name">Name *</Label>
+              <Input
+                id="endpoint-name"
+                placeholder="e.g., SIJEC, Portal Cajamag"
+                value={newEndpoint.name}
+                onChange={(e) => setNewEndpoint({ ...newEndpoint, name: e.target.value })}
+                required
+                disabled={addingEndpoint}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="endpoint-url">URL *</Label>
+              <Input
+                id="endpoint-url"
+                type="url"
+                placeholder="https://example.com"
+                value={newEndpoint.url}
+                onChange={(e) => setNewEndpoint({ ...newEndpoint, url: e.target.value })}
+                required
+                disabled={addingEndpoint}
+                className={newEndpoint.url && !isValidUrl(newEndpoint.url) ? 'border-red-500 focus-visible:ring-red-500' : ''}
+              />
+              {newEndpoint.url && !isValidUrl(newEndpoint.url) && (
+                <p className="text-sm text-red-500">
+                  Please enter a valid URL (must start with http:// or https://)
+                </p>
+              )}
+            </div>
+            <DialogFooter className="gap-2">
+              <Button 
+                type="button" 
+                variant="outline" 
+                onClick={() => setShowAddEndpointModal(false)}
+                disabled={addingEndpoint}
+              >
+                Cancel
+              </Button>
+              <Button 
+                type="submit" 
+                className="bg-purple-600 hover:bg-purple-700"
+                disabled={addingEndpoint || !newEndpoint.name || !newEndpoint.url || !isValidUrl(newEndpoint.url)}
+              >
+                {addingEndpoint ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Adding...
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-4 w-4 mr-2" />
+                    Add & Select
+                  </>
+                )}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

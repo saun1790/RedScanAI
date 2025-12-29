@@ -1,0 +1,613 @@
+'use client'
+
+import { useState, useEffect } from 'react'
+import { useSearchParams } from 'next/navigation'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+  DialogFooter,
+} from '@/components/ui/dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
+import {
+  Calendar,
+  Plus,
+  Trash2,
+  Clock,
+  Loader2,
+  Globe,
+  Sparkles,
+  CheckCircle2,
+  XCircle,
+  AlertCircle,
+  Play,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { AI_PROVIDERS, getProviderModels } from '@/lib/ai-models'
+
+interface Endpoint {
+  id: string
+  name: string
+  url: string
+  type: string
+  targetType: string | null
+  technologies: string[]
+  database: string | null
+}
+
+interface ScheduledScan {
+  id: string
+  endpointId: string
+  endpointName: string | null
+  endpointUrl: string | null
+  scheduledAt: string
+  timezone: string
+  status: string
+  celeryTaskId: string | null
+  scanId: string | null
+  createdAt: string
+}
+
+export default function SchedulePage() {
+  const searchParams = useSearchParams()
+  const preselectedEndpoint = searchParams.get('endpoint')
+  
+  const [endpoints, setEndpoints] = useState<Endpoint[]>([])
+  const [scheduledScans, setScheduledScans] = useState<ScheduledScan[]>([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [isDialogOpen, setIsDialogOpen] = useState(false)
+  const [isSaving, setIsSaving] = useState(false)
+  
+  const [formData, setFormData] = useState({
+    endpointId: preselectedEndpoint || '',
+    scheduledDate: '',
+    scheduledTime: '',
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    useAI: false,
+    aiProvider: '',
+    aiModel: '',
+  })
+
+  const selectedProviderModels = formData.aiProvider
+    ? getProviderModels(formData.aiProvider)
+    : []
+
+  useEffect(() => {
+    fetchData()
+  }, [])
+
+  useEffect(() => {
+    if (preselectedEndpoint) {
+      setFormData(prev => ({ ...prev, endpointId: preselectedEndpoint }))
+      setIsDialogOpen(true)
+    }
+  }, [preselectedEndpoint])
+
+  const fetchData = async () => {
+    try {
+      const [endpointsRes, scheduledRes] = await Promise.all([
+        fetch('/api/endpoints'),
+        fetch('/api/scans/scheduled?include_completed=true'),
+      ])
+      
+      if (endpointsRes.ok) {
+        setEndpoints(await endpointsRes.json())
+      }
+      if (scheduledRes.ok) {
+        setScheduledScans(await scheduledRes.json())
+      }
+    } catch (error) {
+      toast.error('Error loading data')
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const getApiKeyForProvider = (provider: string): string | null => {
+    try {
+      const saved = localStorage.getItem('ai_settings')
+      if (!saved) return null
+      const settings = JSON.parse(saved)
+      switch (provider) {
+        case 'openai': return settings.openaiApiKey || null
+        case 'anthropic': return settings.anthropicApiKey || null
+        case 'gemini': return settings.googleApiKey || null
+        default: return null
+      }
+    } catch {
+      return null
+    }
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    
+    if (!formData.endpointId || !formData.scheduledDate || !formData.scheduledTime) {
+      toast.error('Please fill all required fields')
+      return
+    }
+    
+    setIsSaving(true)
+    
+    try {
+      // Combine date and time into ISO 8601 format
+      const scheduledAt = new Date(`${formData.scheduledDate}T${formData.scheduledTime}:00`)
+      
+      // Validate it's in the future
+      if (scheduledAt <= new Date()) {
+        toast.error('Scheduled time must be in the future')
+        setIsSaving(false)
+        return
+      }
+      
+      // Get AI API key if needed
+      let aiApiKey: string | null = null
+      if (formData.useAI && formData.aiProvider) {
+        aiApiKey = getApiKeyForProvider(formData.aiProvider)
+        if (!aiApiKey) {
+          toast.error(`No API key configured for ${formData.aiProvider}. Please configure it in Settings.`)
+          setIsSaving(false)
+          return
+        }
+      }
+      
+      const res = await fetch('/api/scans/schedule', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpointId: formData.endpointId,
+          scheduledAt: scheduledAt.toISOString(),
+          timezone: formData.timezone,
+          useAI: formData.useAI,
+          aiProvider: formData.aiProvider || null,
+          aiModel: formData.aiModel || null,
+          aiApiKey,
+        }),
+      })
+      
+      if (!res.ok) {
+        const data = await res.json()
+        throw new Error(data.detail || 'Failed to schedule scan')
+      }
+      
+      toast.success('Scan scheduled successfully!')
+      setIsDialogOpen(false)
+      resetForm()
+      fetchData()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Error scheduling scan')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  const handleCancel = async (id: string) => {
+    if (!confirm('Are you sure you want to cancel this scheduled scan?')) return
+    
+    try {
+      const res = await fetch(`/api/scans/scheduled/${id}`, { method: 'DELETE' })
+      if (!res.ok) throw new Error('Failed to cancel')
+      toast.success('Scheduled scan cancelled')
+      fetchData()
+    } catch (error) {
+      toast.error('Error cancelling scheduled scan')
+    }
+  }
+
+  const resetForm = () => {
+    setFormData({
+      endpointId: '',
+      scheduledDate: '',
+      scheduledTime: '',
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      useAI: false,
+      aiProvider: '',
+      aiModel: '',
+    })
+  }
+
+  const getStatusBadge = (status: string) => {
+    switch (status) {
+      case 'PENDING':
+      case 'QUEUED':
+        return (
+          <span className="flex items-center gap-1 text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-full">
+            <Clock className="h-3 w-3" />
+            {status}
+          </span>
+        )
+      case 'RUNNING':
+        return (
+          <span className="flex items-center gap-1 text-xs bg-yellow-100 text-yellow-700 px-2 py-1 rounded-full">
+            <Play className="h-3 w-3" />
+            Running
+          </span>
+        )
+      case 'COMPLETED':
+        return (
+          <span className="flex items-center gap-1 text-xs bg-green-100 text-green-700 px-2 py-1 rounded-full">
+            <CheckCircle2 className="h-3 w-3" />
+            Completed
+          </span>
+        )
+      case 'CANCELLED':
+        return (
+          <span className="flex items-center gap-1 text-xs bg-slate-100 text-slate-700 px-2 py-1 rounded-full">
+            <XCircle className="h-3 w-3" />
+            Cancelled
+          </span>
+        )
+      case 'FAILED':
+        return (
+          <span className="flex items-center gap-1 text-xs bg-red-100 text-red-700 px-2 py-1 rounded-full">
+            <AlertCircle className="h-3 w-3" />
+            Failed
+          </span>
+        )
+      default:
+        return (
+          <span className="text-xs bg-slate-100 text-slate-700 px-2 py-1 rounded-full">
+            {status}
+          </span>
+        )
+    }
+  }
+
+  const formatScheduledTime = (isoString: string) => {
+    const date = new Date(isoString)
+    return date.toLocaleString()
+  }
+
+  const getTimeUntil = (isoString: string) => {
+    const date = new Date(isoString)
+    const now = new Date()
+    const diff = date.getTime() - now.getTime()
+    
+    if (diff < 0) return 'Past'
+    
+    const hours = Math.floor(diff / (1000 * 60 * 60))
+    const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60))
+    
+    if (hours > 24) {
+      const days = Math.floor(hours / 24)
+      return `in ${days} day${days > 1 ? 's' : ''}`
+    }
+    if (hours > 0) {
+      return `in ${hours}h ${minutes}m`
+    }
+    return `in ${minutes} min`
+  }
+
+  // Get today's date in YYYY-MM-DD format for min date
+  const today = new Date().toISOString().split('T')[0]
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <Loader2 className="h-8 w-8 animate-spin text-purple-600" />
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold text-slate-900">Scheduled Scans</h1>
+          <p className="text-slate-600 mt-1">
+            Schedule scans to run at a specific time
+          </p>
+        </div>
+        
+        <Dialog open={isDialogOpen} onOpenChange={(open) => {
+          setIsDialogOpen(open)
+          if (!open) resetForm()
+        }}>
+          <DialogTrigger asChild>
+            <Button className="bg-purple-600 hover:bg-purple-700" disabled={endpoints.length === 0}>
+              <Plus className="h-4 w-4 mr-2" />
+              Schedule Scan
+            </Button>
+          </DialogTrigger>
+          <DialogContent className="sm:max-w-[500px]">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Calendar className="h-5 w-5 text-purple-600" />
+                Schedule New Scan
+              </DialogTitle>
+              <DialogDescription>
+                The scan will automatically start at the scheduled time
+              </DialogDescription>
+            </DialogHeader>
+            
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="space-y-2">
+                <Label>Endpoint *</Label>
+                <Select
+                  value={formData.endpointId}
+                  onValueChange={(value) => setFormData({ ...formData, endpointId: value })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select endpoint" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {endpoints.map((ep) => (
+                      <SelectItem key={ep.id} value={ep.id}>
+                        <div className="flex items-center gap-2">
+                          <Globe className="h-4 w-4" />
+                          <span>{ep.name}</span>
+                          <span className="text-xs text-slate-400">({ep.url})</span>
+                        </div>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {endpoints.length === 0 && (
+                  <p className="text-xs text-orange-600">
+                    No endpoints yet. <a href="/dashboard/endpoints" className="underline">Add one first</a>
+                  </p>
+                )}
+              </div>
+              
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="date">Date *</Label>
+                  <Input
+                    id="date"
+                    type="date"
+                    min={today}
+                    value={formData.scheduledDate}
+                    onChange={(e) => setFormData({ ...formData, scheduledDate: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="time">Time *</Label>
+                  <Input
+                    id="time"
+                    type="time"
+                    value={formData.scheduledTime}
+                    onChange={(e) => setFormData({ ...formData, scheduledTime: e.target.value })}
+                    required
+                  />
+                </div>
+              </div>
+              
+              <div className="space-y-2">
+                <Label>Timezone</Label>
+                <Input
+                  value={formData.timezone}
+                  disabled
+                  className="bg-slate-50"
+                />
+              </div>
+              
+              <div className="border-t pt-4">
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-5 w-5 text-purple-600" />
+                    <Label htmlFor="ai" className="font-medium">AI Analysis</Label>
+                  </div>
+                  <Switch
+                    id="ai"
+                    checked={formData.useAI}
+                    onCheckedChange={(checked) => setFormData({ 
+                      ...formData, 
+                      useAI: checked,
+                      aiProvider: checked ? formData.aiProvider : '',
+                      aiModel: checked ? formData.aiModel : ''
+                    })}
+                  />
+                </div>
+                
+                {formData.useAI && (
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label>AI Provider</Label>
+                      <Select
+                        value={formData.aiProvider}
+                        onValueChange={(value) => setFormData({ 
+                          ...formData, 
+                          aiProvider: value,
+                          aiModel: ''
+                        })}
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select provider" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {AI_PROVIDERS.map((p) => (
+                            <SelectItem key={p.id} value={p.id}>
+                              {p.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Model</Label>
+                      <Select
+                        value={formData.aiModel}
+                        onValueChange={(value) => setFormData({ ...formData, aiModel: value })}
+                        disabled={!formData.aiProvider}
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select model" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {selectedProviderModels.map((m) => (
+                            <SelectItem key={m.id} value={m.id}>
+                              {m.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                )}
+              </div>
+              
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
+                  Cancel
+                </Button>
+                <Button 
+                  type="submit" 
+                  className="bg-purple-600 hover:bg-purple-700"
+                  disabled={isSaving}
+                >
+                  {isSaving ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Scheduling...
+                    </>
+                  ) : (
+                    <>
+                      <Calendar className="h-4 w-4 mr-2" />
+                      Schedule Scan
+                    </>
+                  )}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      </div>
+
+      {endpoints.length === 0 ? (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center py-12">
+            <Globe className="h-12 w-12 text-slate-400 mb-4" />
+            <h3 className="text-lg font-medium text-slate-900">No endpoints available</h3>
+            <p className="text-slate-600 mb-4">Add endpoints first to schedule scans</p>
+            <Button onClick={() => window.location.href = '/dashboard/endpoints'} className="bg-purple-600 hover:bg-purple-700">
+              <Plus className="h-4 w-4 mr-2" />
+              Add Endpoint
+            </Button>
+          </CardContent>
+        </Card>
+      ) : scheduledScans.length === 0 ? (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center py-12">
+            <Calendar className="h-12 w-12 text-slate-400 mb-4" />
+            <h3 className="text-lg font-medium text-slate-900">No scheduled scans</h3>
+            <p className="text-slate-600 mb-4">Schedule your first scan to run automatically</p>
+            <Button onClick={() => setIsDialogOpen(true)} className="bg-purple-600 hover:bg-purple-700">
+              <Plus className="h-4 w-4 mr-2" />
+              Schedule Scan
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="space-y-4">
+          {/* Pending scans */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Clock className="h-5 w-5 text-blue-600" />
+                Upcoming Scans
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="divide-y">
+                {scheduledScans
+                  .filter(s => s.status === 'PENDING' || s.status === 'QUEUED')
+                  .map((scan) => (
+                    <div key={scan.id} className="py-4 flex items-center justify-between">
+                      <div className="flex items-center gap-4">
+                        <div className="w-10 h-10 rounded-full bg-purple-100 flex items-center justify-center">
+                          <Globe className="h-5 w-5 text-purple-600" />
+                        </div>
+                        <div>
+                          <p className="font-medium">{scan.endpointName || 'Unknown'}</p>
+                          <p className="text-sm text-slate-500">{scan.endpointUrl}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-4">
+                        <div className="text-right">
+                          <p className="text-sm font-medium">{formatScheduledTime(scan.scheduledAt)}</p>
+                          <p className="text-xs text-slate-500">{getTimeUntil(scan.scheduledAt)}</p>
+                        </div>
+                        {getStatusBadge(scan.status)}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="text-red-600 hover:text-red-700"
+                          onClick={() => handleCancel(scan.id)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                {scheduledScans.filter(s => s.status === 'PENDING' || s.status === 'QUEUED').length === 0 && (
+                  <p className="text-slate-500 py-4 text-center">No upcoming scans</p>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Past scans */}
+          {scheduledScans.filter(s => !['PENDING', 'QUEUED'].includes(s.status)).length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <CheckCircle2 className="h-5 w-5 text-green-600" />
+                  History
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="divide-y">
+                  {scheduledScans
+                    .filter(s => !['PENDING', 'QUEUED'].includes(s.status))
+                    .map((scan) => (
+                      <div key={scan.id} className="py-4 flex items-center justify-between">
+                        <div className="flex items-center gap-4">
+                          <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center">
+                            <Globe className="h-5 w-5 text-slate-600" />
+                          </div>
+                          <div>
+                            <p className="font-medium">{scan.endpointName || 'Unknown'}</p>
+                            <p className="text-sm text-slate-500">{scan.endpointUrl}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-4">
+                          <div className="text-right">
+                            <p className="text-sm font-medium">{formatScheduledTime(scan.scheduledAt)}</p>
+                          </div>
+                          {getStatusBadge(scan.status)}
+                          {scan.scanId && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => window.location.href = `/dashboard/scans/${scan.scanId}`}
+                            >
+                              View
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

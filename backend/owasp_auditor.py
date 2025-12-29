@@ -34,6 +34,14 @@ try:
     from scanners.advanced_sqlmap import AdvancedSQLMap
     from scanners.openvas_scanner import OpenVASScanner
     from scanners.nuclei_scanner import NucleiScanner
+    # New v6.0 scanners
+    from scanners.nosql_scanner import NoSQLScanner
+    from scanners.xxe_scanner import XXEScanner
+    from scanners.ssti_scanner import SSTIScanner
+    from scanners.graphql_scanner import GraphQLScanner
+    from scanners.springboot_scanner import SpringBootScanner
+    from scanners.django_scanner import DjangoScanner
+    from scanners.flask_scanner import FlaskScanner
     from ai_vulnerability_analyzer import AIVulnerabilityAnalyzer
     INTELLIGENT_SCANNERS_AVAILABLE = True
 except ImportError:
@@ -688,24 +696,24 @@ class OWASPAuditor:
             print(f"{Colors.RED}[!] Error in ZAP scanning: {e}{Colors.RESET}")
             phase_results['zap_scan'] = {'success': False, 'error': str(e)}
 
-        # 8.3 Advanced SQLMap with Evasion
-        # DISABLED: SQLMap is too slow and aggressive, causing timeouts and WAF blocks
-        # SQL injection is already detected by: Nuclei, Nikto, Custom SQLi scanner, ZAP
-        print(f"\n{Colors.YELLOW}[i] SQLMap disabled (too slow) - SQL injection already detected by other tools{Colors.RESET}")
-        phase_results['advanced_sqlmap'] = {'success': False, 'reason': 'disabled_by_default'}
-
-        # Uncomment below to re-enable SQLMap scanning:
-        # try:
-        #     sqlmap_scanner = AdvancedSQLMap(self.target, self.output_dir)
-        #     sqlmap_vulns = sqlmap_scanner.scan(aggressive=True)
-        #     print(f"{Colors.GREEN}[✓] Advanced SQLMap completed - Found {len(sqlmap_vulns)} SQL injection vulnerabilities{Colors.RESET}")
-        #     phase_results['advanced_sqlmap'] = {
-        #         'success': True,
-        #         'vulnerabilities': len(sqlmap_vulns)
-        #     }
-        # except Exception as e:
-        #     print(f"{Colors.RED}[!] Error in advanced SQLMap: {e}{Colors.RESET}")
-        #     phase_results['advanced_sqlmap'] = {'success': False, 'error': str(e)}
+        # 8.3 Advanced SQLMap with Evasion (OPTIMIZED v6.0)
+        # ENABLED: Now optimized for speed (5 targets, 60s timeout, --technique=B)
+        # Expected time: 5-7 minutes (was 15-20 minutes)
+        print(f"\n{Colors.CYAN}[*] Starting OPTIMIZED SQLMap scan (v6.0)...{Colors.RESET}")
+        if self.database_type:
+            print(f"{Colors.YELLOW}[i] Targeting {self.database_type} database (faster testing){Colors.RESET}")
+        
+        try:
+            sqlmap_scanner = AdvancedSQLMap(self.target, self.output_dir, database_type=self.database_type)
+            sqlmap_vulns = sqlmap_scanner.scan(aggressive=False)  # aggressive=False for speed
+            print(f"{Colors.GREEN}[✓] Advanced SQLMap completed - Found {len(sqlmap_vulns)} SQL injection vulnerabilities{Colors.RESET}")
+            phase_results['advanced_sqlmap'] = {
+                'success': True,
+                'vulnerabilities': len(sqlmap_vulns)
+            }
+        except Exception as e:
+            print(f"{Colors.RED}[!] Error in advanced SQLMap: {e}{Colors.RESET}")
+            phase_results['advanced_sqlmap'] = {'success': False, 'error': str(e)}
 
         # 8.4 OpenVAS (Optional - muy pesado, solo si está instalado)
         print(f"\n{Colors.CYAN}[*] Checking for OpenVAS/GVM...{Colors.RESET}")
@@ -784,10 +792,218 @@ class OWASPAuditor:
         self.results['nuclei_scanning'] = phase_results
         return phase_results
 
-    def phase_10_ai_analysis(self):
-        """Phase 10: AI-Powered Vulnerability Analysis"""
+    def phase_10_advanced_injection_testing(self):
+        """Phase 10: Advanced Injection Testing (v6.0 - NoSQL, XXE, SSTI, GraphQL)"""
         print(f"\n{Colors.BOLD}{Colors.MAGENTA}{'='*70}")
-        print(f"PHASE 10: AI ANALYSIS (OpenAI/Anthropic/Gemini for prioritization)")
+        print(f"PHASE 10: ADVANCED INJECTION TESTING (v6.0)")
+        print(f"{'='*70}{Colors.RESET}\n")
+
+        phase_results = {}
+
+        if not INTELLIGENT_SCANNERS_AVAILABLE:
+            print(f"{Colors.YELLOW}[!] Advanced scanners not available, skipping...{Colors.RESET}\n")
+            self.results['advanced_injection'] = phase_results
+            return phase_results
+
+        # NOTE: These scanners are SMART - they auto-detect if technology is present
+        # They will return empty results if technology is not found, so safe to run always
+
+        # 10.1 NoSQL Injection Scanner (auto-detects MongoDB, Redis, CouchDB)
+        print(f"\n{Colors.CYAN}[*] Testing NoSQL injection (auto-detecting MongoDB, Redis, CouchDB)...{Colors.RESET}")
+        try:
+            nosql_scanner = NoSQLScanner(self.target, self.output_dir)
+            nosql_vulns = nosql_scanner.scan()
+            
+            if nosql_vulns:
+                print(f"{Colors.GREEN}[✓] NoSQL scan completed - Found {len(nosql_vulns)} vulnerabilities{Colors.RESET}")
+            else:
+                print(f"{Colors.YELLOW}[i] No NoSQL database detected or no vulnerabilities found{Colors.RESET}")
+            
+            phase_results['nosql_injection'] = {
+                'success': True,
+                'vulnerabilities': len(nosql_vulns)
+            }
+        except Exception as e:
+            print(f"{Colors.RED}[!] Error in NoSQL scanning: {e}{Colors.RESET}")
+            phase_results['nosql_injection'] = {'success': False, 'error': str(e)}
+
+        # 10.2 XXE Scanner (auto-detects XML endpoints)
+        print(f"\n{Colors.CYAN}[*] Testing XXE (auto-detecting XML endpoints)...{Colors.RESET}")
+        try:
+            xxe_scanner = XXEScanner(self.target, self.output_dir)
+            xxe_vulns = xxe_scanner.scan()
+            
+            if xxe_vulns:
+                print(f"{Colors.GREEN}[✓] XXE scan completed - Found {len(xxe_vulns)} vulnerabilities{Colors.RESET}")
+            else:
+                print(f"{Colors.YELLOW}[i] No XML endpoints detected or no vulnerabilities found{Colors.RESET}")
+            
+            phase_results['xxe_injection'] = {
+                'success': True,
+                'vulnerabilities': len(xxe_vulns)
+            }
+        except Exception as e:
+            print(f"{Colors.RED}[!] Error in XXE scanning: {e}{Colors.RESET}")
+            phase_results['xxe_injection'] = {'success': False, 'error': str(e)}
+
+        # 10.3 SSTI Scanner (auto-detects template engines)
+        print(f"\n{Colors.CYAN}[*] Testing SSTI (auto-detecting template engines)...{Colors.RESET}")
+        try:
+            ssti_scanner = SSTIScanner(self.target, self.output_dir)
+            ssti_vulns = ssti_scanner.scan()
+            
+            if ssti_vulns:
+                print(f"{Colors.GREEN}[✓] SSTI scan completed - Found {len(ssti_vulns)} vulnerabilities{Colors.RESET}")
+            else:
+                print(f"{Colors.YELLOW}[i] No template engine detected or no vulnerabilities found{Colors.RESET}")
+            
+            phase_results['ssti_injection'] = {
+                'success': True,
+                'vulnerabilities': len(ssti_vulns)
+            }
+        except Exception as e:
+            print(f"{Colors.RED}[!] Error in SSTI scanning: {e}{Colors.RESET}")
+            phase_results['ssti_injection'] = {'success': False, 'error': str(e)}
+
+        # 10.4 GraphQL Scanner (auto-detects GraphQL endpoints)
+        print(f"\n{Colors.CYAN}[*] Testing GraphQL security (auto-detecting endpoints)...{Colors.RESET}")
+        try:
+            graphql_scanner = GraphQLScanner(self.target, self.output_dir)
+            graphql_vulns = graphql_scanner.scan()
+            
+            if graphql_vulns:
+                print(f"{Colors.GREEN}[✓] GraphQL scan completed - Found {len(graphql_vulns)} vulnerabilities{Colors.RESET}")
+            else:
+                print(f"{Colors.YELLOW}[i] No GraphQL endpoint detected or no vulnerabilities found{Colors.RESET}")
+            
+            phase_results['graphql_security'] = {
+                'success': True,
+                'vulnerabilities': len(graphql_vulns)
+            }
+        except Exception as e:
+            print(f"{Colors.RED}[!] Error in GraphQL scanning: {e}{Colors.RESET}")
+            phase_results['graphql_security'] = {'success': False, 'error': str(e)}
+
+        # Summary
+        print(f"\n{Colors.BOLD}{Colors.GREEN}Phase 10 Summary:{Colors.RESET}")
+        total_vulns = sum(phase_results.get(k, {}).get('vulnerabilities', 0) 
+                         for k in ['nosql_injection', 'xxe_injection', 'ssti_injection', 'graphql_security'])
+        scanners_found_vulns = sum(1 for k in ['nosql_injection', 'xxe_injection', 'ssti_injection', 'graphql_security']
+                                   if phase_results.get(k, {}).get('vulnerabilities', 0) > 0)
+        print(f"  ✓ Scanners that found issues: {scanners_found_vulns}/4")
+        print(f"  ✓ Total advanced injection vulnerabilities: {total_vulns}")
+        if total_vulns > 0:
+            print(f"  ✓ NoSQL injection: {phase_results.get('nosql_injection', {}).get('vulnerabilities', 0)}")
+            print(f"  ✓ XXE vulnerabilities: {phase_results.get('xxe_injection', {}).get('vulnerabilities', 0)}")
+            print(f"  ✓ SSTI vulnerabilities: {phase_results.get('ssti_injection', {}).get('vulnerabilities', 0)}")
+            print(f"  ✓ GraphQL issues: {phase_results.get('graphql_security', {}).get('vulnerabilities', 0)}")
+
+        self.results['advanced_injection'] = phase_results
+        return phase_results
+
+    def phase_11_framework_detection(self):
+        """Phase 11: Framework-Specific Security Testing (v6.0 - Spring Boot, Django, Flask)"""
+        print(f"\n{Colors.BOLD}{Colors.MAGENTA}{'='*70}")
+        print(f"PHASE 11: FRAMEWORK-SPECIFIC TESTING (v6.0)")
+        print(f"{'='*70}{Colors.RESET}\n")
+
+        phase_results = {}
+
+        if not INTELLIGENT_SCANNERS_AVAILABLE:
+            print(f"{Colors.YELLOW}[!] Framework scanners not available, skipping...{Colors.RESET}\n")
+            self.results['framework_testing'] = phase_results
+            return phase_results
+
+        # NOTE: These scanners AUTO-DETECT their framework first
+        # They return empty [] if framework not detected, so safe to always run
+
+        # 11.1 Spring Boot Scanner (auto-detects Spring Boot)
+        print(f"\n{Colors.CYAN}[*] Testing Spring Boot security (auto-detecting)...{Colors.RESET}")
+        try:
+            spring_scanner = SpringBootScanner(self.target, self.output_dir)
+            spring_vulns = spring_scanner.scan()
+            
+            if spring_vulns:
+                print(f"{Colors.GREEN}[✓] Spring Boot detected - Found {len(spring_vulns)} vulnerabilities{Colors.RESET}")
+                phase_results['springboot'] = {
+                    'success': True,
+                    'detected': True,
+                    'vulnerabilities': len(spring_vulns)
+                }
+            else:
+                print(f"{Colors.YELLOW}[i] Spring Boot not detected{Colors.RESET}")
+                phase_results['springboot'] = {'success': True, 'detected': False, 'vulnerabilities': 0}
+        except Exception as e:
+            print(f"{Colors.RED}[!] Error in Spring Boot scanning: {e}{Colors.RESET}")
+            phase_results['springboot'] = {'success': False, 'error': str(e)}
+
+        # 11.2 Django Scanner (auto-detects Django)
+        print(f"\n{Colors.CYAN}[*] Testing Django security (auto-detecting)...{Colors.RESET}")
+        try:
+            django_scanner = DjangoScanner(self.target, self.output_dir)
+            django_vulns = django_scanner.scan()
+            
+            if django_vulns:
+                print(f"{Colors.GREEN}[✓] Django detected - Found {len(django_vulns)} vulnerabilities{Colors.RESET}")
+                phase_results['django'] = {
+                    'success': True,
+                    'detected': True,
+                    'vulnerabilities': len(django_vulns)
+                }
+            else:
+                print(f"{Colors.YELLOW}[i] Django not detected{Colors.RESET}")
+                phase_results['django'] = {'success': True, 'detected': False, 'vulnerabilities': 0}
+        except Exception as e:
+            print(f"{Colors.RED}[!] Error in Django scanning: {e}{Colors.RESET}")
+            phase_results['django'] = {'success': False, 'error': str(e)}
+
+        # 11.3 Flask Scanner (auto-detects Flask)
+        print(f"\n{Colors.CYAN}[*] Testing Flask security (auto-detecting)...{Colors.RESET}")
+        try:
+            flask_scanner = FlaskScanner(self.target, self.output_dir)
+            flask_vulns = flask_scanner.scan()
+            
+            if flask_vulns:
+                print(f"{Colors.GREEN}[✓] Flask detected - Found {len(flask_vulns)} vulnerabilities{Colors.RESET}")
+                phase_results['flask'] = {
+                    'success': True,
+                    'detected': True,
+                    'vulnerabilities': len(flask_vulns)
+                }
+            else:
+                print(f"{Colors.YELLOW}[i] Flask not detected{Colors.RESET}")
+                phase_results['flask'] = {'success': True, 'detected': False, 'vulnerabilities': 0}
+        except Exception as e:
+            print(f"{Colors.RED}[!] Error in Flask scanning: {e}{Colors.RESET}")
+            phase_results['flask'] = {'success': False, 'error': str(e)}
+
+        # Summary
+        print(f"\n{Colors.BOLD}{Colors.GREEN}Phase 11 Summary:{Colors.RESET}")
+        frameworks_detected = sum(1 for k in ['springboot', 'django', 'flask'] 
+                                 if phase_results.get(k, {}).get('detected'))
+        total_vulns = sum(phase_results.get(k, {}).get('vulnerabilities', 0) 
+                         for k in ['springboot', 'django', 'flask'])
+        
+        print(f"  ✓ Frameworks detected: {frameworks_detected}/3")
+        print(f"  ✓ Total framework vulnerabilities: {total_vulns}")
+        
+        if phase_results.get('springboot', {}).get('detected'):
+            print(f"  ✓ Spring Boot issues: {phase_results['springboot']['vulnerabilities']}")
+        if phase_results.get('django', {}).get('detected'):
+            print(f"  ✓ Django issues: {phase_results['django']['vulnerabilities']}")
+        if phase_results.get('flask', {}).get('detected'):
+            print(f"  ✓ Flask issues: {phase_results['flask']['vulnerabilities']}")
+        
+        if frameworks_detected == 0:
+            print(f"  {Colors.YELLOW}→ No specialized frameworks detected (Spring/Django/Flask){Colors.RESET}")
+
+        self.results['framework_testing'] = phase_results
+        return phase_results
+
+    def phase_12_ai_analysis(self):
+        """Phase 12: AI-Powered Vulnerability Analysis"""
+        print(f"\n{Colors.BOLD}{Colors.MAGENTA}{'='*70}")
+        print(f"PHASE 12: AI ANALYSIS (OpenAI/Anthropic/Gemini for prioritization)")
         print(f"{'='*70}{Colors.RESET}\n")
 
         phase_results = {}
@@ -1667,7 +1883,9 @@ class OWASPAuditor:
         self.phase_07_api_testing()
         self.phase_08_advanced_tools()         # Advanced professional tools (ZAP, OpenVAS, SQLMap, WAF)
         self.phase_09_nuclei_scanning()        # Nuclei with 9,000+ templates
-        self.phase_10_ai_analysis()            # AI-powered analysis and prioritization
+        self.phase_10_advanced_injection_testing()  # v6.0: NoSQL, XXE, SSTI, GraphQL
+        self.phase_11_framework_detection()    # v6.0: Spring Boot, Django, Flask
+        self.phase_12_ai_analysis()            # AI-powered analysis and prioritization
 
         # Analyze results
         print(f"\n{Colors.BOLD}{Colors.CYAN}{'='*70}")

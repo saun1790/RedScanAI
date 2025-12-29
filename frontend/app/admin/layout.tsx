@@ -1,12 +1,35 @@
 'use client'
 
-import { useSession } from 'next-auth/react'
-import { useRouter } from 'next/navigation'
-import { useEffect } from 'react'
+import { useSession, signOut } from 'next-auth/react'
+import { useRouter, usePathname } from 'next/navigation'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Shield, LayoutDashboard, FileText, Users, ArrowLeft } from 'lucide-react'
+import { 
+  Shield, 
+  LayoutDashboard, 
+  FileText, 
+  Users, 
+  Menu,
+  X,
+  ChevronRight,
+  LogOut,
+  Settings,
+  Globe,
+  Calendar
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Toaster } from 'sonner'
+
+const navItems = [
+  { href: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+  { href: '/dashboard/endpoints', icon: Globe, label: 'Endpoints' },
+  { href: '/dashboard/schedule', icon: Calendar, label: 'Schedule' },
+  { href: '/dashboard/reports', icon: FileText, label: 'Reports' },
+]
+
+const adminItems = [
+  { href: '/admin/users', icon: Users, label: 'Users' },
+]
 
 export default function AdminLayout({
   children,
@@ -15,6 +38,8 @@ export default function AdminLayout({
 }) {
   const { data: session, status } = useSession()
   const router = useRouter()
+  const pathname = usePathname()
+  const [sidebarOpen, setSidebarOpen] = useState(false)
 
   useEffect(() => {
     if (status === 'unauthenticated') {
@@ -23,6 +48,11 @@ export default function AdminLayout({
       router.push('/dashboard')
     }
   }, [status, session, router])
+
+  // Close sidebar on route change (mobile)
+  useEffect(() => {
+    setSidebarOpen(false)
+  }, [pathname])
 
   if (status === 'loading') {
     return (
@@ -39,54 +69,170 @@ export default function AdminLayout({
     return null
   }
 
-  return (
-    <div className="min-h-screen bg-slate-50">
-      {/* Header */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-16">
-            <div className="flex items-center gap-4">
-              <Link href="/dashboard" className="flex items-center text-slate-600 hover:text-purple-600">
-                <ArrowLeft className="h-5 w-5 mr-2" />
-                Back to Dashboard
-              </Link>
-              <div className="border-l border-slate-300 h-6"></div>
-              <Shield className="h-8 w-8 text-purple-600" />
-              <span className="text-xl font-bold text-slate-900">
-                Admin Panel
-              </span>
-            </div>
-            <nav className="flex items-center space-x-4">
-              <Link
-                href="/admin/users"
-                className="flex items-center px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:bg-slate-100"
-              >
-                <Users className="h-4 w-4 mr-2" />
-                Manage Users
-              </Link>
-              <Link
-                href="/dashboard"
-                className="flex items-center px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:bg-slate-100"
-              >
-                <LayoutDashboard className="h-4 w-4 mr-2" />
-                Dashboard
-              </Link>
-              <Link
-                href="/dashboard/reports"
-                className="flex items-center px-3 py-2 rounded-md text-sm font-medium text-slate-700 hover:bg-slate-100"
-              >
-                <FileText className="h-4 w-4 mr-2" />
-                Reports
-              </Link>
-            </nav>
-          </div>
-        </div>
-      </header>
+  const isActive = (href: string) => {
+    if (href === '/dashboard') {
+      return pathname === '/dashboard'
+    }
+    return pathname.startsWith(href)
+  }
 
-      {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {children}
-      </main>
+  return (
+    <div className="min-h-screen bg-slate-50 flex">
+      {/* Sidebar Overlay (Mobile) */}
+      {sidebarOpen && (
+        <div 
+          className="fixed inset-0 bg-black/50 z-40 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside className={`
+        fixed lg:static inset-y-0 left-0 z-50
+        w-64 h-screen bg-slate-900 text-white
+        transform transition-transform duration-200 ease-in-out
+        ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
+        flex flex-col lg:sticky lg:top-0
+      `}>
+        {/* Logo */}
+        <div className="h-16 flex items-center px-6 border-b border-slate-800">
+          <Shield className="h-8 w-8 text-purple-500" />
+          <span className="ml-3 text-lg font-bold">OpenPenTest</span>
+          <button 
+            onClick={() => setSidebarOpen(false)}
+            className="ml-auto lg:hidden p-1 hover:bg-slate-800 rounded"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Navigation */}
+        <nav className="flex-1 px-3 py-2 space-y-1 overflow-y-auto">
+          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-3 mb-2">
+            Main
+          </div>
+          {navItems.map((item) => {
+            const Icon = item.icon
+            const active = isActive(item.href)
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`
+                  flex items-center px-3 py-2.5 rounded-lg text-sm font-medium
+                  transition-colors duration-150
+                  ${active 
+                    ? 'bg-purple-600 text-white' 
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }
+                `}
+              >
+                <Icon className="h-5 w-5 mr-3" />
+                {item.label}
+                {active && <ChevronRight className="h-4 w-4 ml-auto" />}
+              </Link>
+            )
+          })}
+
+          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-3 mt-6 mb-2">
+            Administration
+          </div>
+          {adminItems.map((item) => {
+            const Icon = item.icon
+            const active = isActive(item.href)
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`
+                  flex items-center px-3 py-2.5 rounded-lg text-sm font-medium
+                  transition-colors duration-150
+                  ${active 
+                    ? 'bg-purple-600 text-white' 
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }
+                `}
+              >
+                <Icon className="h-5 w-5 mr-3" />
+                {item.label}
+                {active && <ChevronRight className="h-4 w-4 ml-auto" />}
+              </Link>
+            )
+          })}
+
+          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-3 mt-6 mb-2">
+            Configuration
+          </div>
+          <Link
+            href="/dashboard/settings"
+            className={`
+              flex items-center px-3 py-2.5 rounded-lg text-sm font-medium
+              transition-colors duration-150
+              ${isActive('/dashboard/settings')
+                ? 'bg-purple-600 text-white' 
+                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+              }
+            `}
+          >
+            <Settings className="h-5 w-5 mr-3" />
+            Settings
+            {isActive('/dashboard/settings') && <ChevronRight className="h-4 w-4 ml-auto" />}
+          </Link>
+        </nav>
+
+        {/* User Section */}
+        <div className="border-t border-slate-800 p-4">
+          <Link 
+            href="/dashboard/profile"
+            className="flex items-center hover:bg-slate-800 rounded-lg p-2 -m-2 transition-colors"
+          >
+            <div className="w-9 h-9 rounded-full bg-purple-600 flex items-center justify-center text-white font-medium">
+              {(session.user?.name?.[0] || session.user?.email?.[0] || 'U').toUpperCase()}
+            </div>
+            <div className="ml-3 flex-1 min-w-0">
+              <p className="text-sm font-medium text-white truncate">
+                {session.user?.name || 'User'}
+              </p>
+              <p className="text-xs text-slate-400 truncate">
+                {session.user?.email}
+              </p>
+            </div>
+          </Link>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => signOut({ callbackUrl: '/auth/login' })}
+            className="w-full mt-3 text-slate-400 hover:text-white hover:bg-slate-800 justify-start"
+          >
+            <LogOut className="h-4 w-4 mr-2" />
+            Sign Out
+          </Button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-h-screen">
+        {/* Top Bar (Mobile) */}
+        <header className="lg:hidden bg-white border-b border-slate-200 h-16 flex items-center px-4 sticky top-0 z-30">
+          <button
+            onClick={() => setSidebarOpen(true)}
+            className="p-2 rounded-md hover:bg-slate-100"
+          >
+            <Menu className="h-6 w-6 text-slate-600" />
+          </button>
+          <div className="flex items-center ml-4">
+            <Shield className="h-7 w-7 text-purple-600" />
+            <span className="ml-2 text-lg font-bold text-slate-900">Admin</span>
+          </div>
+        </header>
+
+        {/* Page Content */}
+        <main className="flex-1 p-6 lg:p-8 overflow-auto">
+          <div className="max-w-7xl mx-auto">
+            {children}
+          </div>
+        </main>
+      </div>
 
       {/* Toast Notifications */}
       <Toaster position="top-right" richColors closeButton />

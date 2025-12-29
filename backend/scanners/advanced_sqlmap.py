@@ -15,13 +15,15 @@ from .smart_crawler import SmartCrawler
 class AdvancedSQLMap:
     """Intelligent SQLMap scanner with smart target discovery"""
 
-    def __init__(self, url, output_dir):
+    def __init__(self, url, output_dir, database_type=None):
         self.url = url
         self.output_dir = output_dir
+        self.database_type = database_type  # mysql, postgresql, mssql, oracle, etc.
         self.vulnerabilities = []
         self.injection_points = []
         self.tested_targets = 0
-        self.max_targets = 10  # Limit to top 10 targets
+        self.max_targets = 5  # Reduced from 10 to 5 for speed
+        self.time_per_target = 60  # Max 60 seconds per target (reduced from 120-180)
 
     def scan(self, aggressive=False):
         """
@@ -128,8 +130,8 @@ class AdvancedSQLMap:
         try:
             print(f"[*] Executing: sqlmap -u {target['url']} -p {target['parameter']}...")
 
-            # Set timeout based on priority
-            timeout_seconds = 180 if target['priority'] == 'HIGH' else 120
+            # OPTIMIZED: Reduced timeout significantly
+            timeout_seconds = self.time_per_target  # 60 seconds (was 120-180)
 
             result = subprocess.run(
                 cmd,
@@ -159,7 +161,7 @@ class AdvancedSQLMap:
             print(f"[!] Error testing {target['parameter']}: {str(e)[:50]}")
 
     def _build_get_command(self, target, aggressive):
-        """Build SQLMap command for GET request"""
+        """Build SQLMap command for GET request (OPTIMIZED)"""
 
         cmd = [
             'sqlmap',
@@ -167,17 +169,24 @@ class AdvancedSQLMap:
             '-p', target['parameter'],  # Test ONLY this parameter
             '--batch',
             '--random-agent',
-            '--level=2',
-            '--risk=2',
-            '--threads=4',
-            '--timeout=20',
+            '--technique=B',  # OPTIMIZED: Boolean-based only (fastest)
+            '--level=1',      # OPTIMIZED: Reduced from 2 to 1
+            '--risk=1',       # OPTIMIZED: Reduced from 2 to 1
+            '--threads=5',    # OPTIMIZED: Increased from 4 to 5
+            '--timeout=15',   # OPTIMIZED: Reduced from 20 to 15
             '--retries=1',
+            '--skip-static',  # OPTIMIZED: Skip static content
+            '--smart',        # OPTIMIZED: Smart heuristics
             '--output-dir', self.output_dir
         ]
 
+        # Add database type if known (speeds up testing)
+        if self.database_type:
+            cmd.extend(['--dbms', self.database_type.lower()])
+
         if aggressive:
             cmd.extend([
-                '--level=3',
+                '--level=2',  # OPTIMIZED: Max level 2 (was 3)
                 '--risk=2',
                 '--tamper=space2comment'
             ])
@@ -185,7 +194,7 @@ class AdvancedSQLMap:
         return cmd
 
     def _build_post_command(self, target, aggressive):
-        """Build SQLMap command for POST request"""
+        """Build SQLMap command for POST request (OPTIMIZED)"""
 
         # For POST forms, we need to provide the URL and data
         # SQLMap will test the specified parameter in POST data
@@ -197,17 +206,24 @@ class AdvancedSQLMap:
             '-p', target['parameter'],  # Test ONLY this parameter
             '--batch',
             '--random-agent',
-            '--level=2',
-            '--risk=2',
-            '--threads=4',
-            '--timeout=20',
+            '--technique=B',  # OPTIMIZED: Boolean-based only (fastest)
+            '--level=1',      # OPTIMIZED: Reduced from 2 to 1
+            '--risk=1',       # OPTIMIZED: Reduced from 2 to 1
+            '--threads=5',    # OPTIMIZED: Increased from 4 to 5
+            '--timeout=15',   # OPTIMIZED: Reduced from 20 to 15
             '--retries=1',
+            '--skip-static',  # OPTIMIZED: Skip static content
+            '--smart',        # OPTIMIZED: Smart heuristics
             '--output-dir', self.output_dir
         ]
 
+        # Add database type if known (speeds up testing)
+        if self.database_type:
+            cmd.extend(['--dbms', self.database_type.lower()])
+
         if aggressive:
             cmd.extend([
-                '--level=3',
+                '--level=2',  # OPTIMIZED: Max level 2 (was 3)
                 '--risk=2',
                 '--tamper=space2comment'
             ])
