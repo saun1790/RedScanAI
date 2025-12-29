@@ -247,6 +247,64 @@ class SSLCertificateScanner:
                 'cwe_id': 'CWE-295'
             })
         
+        # 7. Check certificate name matches hostname (CRITICAL SECURITY CHECK)
+        cert_cn = None
+        try:
+            # Get Common Name from subject
+            for attribute in cert.subject:
+                if attribute.oid == x509.NameOID.COMMON_NAME:
+                    cert_cn = attribute.value
+                    break
+        except Exception:
+            pass
+        
+        # Get all valid hostnames (CN + SANs)
+        valid_hostnames = set()
+        if cert_cn:
+            valid_hostnames.add(cert_cn)
+        
+        try:
+            san_ext = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+            san_names = san_ext.value.get_values_for_type(x509.DNSName)
+            valid_hostnames.update(san_names)
+        except x509.ExtensionNotFound:
+            pass
+        
+        # Check if current hostname matches any valid hostname (including wildcards)
+        hostname_matches = False
+        matched_name = None
+        
+        for valid_hostname in valid_hostnames:
+            if valid_hostname.startswith('*.'):
+                # Wildcard certificate - check if domain matches
+                wildcard_domain = valid_hostname[2:]  # Remove *.
+                if self.hostname.endswith(wildcard_domain) or self.hostname == wildcard_domain:
+                    hostname_matches = True
+                    matched_name = valid_hostname
+                    break
+            elif valid_hostname == self.hostname:
+                hostname_matches = True
+                matched_name = valid_hostname
+                break
+        
+        if not hostname_matches:
+            cert_names = ', '.join(valid_hostnames) if valid_hostnames else 'None'
+            self.vulnerabilities.append({
+                'type': 'Certificate Name Mismatch',
+                'severity': 'CRITICAL',
+                'description': f'SSL certificate is issued for "{cert_names}" but site is accessed via "{self.hostname}". This is a critical security issue.',
+                'url': self.target,
+                'recommendation': 'Obtain a valid SSL certificate for this domain or access the site using the correct domain name',
+                'impact': 'Browsers will show "Your connection is not private" warning. Users cannot access site securely. Possible man-in-the-middle attack.',
+                'owasp_category': 'A02:2021 - Cryptographic Failures',
+                'cwe_id': 'CWE-295',
+                'testing_command': f'echo | openssl s_client -connect {self.hostname}:{self.port} -servername {self.hostname} 2>&1 | grep -E "subject=|issuer="',
+                'references': 'https://owasp.org/www-community/vulnerabilities/Improper_Certificate_Validation'
+            })
+            print(f"[!] CRITICAL: Certificate name mismatch! Certificate is for '{cert_names}' but accessed via '{self.hostname}'")
+        else:
+            print(f"[✓] Certificate hostname matches: {matched_name}")
+        
         # Print certificate info
         subject_cn = cert.subject.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME)
         issuer_cn = cert.issuer.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME)
