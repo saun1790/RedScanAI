@@ -18,8 +18,10 @@ load_dotenv(dotenv_path=env_path)
 
 # Redis configuration
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379")
-BROKER_URL = f"{REDIS_URL}/0"  # Database 0 for broker
-BACKEND_URL = f"{REDIS_URL}/1"  # Database 1 for results
+# Remove any trailing database specification from REDIS_URL
+REDIS_BASE = REDIS_URL.rstrip('/0123456789')
+BROKER_URL = f"{REDIS_BASE}/0"  # Database 0 for broker
+BACKEND_URL = f"{REDIS_BASE}/1"  # Database 1 for results
 
 # Create Celery app
 celery_app = Celery(

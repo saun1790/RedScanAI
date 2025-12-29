@@ -12,8 +12,8 @@ echo -e "${BLUE}║         Starting OpenPentest Services                       
 echo -e "${BLUE}╚═══════════════════════════════════════════════════════════════╝${NC}"
 echo ""
 
-# Project root directory
-PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
+# Project root directory (go up one level from scripts/)
+PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BACKEND_DIR="$PROJECT_ROOT/backend"
 FRONTEND_DIR="$PROJECT_ROOT/frontend"
 
@@ -52,10 +52,9 @@ echo ""
 
 # Start Celery Worker
 echo -e "${YELLOW}[3/5] Starting Celery Worker...${NC}"
-# Kill any existing celery processes
-pkill -9 -f "celery.*worker" 2>/dev/null
-pkill -9 -f "celery.*beat" 2>/dev/null
-sleep 2
+# Kill any existing celery processes (including system-wide)
+pkill -9 -f "celery" 2>/dev/null
+sleep 3
 
 cd "$BACKEND_DIR"
 nohup "$BACKEND_DIR/venv/bin/python" -m celery -A celery_app worker \
