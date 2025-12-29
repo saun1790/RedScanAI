@@ -1482,25 +1482,6 @@ class OWASPAuditor:
             except Exception as e:
                 print(f"[!] Error extracting SSL certificate vulnerabilities: {e}")
 
-                            vuln_entry = {
-                                'type': f"JavaScript: {vuln.get('type', 'Unknown')}",
-                                'severity': vuln.get('severity', 'MEDIUM'),
-                                'description': vuln.get('description', ''),
-                                'source': 'Node.js/JavaScript Scanner',
-                                'file': nodejs_scan,
-                                'emoji': emoji
-                            }
-
-                            # Add verification if available
-                            if vuln.get('verification'):
-                                vuln_entry['verification'] = vuln['verification']
-                            if vuln.get('url'):
-                                vuln_entry['url'] = vuln['url']
-
-                            vulnerabilities.append(vuln_entry)
-            except Exception as e:
-                print(f"[!] Error extracting Node.js/JavaScript vulnerabilities: {e}")
-
         # 10. Extract from technology detection
         tech_detection = os.path.join(self.output_dir, 'technology_detection.json')
         if os.path.exists(tech_detection):
