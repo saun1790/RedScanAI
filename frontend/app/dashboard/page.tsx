@@ -232,13 +232,13 @@ export default function DashboardPage() {
       {/* Page Header */}
       <div className="flex justify-between items-center">
         <div>
-          <h1 className="text-3xl font-bold text-slate-900">Dashboard</h1>
-          <p className="text-slate-600 mt-1">
+          <h1 className="text-3xl font-bold text-slate-900 dark:text-white">Dashboard</h1>
+          <p className="text-slate-600 dark:text-slate-400 mt-1">
             Monitor and manage your security scans
           </p>
         </div>
         <Link href="/dashboard/new-scan">
-          <Button size="lg" className="bg-purple-600 hover:bg-purple-700">
+          <Button size="lg" className="bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700">
             <Plus className="h-5 w-5 mr-2" />
             New Scan
           </Button>
@@ -336,7 +336,7 @@ export default function DashboardPage() {
                   placeholder="Search by URL or tags..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-10 py-2 text-sm border border-slate-200 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                  className="w-full pl-10 pr-10 py-2 text-sm border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 dark:focus:ring-green-500 focus:border-transparent"
                 />
                 {searchQuery && (
                   <button
@@ -354,7 +354,7 @@ export default function DashboardPage() {
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
-                  className="text-sm border border-slate-200 rounded-md px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  className="text-sm border border-slate-200 dark:border-slate-700 rounded-md px-3 py-2 bg-white dark:bg-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 dark:focus:ring-green-500"
                 >
                   <option value="ALL">All Status</option>
                   <option value="RUNNING">Running</option>
@@ -369,7 +369,7 @@ export default function DashboardPage() {
               <select
                 value={groupBy}
                 onChange={(e) => setGroupBy(e.target.value as 'none' | 'target' | 'tags')}
-                className="text-sm border border-slate-200 rounded-md px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+                className="text-sm border border-slate-200 dark:border-slate-700 rounded-md px-3 py-2 bg-white dark:bg-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500 dark:focus:ring-green-500"
               >
                 <option value="none">No Grouping</option>
                 <option value="target">Group by Target</option>
@@ -436,17 +436,17 @@ export default function DashboardPage() {
                           href={`/dashboard/scans/${scan.id}`}
                           className="block"
                         >
-                          <div className="flex items-center justify-between p-4 border border-slate-200 rounded-lg hover:border-purple-300 hover:bg-slate-50 transition-colors">
+                          <div className="flex items-center justify-between p-4 border border-slate-200 dark:border-slate-700 rounded-lg hover:border-purple-300 dark:hover:border-green-500 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center gap-2 mb-1">
-                                <h4 className="font-medium text-slate-900 truncate">
+                                <h4 className="font-medium text-slate-900 dark:text-white truncate">
                                   {scan.target}
                                 </h4>
                                 {scan.useAI && (
-                                  <Sparkles className="h-4 w-4 text-purple-600 flex-shrink-0" />
+                                  <Sparkles className="h-4 w-4 text-purple-600 dark:text-green-500 flex-shrink-0" />
                                 )}
                               </div>
-                              <div className="flex items-center gap-2 flex-wrap text-xs text-slate-600 mb-1">
+                              <div className="flex items-center gap-2 flex-wrap text-xs text-slate-600 dark:text-slate-400 mb-1">
                                 <span>
                                   {new Date(scan.createdAt).toLocaleDateString()} at{' '}
                                   {new Date(scan.createdAt).toLocaleTimeString()}
@@ -462,7 +462,7 @@ export default function DashboardPage() {
                                   {tags.map((tag: string, idx: number) => (
                                     <span
                                       key={idx}
-                                      className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-purple-100 text-purple-700"
+                                      className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-purple-100 dark:bg-green-900 text-purple-700 dark:text-green-300"
                                     >
                                       {tag}
                                     </span>

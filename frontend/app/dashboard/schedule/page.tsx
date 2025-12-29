@@ -298,7 +298,7 @@ export default function SchedulePage() {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-purple-600" />
+        <Loader2 className="h-8 w-8 animate-spin text-purple-600 dark:text-green-500" />
       </div>
     )
   }
@@ -307,8 +307,8 @@ export default function SchedulePage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold text-slate-900">Scheduled Scans</h1>
-          <p className="text-slate-600 mt-1">
+          <h1 className="text-3xl font-bold text-slate-900 dark:text-white">Scheduled Scans</h1>
+          <p className="text-slate-600 dark:text-slate-400 mt-1">
             Schedule scans to run at a specific time
           </p>
         </div>
@@ -318,7 +318,7 @@ export default function SchedulePage() {
           if (!open) resetForm()
         }}>
           <DialogTrigger asChild>
-            <Button className="bg-purple-600 hover:bg-purple-700" disabled={endpoints.length === 0}>
+            <Button className="bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700" disabled={endpoints.length === 0}>
               <Plus className="h-4 w-4 mr-2" />
               Schedule Scan
             </Button>
@@ -326,7 +326,7 @@ export default function SchedulePage() {
           <DialogContent className="sm:max-w-[500px]">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
-                <Calendar className="h-5 w-5 text-purple-600" />
+                <Calendar className="h-5 w-5 text-purple-600 dark:text-green-500" />
                 Schedule New Scan
               </DialogTitle>
               <DialogDescription>

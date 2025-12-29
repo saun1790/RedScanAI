@@ -13,12 +13,13 @@ output/
 *_scan.xml
 *.csv
 
-# Environment and secrets
-.env
+# Environment and secrets (mantener .env en root para configuración)
 .env.local
 .env.*.local
 .env.production
 .env.development
+backend/.env*
+frontend/.env*
 *.key
 *.pem
 *.crt

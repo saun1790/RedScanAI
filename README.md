@@ -31,42 +31,61 @@ cd vulnerabilidades
 cd scripts && chmod +x install_tools.sh && ./install_tools.sh
 
 # Setup Backend
-cd ../backend
+cd backend
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
+cd ..
 
-# Configure database
+# Configure environment (single .env in root)
 cp .env.example .env
-# Edit .env with your MySQL credentials and API keys
+nano .env  # Edit with your MySQL credentials and generate secret keys
 
 # Setup Frontend
-cd ../frontend
+cd frontend
 npm install
-cp .env.example .env.local
-# Edit .env.local with your configuration
-
-# Start all services
 cd ..
+
+# Start all services (Backend API + Celery Worker + Frontend)
 ./scripts/run_services.sh
 ```
 
 ### Environment Variables
 
-**Backend (.env):**
+**Single `.env` file in root (used by both backend and frontend):**
+
 ```bash
-DATABASE_URL=mysql+pymysql://user:password@localhost:3306/openpentest
-REDIS_URL=redis://localhost:6379/0
-ENCRYPTION_KEY=<generate-with-fernet>
+# Database Configuration - MySQL 8
+DB_HOST=localhost
+DB_PORT=3306
+DB_USER=openpentest
+DB_PASSWORD=your_secure_password
+DB_NAME=openpentest
+
+# API Security (Generate with: openssl rand -hex 32)
+SECRET_KEY=<generate>
+NEXTAUTH_SECRET=<generate>
+
+# API Configuration
+API_HOST=0.0.0.0
+API_PORT=8000
+
+# URLs
+NEXTAUTH_URL=http://localhost:3000
+NEXT_PUBLIC_API_URL=http://localhost:8000
+NEXT_PUBLIC_FRONTEND_URL=http://localhost:3000
+ALLOWED_ORIGINS=http://localhost:3000,http://localhost
+
+# Scan Configuration
+SCAN_RESULTS_DIR=./backend/scans
+MAX_CONCURRENT_SCANS=3
+SCAN_TIMEOUT=3600
+
+# Encryption Key (Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+ENCRYPTION_KEY=<generate>
 ```
 
-**Frontend (.env.local):**
-```bash
-DATABASE_URL=mysql://user:password@localhost:3306/openpentest
-NEXTAUTH_URL=http://localhost:3000
-NEXTAUTH_SECRET=<random-secret>
-NEXT_PUBLIC_API_URL=http://localhost:8000
-```
+**Note:** The system automatically constructs `DATABASE_URL` from individual database variables. This makes it easier to change database host for remote deployments.
 
 ---
 
@@ -182,21 +201,35 @@ mysql -u openpentest -p openpentest < migrations/001_add_api_keys_to_user.sql
 ### Project Structure
 ```
 vulnerabilidades/
-├── backend/              # FastAPI + Celery
-│   ├── api_server.py    # Main API server
-│   ├── celery_app.py    # Background workers
-│   ├── encryption.py    # API key encryption
-│   ├── database.py      # SQLAlchemy models
-│   ├── scanners/        # Security tool integrations
-│   └── migrations/      # Database migrations
-├── frontend/            # Next.js 14
-│   ├── app/            # App router pages
-│   ├── components/     # React components
-│   └── lib/            # Utilities
-├── scripts/            # Installation scripts
-├── run_services.sh     # Start all services
-└── stop_services.sh    # Stop all services
+├── .env                 # Single environment config (root)
+├── backend/             # FastAPI + Celery
+│   ├── api_server.py   # Main API server
+│   ├── celery_app.py   # Background task workers
+│   ├── encryption.py   # API key encryption (Fernet)
+│   ├── database.py     # SQLAlchemy models + DB connection
+│   ├── scanners/       # Security tool integrations (15+)
+│   ├── scans/          # Scan results storage
+│   └── logs/           # Application logs
+├── frontend/           # Next.js 14 + TypeScript
+│   ├── app/           # App router pages
+│   ├── components/    # React components (shadcn/ui)
+│   ├── lib/           # Utilities + AI models config
+│   └── prisma/        # Database schema + migrations
+└── scripts/           # Automation scripts
+    ├── install_tools.sh   # Install security tools
+    ├── run_services.sh    # Start all services
+    └── stop_services.sh   # Stop all services
 ```
+
+### Services Architecture
+
+The platform runs 3 main services:
+
+1. **Backend API** (port 8000) - FastAPI REST API
+2. **Celery Worker** - Background scan execution
+3. **Frontend** (port 3000) - Next.js web interface
+
+**Important:** Celery worker must be running for scans to execute. Use `./scripts/run_services.sh` to start all services automatically.
 
 ### Adding a New Scanner
 

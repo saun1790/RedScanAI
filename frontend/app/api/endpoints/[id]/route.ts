@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
+import { prisma } from '@/lib/prisma';
 
 const BACKEND_API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
@@ -23,7 +24,6 @@ export async function GET(request: Request, { params }: RouteParams) {
     const { id } = await params;
 
     // Get user to obtain user ID and role
-    const { prisma } = require('@/lib/prisma');
     const user = await prisma.user.findUnique({
       where: { email: session.user.email },
     });
@@ -82,7 +82,6 @@ export async function PUT(request: Request, { params }: RouteParams) {
     const body = await request.json();
 
     // Get user to obtain user ID and role
-    const { prisma } = require('@/lib/prisma');
     const user = await prisma.user.findUnique({
       where: { email: session.user.email },
     });
@@ -142,7 +141,6 @@ export async function DELETE(request: Request, { params }: RouteParams) {
     const { id } = await params;
 
     // Get user to obtain user ID and role
-    const { prisma } = require('@/lib/prisma');
     const user = await prisma.user.findUnique({
       where: { email: session.user.email },
     });

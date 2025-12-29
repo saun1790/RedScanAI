@@ -90,9 +90,9 @@ sudo chown -R $USER:$USER /opt/openpentest
 cd /opt/openpentest
 ```
 
-### 6. Configurar Variables de Entorno - Backend
-
 ### 6. Configurar Variables de Entorno
+
+**Un solo archivo `.env` en la raíz del proyecto (usado por backend y frontend):**
 
 ```bash
 cd /opt/openpentest
@@ -103,8 +103,7 @@ nano .env
 **Configurar `/opt/openpentest/.env`:**
 
 ```env
-# Database Configuration - MySQL 8
-DATABASE_URL="mysql://openpentest:S1st3m4s018*+@localhost:3306/openpentest"
+# Database Configuration - MySQL 8 (variables individuales, más fácil de manejar)
 DB_HOST=localhost
 DB_PORT=3306
 DB_USER=openpentest
@@ -130,10 +129,13 @@ SCAN_RESULTS_DIR=./backend/scans
 MAX_CONCURRENT_SCANS=3
 SCAN_TIMEOUT=3600
 
-# Encryption Key (REQUIRED)
-ENCRYPTION_KEY=generate_with_command_below
+# Encryption Key (REQUIRED - Generate with command below)
+ENCRYPTION_KEY=your_generated_encryption_key_here
 ```
 
+> **Nota:** El sistema construye automáticamente `DATABASE_URL` desde las variables individuales. 
+> Esto facilita el cambio de host de base de datos para instalaciones remotas.
+> Para base de datos remota, solo cambia `DB_HOST=192.168.1.100`
 **Generar claves de seguridad:**
 
 ```bash
@@ -145,18 +147,6 @@ openssl rand -hex 32
 python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Reemplazar los valores en el archivo `.env` con las claves generadas.
-
-### 7. Instalar Dependencias Python (Backend)
-
-```env
-# Database Configuration
-DB_USER=openpentest
-DB_PASSWORD=S1st3m4s018*+
-DB_NAME=openpentest
-
-# API Security - Generate with: openssl rand -hex 32
-SECRET_KEY=32ac1b88c321d765ce860e8b5bf6e703bbe05397fa0ec41d71ffd185e4891751
 Reemplazar los valores en el archivo `.env` con las claves generadas.
 
 ### 7. Instalar Dependencias Python (Backend)
@@ -267,24 +257,51 @@ npm list next react
 
 ```bash
 cd /opt/openpentest
-chmod +x scripts/run_services.sh
+chmod +x scripts/run_services.sh scripts/stop_services.sh
 ./scripts/run_services.sh
 ```
 
-Este script inicia:
-- ✅ Backend FastAPI (Puerto 8000)
-- ✅ Celery Worker
-- ✅ Celery Beat (Scheduled tasks)
-- ✅ Flower (Monitoring - Puerto 5555)
-- ✅ Frontend Next.js (Puerto 3000)
+Este script inicia automáticamente:
+- ✅ **Backend FastAPI** (Puerto 8000) - API REST
+- ✅ **Celery Worker** - Procesamiento de scans en background
+- ✅ **Celery Beat** - Tareas programadas (limpieza, monitoreo)
+- ✅ **Flower** - Monitoreo de Celery (Puerto 5555)
+- ✅ **Frontend Next.js** (Puerto 3000) - Interfaz web
+
+> **Importante**: El Celery Worker es esencial para que los scans se ejecuten. 
+> Sin él, los scans quedarán en estado "queued" permanentemente.
+
+**Para detener los servicios:**
+
+```bash
+./scripts/stop_services.sh
+```
 
 ### 13. Verificar la Instalación
 
 Abrir en el navegador:
 
-- **Frontend**: http://localhost:3000
+- **Frontend**: http://localhost:3000 o http://your-server-ip:3000
 - **Backend API**: http://localhost:8000/docs
 - **Flower (Celery UI)**: http://localhost:5555
+
+**Verificar servicios corriendo:**
+
+```bash
+# Ver procesos activos
+ps aux | grep -E "uvicorn|celery|next"
+
+# Verificar salud del sistema
+curl http://localhost:8000/health | python3 -m json.tool
+
+# Debe mostrar:
+# {
+#   "status": "healthy",
+#   "celery_workers": 1,    ← Debe ser mayor a 0
+#   "redis_connected": true,
+#   "total_scans": 0
+# }
+```
 
 **Login con:**
 - Email: `admin@openpentest.com`
@@ -578,6 +595,28 @@ ps aux | grep -E 'uvicorn|celery|node'
 
 ## 🐛 Troubleshooting
 
+### Scan Queda en Estado "Queued" Permanentemente
+
+**Causa**: El Celery Worker no está corriendo.
+
+```bash
+# Verificar si Celery Worker está activo
+ps aux | grep "celery.*worker"
+
+# Verificar salud del sistema
+curl http://localhost:8000/health | python3 -m json.tool
+# Debe mostrar: "celery_workers": 1 o más
+
+# Si no está corriendo, iniciar servicios
+cd /opt/openpentest
+./scripts/run_services.sh
+
+# O iniciar solo el worker manualmente
+cd /opt/openpentest/backend
+source venv/bin/activate
+celery -A celery_app worker --loglevel=info
+```
+
 ### Error: "Can't connect to MySQL server"
 
 ```bash
@@ -587,6 +626,10 @@ sudo systemctl status mysqld   # Rocky Linux
 
 # Verificar conexión
 mysql -u openpentest -p -h localhost openpentest
+
+# Verificar variables en .env
+cat /opt/openpentest/.env | grep DB_
+# Debe mostrar: DB_HOST=localhost, DB_PORT=3306, etc.
 ```
 
 ### Error: "Redis connection refused"
@@ -597,6 +640,7 @@ sudo systemctl status redis-server  # Ubuntu
 sudo systemctl status redis         # Rocky Linux
 
 redis-cli ping
+# Debe responder: PONG
 ```
 
 ### Error: "Port 8000 already in use"
@@ -609,7 +653,7 @@ sudo lsof -i:8000
 sudo kill -9 <PID>
 
 # O usar el script
-./stop_services.sh
+./scripts/stop_services.sh
 ```
 
 ### Error: "Module not found" (Python)
@@ -626,7 +670,14 @@ pip install -r requirements.txt
 cd /opt/openpentest/frontend
 rm -rf node_modules package-lock.json
 npm install
-npm run dev
+npm run build
+```
+
+### Error: "Prisma Client not generated"
+
+```bash
+cd /opt/openpentest/frontend
+npm run db:generate
 ```
 
 ### Regenerar Base de Datos
@@ -651,17 +702,23 @@ python create_admin.py
 
 - [ ] MySQL corriendo en puerto 3306
 - [ ] Redis corriendo en puerto 6379
+- [ ] **Celery Worker activo** (verifica con `/health` endpoint)
 - [ ] Backend API respondiendo en http://localhost:8000/docs
 - [ ] Frontend cargando en http://localhost:3000
 - [ ] Flower UI accesible en http://localhost:5555
 - [ ] Login con admin@openpentest.com funciona
-- [ ] Crear scan de prueba exitoso
+- [ ] Crear scan de prueba exitoso (no queda en "queued")
 - [ ] Herramientas de seguridad instaladas (`nuclei -version`, `nmap --version`)
 
 ### Test de Conectividad
 
 ```bash
 # Test Backend
+curl http://localhost:8000/health | python3 -m json.tool
+
+# Verificar Celery Worker (CRÍTICO)
+# Debe mostrar "celery_workers": 1 o más
+# Si es 0, los scans quedarán en "queued" permanentemente
 curl http://localhost:8000/health
 
 # Test Redis

@@ -184,8 +184,8 @@ export default function EndpointsPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold text-slate-900">Endpoints</h1>
-          <p className="text-slate-600 mt-1">
+          <h1 className="text-3xl font-bold text-slate-900 dark:text-white">Endpoints</h1>
+          <p className="text-slate-600 dark:text-slate-400 mt-1">
             Manage your target endpoints for security scanning
           </p>
         </div>
@@ -195,7 +195,7 @@ export default function EndpointsPage() {
           if (!open) resetForm()
         }}>
           <DialogTrigger asChild>
-            <Button className="bg-purple-600 hover:bg-purple-700">
+            <Button className="bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700">
               <Plus className="h-4 w-4 mr-2" />
               Add Endpoint
             </Button>
@@ -231,7 +231,7 @@ export default function EndpointsPage() {
                   onChange={(e) => setFormData({ ...formData, url: e.target.value })}
                   required
                 />
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Accepts: https://example.com, example.com, 192.168.1.1:8080
                 </p>
               </div>
@@ -240,7 +240,7 @@ export default function EndpointsPage() {
                 <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
                   Cancel
                 </Button>
-                <Button type="submit" className="bg-purple-600 hover:bg-purple-700">
+                <Button type="submit" className="bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700">
                   {editingEndpoint ? 'Update' : 'Add Endpoint'}
                 </Button>
               </DialogFooter>

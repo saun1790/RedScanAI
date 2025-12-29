@@ -1,11 +1,17 @@
 'use client'
 
 import { SessionProvider } from 'next-auth/react'
+import { ThemeProvider } from '@/contexts/ThemeContext'
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
-    <SessionProvider>
-      {children}
+    <SessionProvider 
+      refetchInterval={5 * 60} // Refetch session every 5 minutes
+      refetchOnWindowFocus={true} // Refetch when window regains focus
+    >
+      <ThemeProvider>
+        {children}
+      </ThemeProvider>
     </SessionProvider>
   )
 }
