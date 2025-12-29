@@ -144,7 +144,7 @@ export default function SchedulePage() {
     setIsSaving(true)
     
     try {
-      // Combine date and time into ISO 8601 format
+      // Combine date and time - interpret as local timezone (Colombia)
       const scheduledAt = new Date(`${formData.scheduledDate}T${formData.scheduledTime}:00`)
       
       // Validate it's in the future
@@ -165,12 +165,13 @@ export default function SchedulePage() {
         }
       }
       
+      // Format as ISO string but backend will interpret it in user's timezone
       const res = await fetch('/api/scans/schedule', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           endpointId: formData.endpointId,
-          scheduledAt: scheduledAt.toISOString(),
+          scheduledAt: `${formData.scheduledDate}T${formData.scheduledTime}:00`,
           timezone: formData.timezone,
           useAI: formData.useAI,
           aiProvider: formData.aiProvider || null,
@@ -196,15 +197,30 @@ export default function SchedulePage() {
   }
 
   const handleCancel = async (id: string) => {
-    if (!confirm('Are you sure you want to cancel this scheduled scan?')) return
-    
     try {
       const res = await fetch(`/api/scans/scheduled/${id}`, { method: 'DELETE' })
-      if (!res.ok) throw new Error('Failed to cancel')
-      toast.success('Scheduled scan cancelled')
+      if (!res.ok) {
+        const data = await res.json()
+        throw new Error(data.error || 'Failed to cancel')
+      }
+      toast.success('Scheduled scan cancelled successfully')
       fetchData()
     } catch (error) {
-      toast.error('Error cancelling scheduled scan')
+      toast.error(error instanceof Error ? error.message : 'Error cancelling scheduled scan')
+    }
+  }
+
+  const handleDelete = async (id: string) => {
+    try {
+      const res = await fetch(`/api/scans/scheduled/${id}`, { method: 'DELETE' })
+      if (!res.ok) {
+        const data = await res.json()
+        throw new Error(data.error || 'Failed to delete')
+      }
+      toast.success('Scheduled scan deleted from history')
+      fetchData()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Error deleting scheduled scan')
     }
   }
 
@@ -225,42 +241,42 @@ export default function SchedulePage() {
       case 'PENDING':
       case 'QUEUED':
         return (
-          <span className="flex items-center gap-1 text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-full">
+          <span className="flex items-center gap-1 text-xs bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 px-2 py-1 rounded-full">
             <Clock className="h-3 w-3" />
             {status}
           </span>
         )
       case 'RUNNING':
         return (
-          <span className="flex items-center gap-1 text-xs bg-yellow-100 text-yellow-700 px-2 py-1 rounded-full">
+          <span className="flex items-center gap-1 text-xs bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-400 px-2 py-1 rounded-full">
             <Play className="h-3 w-3" />
             Running
           </span>
         )
       case 'COMPLETED':
         return (
-          <span className="flex items-center gap-1 text-xs bg-green-100 text-green-700 px-2 py-1 rounded-full">
+          <span className="flex items-center gap-1 text-xs bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 px-2 py-1 rounded-full">
             <CheckCircle2 className="h-3 w-3" />
             Completed
           </span>
         )
       case 'CANCELLED':
         return (
-          <span className="flex items-center gap-1 text-xs bg-slate-100 text-slate-700 px-2 py-1 rounded-full">
+          <span className="flex items-center gap-1 text-xs bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-full">
             <XCircle className="h-3 w-3" />
             Cancelled
           </span>
         )
       case 'FAILED':
         return (
-          <span className="flex items-center gap-1 text-xs bg-red-100 text-red-700 px-2 py-1 rounded-full">
+          <span className="flex items-center gap-1 text-xs bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 px-2 py-1 rounded-full">
             <AlertCircle className="h-3 w-3" />
             Failed
           </span>
         )
       default:
         return (
-          <span className="text-xs bg-slate-100 text-slate-700 px-2 py-1 rounded-full">
+          <span className="text-xs bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-full">
             {status}
           </span>
         )
@@ -336,7 +352,7 @@ export default function SchedulePage() {
             
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-2">
-                <Label>Endpoint *</Label>
+                <Label className="dark:text-slate-300">Endpoint *</Label>
                 <Select
                   value={formData.endpointId}
                   onValueChange={(value) => setFormData({ ...formData, endpointId: value })}
@@ -357,50 +373,46 @@ export default function SchedulePage() {
                   </SelectContent>
                 </Select>
                 {endpoints.length === 0 && (
-                  <p className="text-xs text-orange-600">
-                    No endpoints yet. <a href="/dashboard/endpoints" className="underline">Add one first</a>
+                  <p className="text-xs text-orange-600 dark:text-orange-400">
+                    No endpoints yet. <a href="/dashboard/endpoints" className="underline hover:text-orange-700 dark:hover:text-orange-300">Add one first</a>
                   </p>
                 )}
               </div>
               
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="date">Date *</Label>
+                  <Label htmlFor="date" className="dark:text-slate-300">Date *</Label>
                   <Input
                     id="date"
                     type="date"
                     min={today}
                     value={formData.scheduledDate}
                     onChange={(e) => setFormData({ ...formData, scheduledDate: e.target.value })}
+                    className="dark:bg-slate-700 dark:border-slate-600 dark:text-white dark:[color-scheme:dark]"
                     required
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="time">Time *</Label>
+                  <Label htmlFor="time" className="dark:text-slate-300">Time *</Label>
                   <Input
                     id="time"
                     type="time"
                     value={formData.scheduledTime}
                     onChange={(e) => setFormData({ ...formData, scheduledTime: e.target.value })}
+                    className="dark:bg-slate-700 dark:border-slate-600 dark:text-white dark:[color-scheme:dark]"
                     required
                   />
                 </div>
               </div>
               
-              <div className="space-y-2">
-                <Label>Timezone</Label>
-                <Input
-                  value={formData.timezone}
-                  disabled
-                  className="bg-slate-50"
-                />
-              </div>
+              {/* Timezone hidden - system uses UTC-5 Colombia */}
+              <input type="hidden" value={formData.timezone} />
               
-              <div className="border-t pt-4">
+              <div className="border-t dark:border-slate-700 pt-4">
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex items-center gap-2">
-                    <Sparkles className="h-5 w-5 text-purple-600" />
-                    <Label htmlFor="ai" className="font-medium">AI Analysis</Label>
+                    <Sparkles className="h-5 w-5 text-purple-600 dark:text-green-500" />
+                    <Label htmlFor="ai" className="font-medium dark:text-slate-200">AI Analysis</Label>
                   </div>
                   <Switch
                     id="ai"
@@ -417,7 +429,7 @@ export default function SchedulePage() {
                 {formData.useAI && (
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
-                      <Label>AI Provider</Label>
+                      <Label className="dark:text-slate-300">AI Provider</Label>
                       <Select
                         value={formData.aiProvider}
                         onValueChange={(value) => setFormData({ 
@@ -439,7 +451,7 @@ export default function SchedulePage() {
                       </Select>
                     </div>
                     <div className="space-y-2">
-                      <Label>Model</Label>
+                      <Label className="dark:text-slate-300">Model</Label>
                       <Select
                         value={formData.aiModel}
                         onValueChange={(value) => setFormData({ ...formData, aiModel: value })}
@@ -467,7 +479,7 @@ export default function SchedulePage() {
                 </Button>
                 <Button 
                   type="submit" 
-                  className="bg-purple-600 hover:bg-purple-700"
+                  className="bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700"
                   disabled={isSaving}
                 >
                   {isSaving ? (
@@ -491,10 +503,10 @@ export default function SchedulePage() {
       {endpoints.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">
-            <Globe className="h-12 w-12 text-slate-400 mb-4" />
-            <h3 className="text-lg font-medium text-slate-900">No endpoints available</h3>
-            <p className="text-slate-600 mb-4">Add endpoints first to schedule scans</p>
-            <Button onClick={() => window.location.href = '/dashboard/endpoints'} className="bg-purple-600 hover:bg-purple-700">
+            <Globe className="h-12 w-12 text-slate-400 dark:text-slate-500 mb-4" />
+            <h3 className="text-lg font-medium text-slate-900 dark:text-white">No endpoints available</h3>
+            <p className="text-slate-600 dark:text-slate-400 mb-4">Add endpoints first to schedule scans</p>
+            <Button onClick={() => window.location.href = '/dashboard/endpoints'} className="bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700">
               <Plus className="h-4 w-4 mr-2" />
               Add Endpoint
             </Button>
@@ -503,10 +515,10 @@ export default function SchedulePage() {
       ) : scheduledScans.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">
-            <Calendar className="h-12 w-12 text-slate-400 mb-4" />
-            <h3 className="text-lg font-medium text-slate-900">No scheduled scans</h3>
-            <p className="text-slate-600 mb-4">Schedule your first scan to run automatically</p>
-            <Button onClick={() => setIsDialogOpen(true)} className="bg-purple-600 hover:bg-purple-700">
+            <Calendar className="h-12 w-12 text-slate-400 dark:text-slate-500 mb-4" />
+            <h3 className="text-lg font-medium text-slate-900 dark:text-white">No scheduled scans</h3>
+            <p className="text-slate-600 dark:text-slate-400 mb-4">Schedule your first scan to run automatically</p>
+            <Button onClick={() => setIsDialogOpen(true)} className="bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700">
               <Plus className="h-4 w-4 mr-2" />
               Schedule Scan
             </Button>
@@ -517,36 +529,35 @@ export default function SchedulePage() {
           {/* Pending scans */}
           <Card>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Clock className="h-5 w-5 text-blue-600" />
+              <CardTitle className="flex items-center gap-2 dark:text-white">
+                <Clock className="h-5 w-5 text-blue-600 dark:text-blue-400" />
                 Upcoming Scans
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="divide-y">
+              <div className="divide-y dark:divide-slate-700">
                 {scheduledScans
                   .filter(s => s.status === 'PENDING' || s.status === 'QUEUED')
                   .map((scan) => (
                     <div key={scan.id} className="py-4 flex items-center justify-between">
                       <div className="flex items-center gap-4">
-                        <div className="w-10 h-10 rounded-full bg-purple-100 flex items-center justify-center">
-                          <Globe className="h-5 w-5 text-purple-600" />
+                        <div className="w-10 h-10 rounded-full bg-purple-100 dark:bg-green-900/30 flex items-center justify-center">
+                          <Globe className="h-5 w-5 text-purple-600 dark:text-green-400" />
                         </div>
                         <div>
-                          <p className="font-medium">{scan.endpointName || 'Unknown'}</p>
-                          <p className="text-sm text-slate-500">{scan.endpointUrl}</p>
+                          <p className="font-medium dark:text-white">{scan.endpointName || 'Unknown'}</p>
+                          <p className="text-sm text-slate-500 dark:text-slate-400">{scan.endpointUrl}</p>
                         </div>
                       </div>
                       <div className="flex items-center gap-4">
                         <div className="text-right">
-                          <p className="text-sm font-medium">{formatScheduledTime(scan.scheduledAt)}</p>
-                          <p className="text-xs text-slate-500">{getTimeUntil(scan.scheduledAt)}</p>
+                          <p className="text-sm font-medium dark:text-white">{formatScheduledTime(scan.scheduledAt)}</p>
                         </div>
                         {getStatusBadge(scan.status)}
                         <Button
                           size="sm"
                           variant="outline"
-                          className="text-red-600 hover:text-red-700"
+                          className="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-900/20"
                           onClick={() => handleCancel(scan.id)}
                         >
                           <Trash2 className="h-4 w-4" />
@@ -555,39 +566,39 @@ export default function SchedulePage() {
                     </div>
                   ))}
                 {scheduledScans.filter(s => s.status === 'PENDING' || s.status === 'QUEUED').length === 0 && (
-                  <p className="text-slate-500 py-4 text-center">No upcoming scans</p>
+                  <p className="text-slate-500 dark:text-slate-400 py-4 text-center">No upcoming scans</p>
                 )}
               </div>
             </CardContent>
           </Card>
 
-          {/* Past scans */}
+          {/* History - RUNNING, COMPLETED, CANCELLED, FAILED */}
           {scheduledScans.filter(s => !['PENDING', 'QUEUED'].includes(s.status)).length > 0 && (
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <CheckCircle2 className="h-5 w-5 text-green-600" />
+                <CardTitle className="flex items-center gap-2 dark:text-white">
+                  <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400" />
                   History
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="divide-y">
+                <div className="divide-y dark:divide-slate-700">
                   {scheduledScans
                     .filter(s => !['PENDING', 'QUEUED'].includes(s.status))
                     .map((scan) => (
                       <div key={scan.id} className="py-4 flex items-center justify-between">
                         <div className="flex items-center gap-4">
-                          <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center">
-                            <Globe className="h-5 w-5 text-slate-600" />
+                          <div className="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center">
+                            <Globe className="h-5 w-5 text-slate-600 dark:text-slate-400" />
                           </div>
                           <div>
-                            <p className="font-medium">{scan.endpointName || 'Unknown'}</p>
-                            <p className="text-sm text-slate-500">{scan.endpointUrl}</p>
+                            <p className="font-medium dark:text-white">{scan.endpointName || 'Unknown'}</p>
+                            <p className="text-sm text-slate-500 dark:text-slate-400">{scan.endpointUrl}</p>
                           </div>
                         </div>
                         <div className="flex items-center gap-4">
                           <div className="text-right">
-                            <p className="text-sm font-medium">{formatScheduledTime(scan.scheduledAt)}</p>
+                            <p className="text-sm font-medium dark:text-white">{formatScheduledTime(scan.scheduledAt)}</p>
                           </div>
                           {getStatusBadge(scan.status)}
                           {scan.scanId && (
@@ -597,6 +608,16 @@ export default function SchedulePage() {
                               onClick={() => window.location.href = `/dashboard/scans/${scan.scanId}`}
                             >
                               View
+                            </Button>
+                          )}
+                          {['COMPLETED', 'CANCELLED', 'FAILED'].includes(scan.status) && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-900/20"
+                              onClick={() => handleDelete(scan.id)}
+                            >
+                              <Trash2 className="h-4 w-4" />
                             </Button>
                           )}
                         </div>

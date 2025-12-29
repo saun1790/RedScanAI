@@ -349,11 +349,15 @@ class GenericWebScanner:
         """Check for accessible admin panels"""
         print("[*] Checking for admin panels...")
 
+        # Only check paths that are specifically admin-related
+        # Removed generic /login, /signin, /auth as these are normal user login pages
         admin_checks = {
             '/admin': ['admin panel', 'administration', 'admin login', 'dashboard'],
             '/administrator': ['administrator', 'admin panel', 'joomla'],
             '/admin.php': ['admin', 'login', 'username', 'password'],
             '/admin/': ['admin panel', 'administration', 'admin login'],
+            '/admin/login': ['admin', 'administrator', 'admin login'],
+            '/admin-login': ['admin', 'administrator', 'admin login'],
             '/wp-admin/': ['wordpress', 'wp-login', 'log in', 'dashboard'],
             '/cpanel': ['cpanel', 'control panel', 'whm'],
             '/panel': ['panel', 'control', 'admin'],
@@ -362,9 +366,8 @@ class GenericWebScanner:
             '/dashboard': ['dashboard', 'admin', 'control'],
             '/phpmyadmin': ['phpmyadmin', 'mysql', 'database'],
             '/pma': ['phpmyadmin', 'mysql'],
-            '/login': ['login', 'sign in', 'username', 'password'],
-            '/signin': ['sign in', 'login', 'username'],
-            '/auth': ['authentication', 'login', 'authorize']
+            '/adminpanel': ['admin', 'panel', 'administration'],
+            '/backend': ['backend', 'admin', 'administration']
         }
 
         for path, indicators in admin_checks.items():

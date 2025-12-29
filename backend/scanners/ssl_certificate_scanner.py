@@ -124,30 +124,33 @@ class SSLCertificateScanner:
             })
             print(f"[!] CRITICAL: Certificate expired {abs(days_until_expiry)} days ago!")
             
-        elif days_until_expiry < 30:
+        elif days_until_expiry < 7:
+            # Less than 7 days - HIGH (urgent action needed)
             self.vulnerabilities.append({
-                'type': 'SSL Certificate Expiring Soon',
+                'type': 'SSL Certificate Expiring Imminent',
                 'severity': 'HIGH',
                 'description': f'SSL certificate will expire in {days_until_expiry} days on {not_after.strftime("%Y-%m-%d")}',
                 'url': self.target,
-                'recommendation': 'Renew SSL certificate before expiration to avoid service disruption',
-                'impact': 'Certificate will expire soon, causing security warnings',
+                'recommendation': 'Renew SSL certificate IMMEDIATELY to avoid service disruption',
+                'impact': 'Certificate will expire within a week, causing security warnings',
                 'owasp_category': 'A02:2021 - Cryptographic Failures',
                 'testing_command': f'echo | openssl s_client -connect {self.hostname}:{self.port} 2>/dev/null | openssl x509 -noout -dates'
             })
-            print(f"[!] HIGH: Certificate expires in {days_until_expiry} days")
+            print(f"[!] HIGH: Certificate expires in {days_until_expiry} days!")
             
-        elif days_until_expiry < 90:
+        elif days_until_expiry < 30:
+            # Less than 30 days - INFO (informational, plan renewal)
             self.vulnerabilities.append({
-                'type': 'SSL Certificate Expiring',
-                'severity': 'MEDIUM',
+                'type': 'SSL Certificate Expiring Soon',
+                'severity': 'INFO',
                 'description': f'SSL certificate will expire in {days_until_expiry} days on {not_after.strftime("%Y-%m-%d")}',
                 'url': self.target,
-                'recommendation': 'Plan SSL certificate renewal in the near future',
-                'owasp_category': 'A02:2021 - Cryptographic Failures',
+                'recommendation': 'Plan SSL certificate renewal to avoid future disruption',
                 'testing_command': f'echo | openssl s_client -connect {self.hostname}:{self.port} 2>/dev/null | openssl x509 -noout -dates'
             })
-            print(f"[*] MEDIUM: Certificate expires in {days_until_expiry} days")
+            print(f"[*] INFO: Certificate expires in {days_until_expiry} days")
+        
+        # Certificates with > 30 days are considered valid and not reported
         else:
             print(f"[✓] Certificate is valid for {days_until_expiry} days")
         

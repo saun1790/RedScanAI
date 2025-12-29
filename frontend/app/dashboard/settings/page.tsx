@@ -139,9 +139,9 @@ export default function SettingsPage() {
     
     return (
       <div className="space-y-2">
-        <Label htmlFor={id}>{label}</Label>
+        <Label htmlFor={id} className="dark:text-slate-300">{label}</Label>
         <div className="flex items-center gap-2">
-          <Key className="h-4 w-4 text-slate-400 flex-shrink-0" />
+          <Key className="h-4 w-4 text-slate-400 dark:text-slate-500 flex-shrink-0" />
           {isEditing ? (
             <>
               <Input
@@ -150,7 +150,7 @@ export default function SettingsPage() {
                 placeholder={placeholder}
                 value={tempKeyValue}
                 onChange={(e) => setTempKeyValue(e.target.value)}
-                className="flex-1"
+                className="flex-1 dark:bg-slate-700 dark:border-slate-600 dark:text-white"
                 autoFocus
                 disabled={!canEditApiKeys}
               />
@@ -159,7 +159,7 @@ export default function SettingsPage() {
                 size="sm"
                 variant="ghost"
                 onClick={() => handleSaveKey(keyName)}
-                className="text-green-600 hover:text-green-700 hover:bg-green-50"
+                className="text-green-600 hover:text-green-700 hover:bg-green-50 dark:text-green-400 dark:hover:text-green-300 dark:hover:bg-green-900/30"
                 disabled={!canEditApiKeys}
               >
                 <Check className="h-4 w-4" />
@@ -169,19 +169,19 @@ export default function SettingsPage() {
                 size="sm"
                 variant="ghost"
                 onClick={handleCancelEdit}
-                className="text-red-600 hover:text-red-700 hover:bg-red-50"
+                className="text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-900/30"
               >
                 <X className="h-4 w-4" />
               </Button>
             </>
           ) : (
             <>
-              <div className="flex-1 px-3 py-2 bg-slate-100 rounded-md text-sm font-mono">
+              <div className="flex-1 px-3 py-2 bg-slate-100 dark:bg-slate-700 rounded-md text-sm font-mono text-slate-900 dark:text-slate-100">
                 {hasKey ? (
                   // USER role: always masked, ADMIN/SUPER_ADMIN: can toggle
                   canEditApiKeys && showKey ? realKeys[keyName] : maskApiKey(realKeys[keyName])
                 ) : (
-                  <span className="text-slate-400">Not configured</span>
+                  <span className="text-slate-400 dark:text-slate-500">Not configured</span>
                 )}
               </div>
               {hasKey && canEditApiKeys && (
@@ -190,7 +190,7 @@ export default function SettingsPage() {
                   size="sm"
                   variant="ghost"
                   onClick={() => setShowKeys(prev => ({ ...prev, [id]: !prev[id as keyof typeof showKeys] }))}
-                  className="text-slate-500"
+                  className="text-slate-500 dark:text-slate-400"
                 >
                   {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </Button>
@@ -201,20 +201,20 @@ export default function SettingsPage() {
                 variant="outline"
                 onClick={() => handleStartEditKey(keyName, realKeys[keyName])}
                 disabled={!canEditApiKeys}
-                className={!canEditApiKeys ? 'opacity-50 cursor-not-allowed' : ''}
+                className={`dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700 ${!canEditApiKeys ? 'opacity-50 cursor-not-allowed' : ''}`}
               >
                 {hasKey ? 'Change' : 'Add'}
               </Button>
             </>
           )}
         </div>
-        <p className="text-xs text-slate-500">
+        <p className="text-xs text-slate-500 dark:text-slate-400">
           Get your API key from{' '}
           <a
             href={helpUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-purple-600 hover:underline"
+            className="text-purple-600 dark:text-green-400 hover:underline"
           >
             {helpText}
           </a>
@@ -227,8 +227,8 @@ export default function SettingsPage() {
     <div className="space-y-6">
       {/* Page Header */}
       <div>
-        <h1 className="text-3xl font-bold text-slate-900">Settings</h1>
-        <p className="text-slate-600 mt-1">
+        <h1 className="text-3xl font-bold text-slate-900 dark:text-white">Settings</h1>
+        <p className="text-slate-600 dark:text-slate-400 mt-1">
           Configure AI providers and API keys
         </p>
       </div>
@@ -237,8 +237,8 @@ export default function SettingsPage() {
       {isLoading && (
         <div className="flex items-center justify-center py-12">
           <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-purple-600 mx-auto"></div>
-            <p className="text-slate-600 mt-4">Loading API keys...</p>
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-purple-600 dark:border-green-400 mx-auto"></div>
+            <p className="text-slate-600 dark:text-slate-400 mt-4">Loading API keys...</p>
           </div>
         </div>
       )}
@@ -250,8 +250,8 @@ export default function SettingsPage() {
             <div
               className={`p-4 rounded-lg ${
                 message.type === 'success'
-                  ? 'bg-green-100 text-green-800'
-                  : 'bg-red-100 text-red-800'
+                  ? 'bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-400'
+                  : 'bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-400'
               }`}
             >
               {message.text}
@@ -260,7 +260,7 @@ export default function SettingsPage() {
 
       {/* Permission Warning for USER role */}
       {!canEditApiKeys && (
-        <div className="p-4 rounded-lg bg-amber-100 text-amber-800 border border-amber-200">
+        <div className="p-4 rounded-lg bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-400 border border-amber-200 dark:border-amber-700">
           <div className="flex items-start gap-3">
             <AlertCircle className="h-5 w-5 flex-shrink-0 mt-0.5" />
             <div>
@@ -275,13 +275,13 @@ export default function SettingsPage() {
       )}
 
       {/* AI API Keys */}
-      <Card>
+      <Card className="dark:bg-slate-800 dark:border-slate-700">
         <CardHeader>
-          <CardTitle className="flex items-center">
-            <Sparkles className="h-5 w-5 mr-2 text-purple-600" />
+          <CardTitle className="flex items-center text-slate-900 dark:text-white">
+            <Sparkles className="h-5 w-5 mr-2 text-purple-600 dark:text-green-400" />
             AI API Keys
           </CardTitle>
-          <CardDescription>
+          <CardDescription className="dark:text-slate-400">
             Configure API keys for AI-powered vulnerability analysis. Keys are stored securely and never exposed in HTML.
           </CardDescription>
         </CardHeader>
@@ -318,13 +318,13 @@ export default function SettingsPage() {
             <Button
               onClick={handleSaveKeys}
               disabled={isSaving || !canEditApiKeys}
-              className="bg-purple-600 hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Save className="h-4 w-4 mr-2" />
               {isSaving ? 'Saving...' : 'Save API Keys'}
             </Button>
             {!canEditApiKeys && (
-              <p className="text-sm text-amber-600 mt-2">
+              <p className="text-sm text-amber-600 dark:text-amber-400 mt-2">
                 Only ADMIN and SUPER_ADMIN users can save API key changes
               </p>
             )}
@@ -333,11 +333,11 @@ export default function SettingsPage() {
       </Card>
 
       {/* Info Card */}
-      <Card>
+      <Card className="dark:bg-slate-800 dark:border-slate-700">
         <CardHeader>
-          <CardTitle>Security Notes</CardTitle>
+          <CardTitle className="text-slate-900 dark:text-white">Security Notes</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-2 text-sm text-slate-600">
+        <CardContent className="space-y-2 text-sm text-slate-600 dark:text-slate-400">
           <p>
             <strong>API Keys:</strong> Keys are stored securely in the database and are encrypted. Only ADMIN and SUPER_ADMIN users can view and modify API keys.
             USER role can only view masked keys and cannot make changes.

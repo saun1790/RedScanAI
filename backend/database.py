@@ -411,9 +411,19 @@ def update_scheduled_scan(db, scheduled_id: str, update_data: dict) -> Optional[
 def cancel_scheduled_scan(db, scheduled_id: str) -> bool:
     """Cancel a scheduled scan"""
     scheduled = get_scheduled_scan_by_id(db, scheduled_id)
-    if scheduled and scheduled.status == ScheduledScanStatus.PENDING.value:
+    if scheduled and scheduled.status in [ScheduledScanStatus.PENDING.value, ScheduledScanStatus.QUEUED.value]:
         scheduled.status = ScheduledScanStatus.CANCELLED.value
         scheduled.updatedAt = datetime.utcnow()
+        db.commit()
+        return True
+    return False
+
+
+def delete_scheduled_scan(db, scheduled_id: str) -> bool:
+    """Delete a scheduled scan from database"""
+    scheduled = get_scheduled_scan_by_id(db, scheduled_id)
+    if scheduled:
+        db.delete(scheduled)
         db.commit()
         return True
     return False

@@ -19,6 +19,8 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Toaster } from 'sonner'
+import { ThemeToggle } from '@/components/theme-toggle'
+import AnimatedBackground from '@/components/AnimatedBackground'
 
 const navItems = [
   { href: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
@@ -77,7 +79,10 @@ export default function AdminLayout({
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-900 flex">
+      {/* Animated Background (Dark Mode Only) */}
+      <AnimatedBackground />
+      
       {/* Sidebar Overlay (Mobile) */}
       {sidebarOpen && (
         <div 
@@ -89,14 +94,14 @@ export default function AdminLayout({
       {/* Sidebar */}
       <aside className={`
         fixed lg:static inset-y-0 left-0 z-50
-        w-64 h-screen bg-slate-900 text-white
+        w-64 h-screen bg-slate-900 dark:bg-slate-950 text-white
         transform transition-transform duration-200 ease-in-out
         ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
         flex flex-col lg:sticky lg:top-0
       `}>
         {/* Logo */}
-        <div className="h-16 flex items-center px-6 border-b border-slate-800">
-          <Shield className="h-8 w-8 text-purple-500" />
+        <div className="h-16 flex items-center px-6 border-b border-slate-800 dark:border-slate-700">
+          <Shield className="h-8 w-8 text-purple-500 dark:text-green-400" />
           <span className="ml-3 text-lg font-bold">OpenPenTest</span>
           <button 
             onClick={() => setSidebarOpen(false)}
@@ -104,6 +109,11 @@ export default function AdminLayout({
           >
             <X className="h-5 w-5" />
           </button>
+        </div>
+
+        {/* Theme Toggle */}
+        <div className="px-3 py-3 border-b border-slate-800 dark:border-slate-700">
+          <ThemeToggle />
         </div>
 
         {/* Navigation */}
@@ -122,8 +132,8 @@ export default function AdminLayout({
                   flex items-center px-3 py-2.5 rounded-lg text-sm font-medium
                   transition-colors duration-150
                   ${active 
-                    ? 'bg-purple-600 text-white' 
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    ? 'bg-purple-600 dark:bg-green-600 text-white' 
+                    : 'text-slate-300 dark:text-slate-400 hover:bg-slate-800 dark:hover:bg-slate-800/70 hover:text-white'
                   }
                 `}
               >
@@ -134,7 +144,7 @@ export default function AdminLayout({
             )
           })}
 
-          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-3 mt-6 mb-2">
+          <div className="text-xs font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider px-3 mt-6 mb-2">
             Administration
           </div>
           {adminItems.map((item) => {
@@ -148,8 +158,8 @@ export default function AdminLayout({
                   flex items-center px-3 py-2.5 rounded-lg text-sm font-medium
                   transition-colors duration-150
                   ${active 
-                    ? 'bg-purple-600 text-white' 
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    ? 'bg-purple-600 dark:bg-green-600 text-white' 
+                    : 'text-slate-300 dark:text-slate-400 hover:bg-slate-800 dark:hover:bg-slate-800/70 hover:text-white'
                   }
                 `}
               >
@@ -160,7 +170,7 @@ export default function AdminLayout({
             )
           })}
 
-          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-3 mt-6 mb-2">
+          <div className="text-xs font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider px-3 mt-6 mb-2">
             Configuration
           </div>
           <Link
@@ -169,8 +179,8 @@ export default function AdminLayout({
               flex items-center px-3 py-2.5 rounded-lg text-sm font-medium
               transition-colors duration-150
               ${isActive('/dashboard/settings')
-                ? 'bg-purple-600 text-white' 
-                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                ? 'bg-purple-600 dark:bg-green-600 text-white' 
+                : 'text-slate-300 dark:text-slate-400 hover:bg-slate-800 dark:hover:bg-slate-800/70 hover:text-white'
               }
             `}
           >
@@ -181,19 +191,19 @@ export default function AdminLayout({
         </nav>
 
         {/* User Section */}
-        <div className="border-t border-slate-800 p-4">
+        <div className="border-t border-slate-800 dark:border-slate-700 p-4">
           <Link 
             href="/dashboard/profile"
-            className="flex items-center hover:bg-slate-800 rounded-lg p-2 -m-2 transition-colors"
+            className="flex items-center hover:bg-slate-800 dark:hover:bg-slate-800/70 rounded-lg p-2 -m-2 transition-colors"
           >
-            <div className="w-9 h-9 rounded-full bg-purple-600 flex items-center justify-center text-white font-medium">
+            <div className="w-9 h-9 rounded-full bg-purple-600 dark:bg-green-600 flex items-center justify-center text-white font-medium">
               {(session.user?.name?.[0] || session.user?.email?.[0] || 'U').toUpperCase()}
             </div>
             <div className="ml-3 flex-1 min-w-0">
               <p className="text-sm font-medium text-white truncate">
                 {session.user?.name || 'User'}
               </p>
-              <p className="text-xs text-slate-400 truncate">
+              <p className="text-xs text-slate-400 dark:text-slate-500 truncate">
                 {session.user?.email}
               </p>
             </div>
@@ -202,7 +212,7 @@ export default function AdminLayout({
             variant="ghost"
             size="sm"
             onClick={() => signOut({ callbackUrl: '/auth/login' })}
-            className="w-full mt-3 text-slate-400 hover:text-white hover:bg-slate-800 justify-start"
+            className="w-full mt-3 text-slate-400 hover:text-white hover:bg-slate-800 dark:hover:bg-slate-800/70 justify-start"
           >
             <LogOut className="h-4 w-4 mr-2" />
             Sign Out
@@ -213,16 +223,16 @@ export default function AdminLayout({
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-h-screen">
         {/* Top Bar (Mobile) */}
-        <header className="lg:hidden bg-white border-b border-slate-200 h-16 flex items-center px-4 sticky top-0 z-30">
+        <header className="lg:hidden bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 h-16 flex items-center px-4 sticky top-0 z-30">
           <button
             onClick={() => setSidebarOpen(true)}
-            className="p-2 rounded-md hover:bg-slate-100"
+            className="p-2 rounded-md hover:bg-slate-100 dark:hover:bg-slate-700"
           >
-            <Menu className="h-6 w-6 text-slate-600" />
+            <Menu className="h-6 w-6 text-slate-600 dark:text-slate-300" />
           </button>
           <div className="flex items-center ml-4">
-            <Shield className="h-7 w-7 text-purple-600" />
-            <span className="ml-2 text-lg font-bold text-slate-900">Admin</span>
+            <Shield className="h-7 w-7 text-purple-600 dark:text-green-400" />
+            <span className="ml-2 text-lg font-bold text-slate-900 dark:text-white">Admin</span>
           </div>
         </header>
 

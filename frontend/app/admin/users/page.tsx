@@ -160,8 +160,8 @@ export default function UsersAdminPage() {
       <div className="mb-6">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-3xl font-bold text-slate-900">User Management</h1>
-            <p className="text-slate-600 mt-1">
+            <h1 className="text-3xl font-bold text-slate-900 dark:text-white">User Management</h1>
+            <p className="text-slate-600 dark:text-slate-400 mt-1">
               Manage users, roles, and permissions
             </p>
           </div>
@@ -226,11 +226,11 @@ export default function UsersAdminPage() {
             </TableHeader>
             <TableBody>
               {filteredUsers.map((user) => (
-                <TableRow key={user.id}>
+                <TableRow key={user.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 border-b border-slate-200 dark:border-slate-700 dark:hover:border-green-500/50 transition-colors">
                   <TableCell>
                     <div>
-                      <div className="font-medium">{user.name || 'N/A'}</div>
-                      <div className="text-sm text-slate-500">{user.email}</div>
+                      <div className="font-medium dark:text-white">{user.name || 'N/A'}</div>
+                      <div className="text-sm text-slate-500 dark:text-slate-400">{user.email}</div>
                     </div>
                   </TableCell>
                   <TableCell>
@@ -239,23 +239,23 @@ export default function UsersAdminPage() {
                     </span>
                   </TableCell>
                   <TableCell>
-                    <span className="text-sm text-slate-600">
+                    <span className="text-sm text-slate-600 dark:text-slate-400">
                       {user.organization || '-'}
                     </span>
                   </TableCell>
                   <TableCell>
-                    <span className="text-sm">
+                    <span className="text-sm dark:text-slate-300">
                       {user._count?.scans || 0}
                     </span>
                   </TableCell>
                   <TableCell>
                     {user.isActive ? (
-                      <span className="inline-flex items-center text-green-700 text-sm">
+                      <span className="inline-flex items-center text-green-700 dark:text-green-400 text-sm">
                         <CheckCircle className="h-4 w-4 mr-1" />
                         Active
                       </span>
                     ) : (
-                      <span className="inline-flex items-center text-red-700 text-sm">
+                      <span className="inline-flex items-center text-red-700 dark:text-red-400 text-sm">
                         <XCircle className="h-4 w-4 mr-1" />
                         Inactive
                       </span>
@@ -264,9 +264,9 @@ export default function UsersAdminPage() {
                   <TableCell>
                     <span className="text-sm">
                       {user.canUseAI ? (
-                        <span className="text-green-700">Yes</span>
+                        <span className="text-green-700 dark:text-green-400">Yes</span>
                       ) : (
-                        <span className="text-slate-500">No</span>
+                        <span className="text-slate-500 dark:text-slate-400">No</span>
                       )}
                     </span>
                   </TableCell>

@@ -132,6 +132,30 @@ class ScanResult(BaseModel):
     ai_analysis_available: bool
     output_dir: str
 
+class ScheduledScanRequest(BaseModel):
+    endpointId: str = Field(..., description="ID of the endpoint to scan")
+    scheduledAt: datetime = Field(..., description="When to execute the scan (ISO 8601 with timezone)")
+    timezone: str = Field("UTC", description="Timezone for the scheduled time")
+    targetType: Optional[str] = Field(None, description="Override endpoint target type")
+    technologies: Optional[List[str]] = Field(None, description="Override endpoint technologies")
+    database: Optional[str] = Field(None, description="Override endpoint database")
+    useAI: bool = Field(False, description="Enable AI analysis")
+    aiProvider: Optional[str] = Field(None, description="AI provider to use")
+    aiModel: Optional[str] = Field(None, description="AI model to use")
+    aiApiKey: Optional[str] = Field(None, description="API key for AI provider")
+
+class ScheduledScanResponse(BaseModel):
+    id: str
+    endpointId: str
+    endpointName: Optional[str]
+    endpointUrl: Optional[str]
+    scheduledAt: datetime
+    timezone: str
+    status: str
+    celeryTaskId: Optional[str]
+    scanId: Optional[str]
+    createdAt: datetime
+
 # ============================================================================
 # FASTAPI APP
 # ============================================================================
@@ -360,6 +384,75 @@ async def create_scan(request: ScanRequest, user_id: Optional[str] = None, db: S
         created_at=scan.createdAt,
         message=f"Scan queued successfully. Track progress at /scans/{backend_scan_id}"
     )
+
+# Scheduled scans routes - must be BEFORE /scans/{scan_id} to avoid path parameter collision
+@app.get("/scans/scheduled", response_model=List[ScheduledScanResponse])
+async def list_scheduled_scans(
+    user_id: Optional[str] = None,
+    include_completed: bool = False,
+    db: Session = Depends(get_db)
+):
+    """List all scheduled scans for the current user - requires user_id"""
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+    
+    scheduled_scans = get_scheduled_scans_by_user(db, user_id, include_completed)
+    
+    result = []
+    for ss in scheduled_scans:
+        endpoint = get_endpoint_by_id(db, ss.endpointId)
+        result.append(ScheduledScanResponse(
+            id=ss.id,
+            endpointId=ss.endpointId,
+            endpointName=endpoint.name if endpoint else None,
+            endpointUrl=endpoint.url if endpoint else None,
+            scheduledAt=ss.scheduledAt,
+            timezone=ss.timezone,
+            status=ss.status,
+            celeryTaskId=ss.celeryTaskId,
+            scanId=ss.scanId,
+            createdAt=ss.createdAt
+        ))
+    
+    return result
+
+
+@app.delete("/scans/scheduled/{scheduled_id}")
+async def cancel_scheduled_scan_endpoint(
+    scheduled_id: str,
+    user_id: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    """Cancel or delete a scheduled scan - optionally filter by user_id for authorization"""
+    scheduled = get_scheduled_scan_by_id(db, scheduled_id)
+    if not scheduled:
+        raise HTTPException(status_code=404, detail="Scheduled scan not found")
+    
+    # Authorization check: if user_id provided, verify ownership
+    if user_id and scheduled.userId != user_id:
+        raise HTTPException(status_code=403, detail="Access denied - you can only manage your own scheduled scans")
+    
+    # If scan is completed, cancelled, or failed - delete from database
+    if scheduled.status in [ScheduledScanStatus.COMPLETED.value, ScheduledScanStatus.CANCELLED.value, ScheduledScanStatus.FAILED.value]:
+        from database import delete_scheduled_scan
+        delete_scheduled_scan(db, scheduled_id)
+        return {"message": "Scheduled scan deleted successfully", "deleted": True}
+    
+    # If scan is pending or queued - cancel it
+    if scheduled.status not in [ScheduledScanStatus.PENDING.value, ScheduledScanStatus.QUEUED.value]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot cancel scan with status: {scheduled.status}"
+        )
+    
+    # Revoke the Celery task
+    if scheduled.celeryTaskId:
+        celery_app.control.revoke(scheduled.celeryTaskId, terminate=True)
+    
+    # Update status to cancelled
+    cancel_scheduled_scan(db, scheduled_id)
+    
+    return {"message": "Scheduled scan cancelled successfully", "deleted": False}
 
 @app.get("/scans/{scan_id}", response_model=ScanStatusResponse)
 async def get_scan_status(scan_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
@@ -948,32 +1041,6 @@ class EndpointResponse(BaseModel):
     createdAt: datetime
 
 
-class ScheduledScanRequest(BaseModel):
-    endpointId: str = Field(..., description="ID of the endpoint to scan")
-    scheduledAt: datetime = Field(..., description="When to execute the scan (ISO 8601 with timezone)")
-    timezone: str = Field("UTC", description="Timezone for the scheduled time")
-    targetType: Optional[str] = Field(None, description="Override endpoint target type")
-    technologies: Optional[List[str]] = Field(None, description="Override endpoint technologies")
-    database: Optional[str] = Field(None, description="Override endpoint database")
-    useAI: bool = Field(False, description="Enable AI analysis")
-    aiProvider: Optional[str] = Field(None, description="AI provider to use")
-    aiModel: Optional[str] = Field(None, description="AI model to use")
-    aiApiKey: Optional[str] = Field(None, description="API key for AI provider")
-
-
-class ScheduledScanResponse(BaseModel):
-    id: str
-    endpointId: str
-    endpointName: Optional[str]
-    endpointUrl: Optional[str]
-    scheduledAt: datetime
-    timezone: str
-    status: str
-    celeryTaskId: Optional[str]
-    scanId: Optional[str]
-    createdAt: datetime
-
-
 def validate_and_normalize_url(url: str) -> tuple[str, str]:
     """
     Validate and normalize URL/domain/IP input.
@@ -1228,14 +1295,21 @@ async def schedule_new_scan(
     if endpoint.userId != user_id:
         raise HTTPException(status_code=403, detail="Access denied - you can only schedule scans for your own endpoints")
     
-    # Make sure scheduledAt is timezone-aware
+    # Make sure scheduledAt is timezone-aware, use request timezone
     scheduled_at = request.scheduledAt
     if scheduled_at.tzinfo is None:
-        scheduled_at = scheduled_at.replace(tzinfo=timezone.utc)
+        # Parse timezone from request (e.g., "America/Bogota")
+        import pytz
+        try:
+            tz = pytz.timezone(request.timezone)
+            scheduled_at = tz.localize(scheduled_at)
+        except Exception:
+            # Fallback to UTC if timezone is invalid
+            scheduled_at = scheduled_at.replace(tzinfo=timezone.utc)
     
-    # Validate scheduled time is in the future
+    # Validate scheduled time is in the future (convert to UTC for comparison)
     now = datetime.now(timezone.utc)
-    if scheduled_at <= now:
+    if scheduled_at.astimezone(timezone.utc) <= now:
         raise HTTPException(
             status_code=400,
             detail="Scheduled time must be in the future"
@@ -1270,11 +1344,10 @@ async def schedule_new_scan(
         args=[
             scheduled.id,  # Use scheduled scan ID
             endpoint.url,
-            scan_options,
             request.useAI,
-            request.aiProvider,
-            request.aiModel,
-            request.aiApiKey,
+            request.aiProvider or "",
+            request.aiApiKey or "",
+            scan_options,
         ],
         eta=scheduled_at,  # Execute at this exact time
         task_id=f"scheduled-{scheduled.id}"
@@ -1298,68 +1371,6 @@ async def schedule_new_scan(
         scanId=None,
         createdAt=scheduled.createdAt
     )
-
-
-@app.get("/scans/scheduled", response_model=List[ScheduledScanResponse])
-async def list_scheduled_scans(
-    user_id: Optional[str] = None,
-    include_completed: bool = False,
-    db: Session = Depends(get_db)
-):
-    """List all scheduled scans for the current user - requires user_id"""
-    if not user_id:
-        raise HTTPException(status_code=400, detail="user_id is required")
-    
-    scheduled_scans = get_scheduled_scans_by_user(db, user_id, include_completed)
-    
-    result = []
-    for ss in scheduled_scans:
-        endpoint = get_endpoint_by_id(db, ss.endpointId)
-        result.append(ScheduledScanResponse(
-            id=ss.id,
-            endpointId=ss.endpointId,
-            endpointName=endpoint.name if endpoint else None,
-            endpointUrl=endpoint.url if endpoint else None,
-            scheduledAt=ss.scheduledAt,
-            timezone=ss.timezone,
-            status=ss.status,
-            celeryTaskId=ss.celeryTaskId,
-            scanId=ss.scanId,
-            createdAt=ss.createdAt
-        ))
-    
-    return result
-
-
-@app.delete("/scans/scheduled/{scheduled_id}")
-async def cancel_scheduled_scan_endpoint(
-    scheduled_id: str,
-    user_id: Optional[str] = None,
-    db: Session = Depends(get_db)
-):
-    """Cancel a scheduled scan - optionally filter by user_id for authorization"""
-    scheduled = get_scheduled_scan_by_id(db, scheduled_id)
-    if not scheduled:
-        raise HTTPException(status_code=404, detail="Scheduled scan not found")
-    
-    # Authorization check: if user_id provided, verify ownership
-    if user_id and scheduled.userId != user_id:
-        raise HTTPException(status_code=403, detail="Access denied - you can only cancel your own scheduled scans")
-    
-    if scheduled.status not in [ScheduledScanStatus.PENDING.value, ScheduledScanStatus.QUEUED.value]:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Cannot cancel scan with status: {scheduled.status}"
-        )
-    
-    # Revoke the Celery task
-    if scheduled.celeryTaskId:
-        celery_app.control.revoke(scheduled.celeryTaskId, terminate=True)
-    
-    # Update status
-    cancel_scheduled_scan(db, scheduled_id)
-    
-    return {"message": "Scheduled scan cancelled", "id": scheduled_id}
 
 # ============================================================================
 # USER SETTINGS / API KEYS

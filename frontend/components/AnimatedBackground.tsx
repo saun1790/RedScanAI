@@ -26,13 +26,13 @@ export default function AnimatedBackground() {
 
     // Create nodes
     const nodes: { x: number; y: number; vx: number; vy: number }[] = []
-    const nodeCount = 40 // Fewer nodes for dashboard background
+    const nodeCount = 50
     for (let i = 0; i < nodeCount; i++) {
       nodes.push({
         x: Math.random() * canvas.width,
         y: Math.random() * canvas.height,
-        vx: (Math.random() - 0.5) * 0.3,
-        vy: (Math.random() - 0.5) * 0.3,
+        vx: (Math.random() - 0.5) * 0.5,
+        vy: (Math.random() - 0.5) * 0.5,
       })
     }
 
@@ -52,7 +52,7 @@ export default function AnimatedBackground() {
         // Draw node
         ctx.beginPath()
         ctx.arc(node.x, node.y, 2, 0, Math.PI * 2)
-        ctx.fillStyle = 'rgba(34, 197, 94, 0.4)' // green-500 with opacity
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.6)'
         ctx.fill()
 
         // Draw connections
@@ -61,11 +61,11 @@ export default function AnimatedBackground() {
           const dy = nodes[j].y - node.y
           const distance = Math.sqrt(dx * dx + dy * dy)
 
-          if (distance < 120) {
+          if (distance < 150) {
             ctx.beginPath()
             ctx.moveTo(node.x, node.y)
             ctx.lineTo(nodes[j].x, nodes[j].y)
-            ctx.strokeStyle = `rgba(34, 197, 94, ${0.15 * (1 - distance / 120)})`
+            ctx.strokeStyle = `rgba(34, 197, 94, ${0.2 * (1 - distance / 150)})`
             ctx.stroke()
           }
         }
@@ -88,7 +88,7 @@ export default function AnimatedBackground() {
     <canvas
       ref={canvasRef}
       className="fixed inset-0 pointer-events-none z-0"
-      style={{ opacity: 0.3 }}
+      style={{ opacity: 0.4 }}
     />
   )
 }
