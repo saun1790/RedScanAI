@@ -121,41 +121,187 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
     Main task to execute a security scan
 
     Args:
-        scan_id: Unique scan identifier (backend scan ID - UUID)
+        scan_id: Unique scan identifier (can be ScheduledScan ID or Scan backendScanId)
         target: Target URL to scan
         use_ai: Whether to use AI analysis
         ai_provider: AI provider to use (openai, anthropic, gemini)
         ai_api_key: API key for AI provider
         options: Additional scan options
     """
-    from database import get_db, update_scan, get_scan_by_id
+    from database import (
+        get_db, update_scan, get_scan_by_id, create_scan,
+        get_scheduled_scan_by_id, update_scheduled_scan, ScheduledScanStatus
+    )
     from owasp_auditor import OWASPAuditor
     from enhanced_ai_analyzer import AIVulnerabilityAnalyzer  # Uses real AI APIs
     from pathlib import Path
+    import uuid
 
     db = next(get_db())
-
-    # Debug: Print AI configuration
-    print(f"\n{'='*70}")
-    print(f"[AI CONFIG] Scan: {scan_id}")
-    print(f"[AI CONFIG] use_ai: {use_ai}")
-    print(f"[AI CONFIG] ai_provider: {ai_provider}")
-    print(f"[AI CONFIG] ai_api_key: {'***' + ai_api_key[-4:] if ai_api_key and len(ai_api_key) > 4 else 'None'}")
-    print(f"{'='*70}\n")
-
-    try:
-        # Update scan status to RUNNING
-        update_scan(db, scan_id, {
+    
+    # Check if this is a scheduled scan (scan_id is a ScheduledScan ID)
+    scheduled_scan = get_scheduled_scan_by_id(db, scan_id)
+    actual_scan_id = scan_id
+    
+    if scheduled_scan:
+        # This is a scheduled scan - create a new Scan record
+        print(f"\n{'='*70}")
+        print(f"[SCHEDULED SCAN] Executing scheduled scan: {scan_id}")
+        print(f"[SCHEDULED SCAN] Creating new Scan record...")
+        print(f"{'='*70}\n")
+        
+        # Generate new scan ID
+        new_scan_id = str(uuid.uuid4())
+        
+        # Create the actual Scan record (Scan model does NOT have endpointId)
+        scan_data = {
+            'id': new_scan_id,
+            'backendScanId': new_scan_id,
+            'userId': scheduled_scan.userId,
+            'target': target,
+            'status': 'RUNNING',
+            'useAI': use_ai,
+            'aiProvider': ai_provider if use_ai else None,
+            'targetType': scheduled_scan.targetType or options.get('target_type', 'web'),
+            'technologies': scheduled_scan.technologies,
+            'database': scheduled_scan.database,
+            'progress': 0,
+            'startedAt': datetime.utcnow(),
+        }
+        
+        new_scan = create_scan(db, scan_data)
+        actual_scan_id = new_scan.id
+        
+        # Update the ScheduledScan with the new scan ID and status
+        update_scheduled_scan(db, scan_id, {
+            'scanId': actual_scan_id,
+            'status': ScheduledScanStatus.RUNNING.value,
+            'executedAt': datetime.utcnow()
+        })
+        
+        print(f"[SCHEDULED SCAN] Created Scan: {actual_scan_id}")
+    else:
+        # Regular scan - update existing scan
+        update_scan(db, actual_scan_id, {
             'status': 'RUNNING',
             'startedAt': datetime.utcnow(),
             'progress': 0
         })
+
+    # Keep track of scheduled scan ID for final update
+    scheduled_scan_id = scan_id if scheduled_scan else None
+    
+    # Debug: Print AI configuration
+    print(f"\n{'='*70}")
+    print(f"[AI CONFIG] Scan: {actual_scan_id}")
+    print(f"[AI CONFIG] use_ai: {use_ai}")
+    print(f"[AI CONFIG] ai_provider: {ai_provider}")
+    print(f"[AI CONFIG] ai_api_key: {'***' + ai_api_key[-4:] if ai_api_key and len(ai_api_key) > 4 else 'None'}")
+    if scheduled_scan_id:
+        print(f"[AI CONFIG] Scheduled Scan ID: {scheduled_scan_id}")
+    print(f"{'='*70}\n")
+    
+    # Use actual_scan_id for the rest of the scan
+    scan_id = actual_scan_id
+
+    try:
 
         # Create output directory
         output_dir = Path('./scans') / scan_id
         output_dir.mkdir(parents=True, exist_ok=True)
 
         update_scan(db, scan_id, {'outputDir': str(output_dir)})
+
+        # ================================================================
+        # PRE-SCAN: Host Connectivity Check
+        # ================================================================
+        print(f"[SCAN {scan_id}] Pre-scan: Checking host connectivity...")
+        update_scan(db, scan_id, {
+            'currentPhase': 'connectivity_check',
+            'progress': 1
+        })
+        
+        import requests
+        from urllib.parse import urlparse
+        
+        try:
+            # Parse URL and extract hostname
+            parsed = urlparse(target)
+            test_url = target if target.startswith(('http://', 'https://')) else f'https://{target}'
+            
+            # Try to connect with a short timeout
+            response = requests.head(
+                test_url, 
+                timeout=15, 
+                allow_redirects=True,
+                verify=False,  # Don't fail on self-signed certs
+                headers={'User-Agent': 'Mozilla/5.0 (compatible; SecurityScanner/1.0)'}
+            )
+            
+            print(f"[SCAN {scan_id}] ✓ Host is reachable (HTTP {response.status_code})")
+            
+        except requests.exceptions.ConnectTimeout:
+            error_msg = f"Host unreachable: Connection to {target} timed out after 15 seconds. The server is not responding."
+            print(f"[SCAN {scan_id}] ✗ {error_msg}")
+            
+            update_scan(db, scan_id, {
+                'status': 'FAILED',
+                'error': error_msg,
+                'completedAt': datetime.utcnow(),
+                'currentPhase': 'connectivity_check_failed'
+            })
+            
+            # Update scheduled scan if applicable
+            if scheduled_scan_id:
+                update_scheduled_scan(db, scheduled_scan_id, {
+                    'status': ScheduledScanStatus.FAILED.value,
+                    'executedAt': datetime.utcnow()
+                })
+            
+            return {'status': 'FAILED', 'error': error_msg}
+            
+        except requests.exceptions.ConnectionError as e:
+            error_msg = f"Host unreachable: Cannot connect to {target}. The server may be down or blocking connections."
+            print(f"[SCAN {scan_id}] ✗ {error_msg}")
+            
+            update_scan(db, scan_id, {
+                'status': 'FAILED',
+                'error': error_msg,
+                'completedAt': datetime.utcnow(),
+                'currentPhase': 'connectivity_check_failed'
+            })
+            
+            if scheduled_scan_id:
+                update_scheduled_scan(db, scheduled_scan_id, {
+                    'status': ScheduledScanStatus.FAILED.value,
+                    'executedAt': datetime.utcnow()
+                })
+            
+            return {'status': 'FAILED', 'error': error_msg}
+            
+        except requests.exceptions.TooManyRedirects:
+            error_msg = f"Host unreachable: Too many redirects when accessing {target}. Check the URL."
+            print(f"[SCAN {scan_id}] ✗ {error_msg}")
+            
+            update_scan(db, scan_id, {
+                'status': 'FAILED',
+                'error': error_msg,
+                'completedAt': datetime.utcnow(),
+                'currentPhase': 'connectivity_check_failed'
+            })
+            
+            if scheduled_scan_id:
+                update_scheduled_scan(db, scheduled_scan_id, {
+                    'status': ScheduledScanStatus.FAILED.value,
+                    'executedAt': datetime.utcnow()
+                })
+            
+            return {'status': 'FAILED', 'error': error_msg}
+            
+        except Exception as e:
+            # Other errors - try to continue (might be a valid but unusual response)
+            print(f"[SCAN {scan_id}] ⚠ Warning during connectivity check: {str(e)[:100]}")
+            print(f"[SCAN {scan_id}] Proceeding with scan anyway...")
 
         # Initialize auditor
         auditor = OWASPAuditor(target, str(output_dir), options)
@@ -304,6 +450,13 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
             'infoCount': severity_counts['info'],
             'duration': duration
         })
+        
+        # Update ScheduledScan status if this was a scheduled scan
+        if scheduled_scan_id:
+            update_scheduled_scan(db, scheduled_scan_id, {
+                'status': ScheduledScanStatus.COMPLETED.value
+            })
+            print(f"[SCHEDULED SCAN] Updated scheduled scan {scheduled_scan_id} to COMPLETED")
 
         print(f"[SCAN {scan_id}] Completed successfully! Found {len(vulnerabilities)} vulnerabilities")
 
@@ -323,6 +476,14 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
             'error': str(e)[:500],
             'completedAt': datetime.utcnow()
         })
+        
+        # Update ScheduledScan status if this was a scheduled scan
+        if scheduled_scan_id:
+            update_scheduled_scan(db, scheduled_scan_id, {
+                'status': ScheduledScanStatus.FAILED.value,
+                'error': str(e)[:500]
+            })
+            print(f"[SCHEDULED SCAN] Updated scheduled scan {scheduled_scan_id} to FAILED")
 
         # Re-raise to trigger Celery retry
         raise

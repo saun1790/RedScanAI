@@ -1004,6 +1004,58 @@ async def get_tools_status():
     }
 
 
+@app.get("/tools/versions")
+async def get_tools_versions():
+    """Get installed security tools with their versions"""
+    import shutil
+    import re
+
+    # Tool definitions - Only CORE tools that are required
+    # Optional external tools removed - we have built-in Python scanners instead:
+    # - SSLyze/testssl.sh → ssl_certificate_scanner.py
+    # - WPScan → wordpress_scanner.py
+    # - Whatweb → advanced_tech_detector.py
+    # - Wafw00f → waf_evasion.py
+    tool_configs = [
+        {"name": "Nmap", "cmd": "nmap", "version_args": ["--version"], "pattern": r"Nmap version ([\d.]+)"},
+        {"name": "Nikto", "cmd": "nikto", "version_args": ["-Version"], "pattern": r"([\d.]+)"},
+        {"name": "Nuclei", "cmd": "nuclei", "version_args": ["-version"], "pattern": r"Version:\s*v?([\d.]+)"},
+        {"name": "SQLMap", "cmd": "sqlmap", "version_args": ["--version"], "pattern": r"([\d.]+(?:#stable|#dev)?)"},
+        {"name": "Subfinder", "cmd": "subfinder", "version_args": ["-version"], "pattern": r"Version:\s*v?([\d.]+)"},
+        {"name": "Gobuster", "cmd": "gobuster", "version_args": ["--version"], "pattern": r"version\s+([\d.]+)"},
+        {"name": "Httpx", "cmd": "httpx", "version_args": ["-version"], "pattern": r"Current Version:\s*v?([\d.]+)"},
+    ]
+
+    results = []
+    for tool in tool_configs:
+        tool_path = shutil.which(tool["cmd"])
+        installed = tool_path is not None
+        version = None
+
+        if installed:
+            try:
+                result = subprocess.run(
+                    [tool["cmd"]] + tool["version_args"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10
+                )
+                output = result.stdout + result.stderr
+                match = re.search(tool["pattern"], output)
+                if match:
+                    version = match.group(1)
+            except Exception:
+                pass
+
+        results.append({
+            "name": tool["name"],
+            "installed": installed,
+            "version": version
+        })
+
+    return {"tools": results}
+
+
 # ============================================================================
 # ENDPOINTS MANAGEMENT API
 # ============================================================================
@@ -1339,6 +1391,10 @@ async def schedule_new_scan(
         "database": request.database or endpoint.database,
     }
     
+    # Convert scheduled_at to UTC for Celery eta
+    # Celery expects eta in UTC timezone
+    scheduled_at_utc = scheduled_at.astimezone(timezone.utc)
+    
     # Schedule the Celery task with ETA
     task = run_scan.apply_async(
         args=[
@@ -1349,7 +1405,7 @@ async def schedule_new_scan(
             request.aiApiKey or "",
             scan_options,
         ],
-        eta=scheduled_at,  # Execute at this exact time
+        eta=scheduled_at_utc,  # Execute at this exact time (UTC)
         task_id=f"scheduled-{scheduled.id}"
     )
     
@@ -1395,7 +1451,7 @@ async def get_user_api_keys(
 ):
     """Get API keys for a user - users can only view their own keys"""
     # Get target user
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.query(DBUser).filter(DBUser.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
@@ -1420,7 +1476,7 @@ async def update_user_api_keys(
 ):
     """Update API keys for a user - users can only modify their own keys"""
     # Get target user
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.query(DBUser).filter(DBUser.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     

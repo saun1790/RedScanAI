@@ -366,15 +366,15 @@ class OWASPAuditor:
                 60
             )
 
-        # 1.5 Port Scanning (Common Ports Only - Fast!)
+        # 1.5 Port Scanning - Comprehensive scan of top 1000 ports
         if self.tools_available.get('nmap'):
-            # Scan only common ports for speed (80,443,8080,8443,3000,etc.)
-            common_ports = '21,22,23,25,53,80,110,135,139,143,443,445,993,995,1723,3306,3389,5900,8000,8080,8443,8888,9000'
+            # Scan top 1000 most common ports (nmap default) - comprehensive but still reasonable time
+            # Use -sV for service detection and --open to only show open ports
             phase_results['port_scan'] = self.run_command(
-                ['nmap', '-sV', '-p', common_ports, '--open', '-T4', self.domain],
+                ['nmap', '-sV', '--top-ports', '1000', '--open', '-T4', '--version-intensity', '5', self.domain],
                 'nmap_scan.txt',
-                'Port Scan (common ports only - FAST)',
-                120  # 2 minutes max
+                'Port Scan (top 1000 ports + service detection)',
+                300  # 5 minutes max for comprehensive scan
             )
 
         # 1.6 SSL/TLS Certificate Validation

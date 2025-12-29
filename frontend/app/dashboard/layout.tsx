@@ -16,7 +16,9 @@ import {
   X,
   ChevronRight,
   Moon,
-  Sun
+  Sun,
+  BookOpen,
+  Wrench
 } from 'lucide-react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -33,6 +35,11 @@ const navItems = [
 
 const adminItems = [
   { href: '/admin/users', icon: Users, label: 'Users' },
+]
+
+const infoItems = [
+  { href: '/dashboard/info/guide', icon: BookOpen, label: 'User Guide' },
+  { href: '/dashboard/info/tools', icon: Wrench, label: 'Security Tools' },
 ]
 
 export default function DashboardLayout({
@@ -214,6 +221,32 @@ export default function DashboardLayout({
             Settings
             {isActive('/dashboard/settings') && <ChevronRight className="h-4 w-4 ml-auto" />}
           </Link>
+
+          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-3 mt-6 mb-2">
+            Information
+          </div>
+          {infoItems.map((item) => {
+            const Icon = item.icon
+            const active = isActive(item.href)
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`
+                  flex items-center px-3 py-2.5 rounded-lg text-sm font-medium
+                  transition-colors duration-150
+                  ${active 
+                    ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }
+                `}
+              >
+                <Icon className="h-5 w-5 mr-3" />
+                {item.label}
+                {active && <ChevronRight className="h-4 w-4 ml-auto" />}
+              </Link>
+            )
+          })}
         </nav>
 
         {/* User Section */}
