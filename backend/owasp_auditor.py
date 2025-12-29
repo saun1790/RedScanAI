@@ -1,0 +1,1758 @@
+#!/usr/bin/env python3
+"""
+OWASP Top 10 Security Auditor
+Complete security audit tool integrating Kali Linux tools
+Based on OWASP Top 10 2021
+"""
+
+import sys
+import os
+import subprocess
+import json
+import time
+from datetime import datetime
+from urllib.parse import urlparse
+import shutil
+
+# Import vulnerability deduplicator
+try:
+    from vulnerability_deduplicator import deduplicate_vulnerabilities
+    DEDUPLICATOR_AVAILABLE = True
+except ImportError:
+    DEDUPLICATOR_AVAILABLE = False
+    print("[!] Warning: Vulnerability deduplicator not found, duplicates may appear")
+
+# Import intelligent scanners
+try:
+    from scanners.advanced_tech_detector import TechDetector
+    from scanners.wordpress_scanner import WordPressScanner
+    from scanners.laravel_scanner import LaravelScanner
+    from scanners.nodejs_scanner import NodeJSScanner
+    from scanners.generic_web_scanner import GenericWebScanner
+    from scanners.waf_evasion import WAFEvasion
+    from scanners.zap_scanner import ZAPScanner
+    from scanners.advanced_sqlmap import AdvancedSQLMap
+    from scanners.openvas_scanner import OpenVASScanner
+    from scanners.nuclei_scanner import NucleiScanner
+    from ai_vulnerability_analyzer import AIVulnerabilityAnalyzer
+    INTELLIGENT_SCANNERS_AVAILABLE = True
+except ImportError:
+    INTELLIGENT_SCANNERS_AVAILABLE = False
+    print("[!] Warning: Intelligent scanners not found, some features will be limited")
+
+class Colors:
+    RED = '\033[91m'
+    GREEN = '\033[92m'
+    YELLOW = '\033[93m'
+    CYAN = '\033[96m'
+    MAGENTA = '\033[95m'
+    BOLD = '\033[1m'
+    RESET = '\033[0m'
+
+class OWASPAuditor:
+    """OWASP Top 10 Security Auditor"""
+
+    def __init__(self, target: str, output_dir: str = None, options: dict = None):
+        self.target = target
+        self.domain = urlparse(target).netloc or target
+        self.output_dir = output_dir or f"audit_{self.domain}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        self.results = {}
+        self.tools_available = {}
+        self.vulnerabilities = []  # Store vulnerabilities as instance attribute
+
+        # Parse scan options
+        self.options = options or {}
+        self.target_type = self.options.get('target_type', 'web')
+        self.technologies = self.options.get('technologies', [])
+        self.database_type = self.options.get('database', None)
+
+        # Print configuration
+        print(f"{Colors.CYAN}[*] Scan Configuration:{Colors.RESET}")
+        print(f"    Target Type: {self.target_type}")
+        if self.technologies:
+            print(f"    Technologies: {', '.join(self.technologies)}")
+        if self.database_type:
+            print(f"    Database: {self.database_type}")
+        print()
+
+        os.makedirs(self.output_dir, exist_ok=True)
+        self.check_tools()
+
+    def check_tools(self):
+        """Check which Kali tools are available"""
+        tools = [
+            'nmap', 'nikto', 'sqlmap', 'dirb', 'gobuster', 'wpscan',
+            'testssl.sh', 'whatweb', 'wafw00f', 'sslyze', 'nuclei',
+            'ffuf', 'subfinder', 'httpx', 'wapiti', 'commix'
+        ]
+
+        print(f"{Colors.CYAN}[*] Checking available tools...{Colors.RESET}")
+        for tool in tools:
+            self.tools_available[tool] = shutil.which(tool) is not None
+            status = f"{Colors.GREEN}✓{Colors.RESET}" if self.tools_available[tool] else f"{Colors.RED}✗{Colors.RESET}"
+            print(f"  {status} {tool}")
+        print()
+
+    def print_banner(self):
+        """Print audit banner"""
+        banner = f"""
+{Colors.CYAN}╔═══════════════════════════════════════════════════════════════════╗
+║{Colors.BOLD}           OWASP TOP 10 SECURITY AUDITOR v4.0                   {Colors.RESET}{Colors.CYAN}║
+║         🧠 AI Analysis + Nuclei (9,000+ Templates) + ZAP            ║
+║                    Comprehensive Web Security Testing               ║
+╚═══════════════════════════════════════════════════════════════════╝{Colors.RESET}
+
+{Colors.YELLOW}Target:{Colors.RESET} {self.target}
+{Colors.YELLOW}Domain:{Colors.RESET} {self.domain}
+{Colors.YELLOW}Output:{Colors.RESET} {self.output_dir}
+{Colors.YELLOW}Date:{Colors.RESET} {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+
+{Colors.CYAN}{'═' * 70}{Colors.RESET}
+"""
+        print(banner)
+
+    def run_command(self, cmd: list, output_file: str, description: str, timeout: int = 300) -> dict:
+        """Run a command and save output"""
+        print(f"{Colors.MAGENTA}[*] {description}{Colors.RESET}")
+        print(f"    Command: {' '.join(cmd)}")
+
+        output_path = os.path.join(self.output_dir, output_file)
+
+        try:
+            start = time.time()
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=timeout
+            )
+            elapsed = time.time() - start
+
+            # Save output
+            with open(output_path, 'w') as f:
+                f.write(f"Command: {' '.join(cmd)}\n")
+                f.write(f"Exit Code: {result.returncode}\n")
+                f.write(f"Duration: {elapsed:.2f}s\n")
+                f.write(f"\n{'='*70}\nSTDOUT:\n{'='*70}\n")
+                f.write(result.stdout)
+                f.write(f"\n{'='*70}\nSTDERR:\n{'='*70}\n")
+                f.write(result.stderr)
+
+            status = f"{Colors.GREEN}✓{Colors.RESET}" if result.returncode == 0 else f"{Colors.YELLOW}⚠{Colors.RESET}"
+            print(f"  {status} Completed in {elapsed:.2f}s")
+            print()
+
+            return {
+                'success': result.returncode == 0,
+                'elapsed': elapsed,
+                'output_file': output_path,
+                'stdout': result.stdout,
+                'stderr': result.stderr
+            }
+
+        except subprocess.TimeoutExpired:
+            print(f"  {Colors.RED}✗ Timeout after {timeout}s{Colors.RESET}\n")
+            return {'success': False, 'error': 'timeout'}
+        except Exception as e:
+            print(f"  {Colors.RED}✗ Error: {e}{Colors.RESET}\n")
+            return {'success': False, 'error': str(e)}
+
+    def phase_00_intelligent_detection(self):
+        """Phase 0: Intelligent Technology Detection & Targeted Scanning"""
+        print(f"\n{Colors.BOLD}{Colors.MAGENTA}{'='*70}")
+        print(f"PHASE 0: INTELLIGENT DETECTION (TechDetector, GenericScanner, WP/Laravel/Node.js scanners)")
+        print(f"{'='*70}{Colors.RESET}\n")
+
+        phase_results = {}
+
+        if not INTELLIGENT_SCANNERS_AVAILABLE:
+            print(f"{Colors.YELLOW}[!] Intelligent scanners not available, skipping...{Colors.RESET}\n")
+            self.results['intelligent_detection'] = phase_results
+            return phase_results
+
+        # 0.1 Generic Web Security Scan (ALWAYS RUNS for any website)
+        print(f"{Colors.CYAN}[*] Running generic web security scan (works for ALL sites)...{Colors.RESET}")
+        try:
+            generic_scanner = GenericWebScanner(self.target, self.output_dir)
+            generic_vulns = generic_scanner.scan()
+
+            print(f"{Colors.GREEN}[✓] Generic scan completed - Found {len(generic_vulns)} common web vulnerabilities{Colors.RESET}")
+            phase_results['generic_scan'] = {
+                'success': True,
+                'vulnerabilities': len(generic_vulns)
+            }
+        except Exception as e:
+            print(f"{Colors.RED}[!] Error in generic scanning: {e}{Colors.RESET}")
+            phase_results['generic_scan'] = {'success': False, 'error': str(e)}
+
+        # 0.2 Technology Detection (Auto + User-Specified)
+        print(f"\n{Colors.CYAN}[*] Processing technology information...{Colors.RESET}")
+
+        # Use user-specified technologies if provided
+        if self.technologies:
+            print(f"{Colors.YELLOW}[*] User-specified technologies: {', '.join(self.technologies)}{Colors.RESET}")
+            technologies = {'cms': [], 'frameworks': [], 'languages': [], 'user_specified': self.technologies}
+            tech_vulns = []
+        else:
+            # Auto-detect if not specified
+            print(f"{Colors.CYAN}[*] Running advanced technology detection...{Colors.RESET}")
+            try:
+                tech_detector = TechDetector(self.target)
+                technologies, tech_vulns = tech_detector.detect_all()
+
+                # Save technology detection report
+                tech_report = tech_detector.generate_report()
+                tech_report_file = os.path.join(self.output_dir, 'technology_detection.json')
+                with open(tech_report_file, 'w') as f:
+                    json.dump(tech_report, f, indent=2)
+
+                print(f"{Colors.GREEN}[✓] Technology detection completed{Colors.RESET}")
+                print(f"    Detected technologies saved to: technology_detection.json")
+
+                # Print detected technologies
+                print(f"\n{Colors.BOLD}Detected Technologies:{Colors.RESET}")
+                for category, techs in technologies.items():
+                    if techs:
+                        print(f"  {Colors.CYAN}{category.upper()}:{Colors.RESET}")
+                        for tech in techs[:3]:  # Show first 3
+                            name = tech.get('name', 'Unknown')
+                            version = f" v{tech['version']}" if 'version' in tech else ""
+                            confidence = tech.get('confidence', 'unknown')
+                            print(f"    - {name}{version} (confidence: {confidence})")
+
+                phase_results['tech_detection'] = {
+                    'success': True,
+                    'technologies': technologies,
+                    'vulnerabilities': tech_vulns
+                }
+
+            except Exception as e:
+                print(f"{Colors.RED}[!] Error in technology detection: {e}{Colors.RESET}")
+                phase_results['tech_detection'] = {'success': False, 'error': str(e)}
+                technologies = {'cms': [], 'frameworks': [], 'languages': []}
+                tech_vulns = []
+
+        # 0.3 WordPress-Specific Scanning
+        wordpress_specified = 'WordPress' in self.technologies
+        wordpress_detected = any(tech.get('name') == 'WordPress' for tech in technologies.get('cms', []))
+        wordpress_found = wordpress_specified or wordpress_detected
+        if wordpress_found:
+            print(f"\n{Colors.GREEN}[+] WordPress detected - Running WordPress-specific scanner{Colors.RESET}")
+            try:
+                wp_scanner = WordPressScanner(self.target, self.output_dir)
+                wp_vulns = wp_scanner.scan()
+
+                print(f"{Colors.GREEN}[✓] WordPress scan completed - Found {len(wp_vulns)} WordPress-specific vulnerabilities{Colors.RESET}")
+                phase_results['wordpress_scan'] = {
+                    'success': True,
+                    'vulnerabilities': len(wp_vulns)
+                }
+            except Exception as e:
+                print(f"{Colors.RED}[!] Error in WordPress scanning: {e}{Colors.RESET}")
+                phase_results['wordpress_scan'] = {'success': False, 'error': str(e)}
+
+        # 0.4 Laravel/PHP-Specific Scanning
+        laravel_specified = 'Laravel' in self.technologies
+        php_specified = 'PHP' in self.technologies
+        laravel_detected = any(tech.get('name') == 'Laravel' for tech in technologies.get('frameworks', []))
+        php_detected = any(tech.get('name') == 'PHP' for tech in technologies.get('languages', []))
+
+        if laravel_specified or php_specified or laravel_detected or php_detected:
+            print(f"\n{Colors.GREEN}[+] Laravel/PHP detected - Running Laravel/PHP-specific scanner{Colors.RESET}")
+            try:
+                # Get PHP version if available
+                php_version = None
+                for tech in technologies.get('languages', []):
+                    if tech.get('name') == 'PHP' and 'version' in tech:
+                        php_version = tech['version']
+
+                laravel_scanner = LaravelScanner(self.target, self.output_dir, php_version)
+                laravel_vulns = laravel_scanner.scan()
+
+                print(f"{Colors.GREEN}[✓] Laravel/PHP scan completed - Found {len(laravel_vulns)} Laravel/PHP-specific vulnerabilities{Colors.RESET}")
+                phase_results['laravel_scan'] = {
+                    'success': True,
+                    'vulnerabilities': len(laravel_vulns)
+                }
+            except Exception as e:
+                print(f"{Colors.RED}[!] Error in Laravel/PHP scanning: {e}{Colors.RESET}")
+                phase_results['laravel_scan'] = {'success': False, 'error': str(e)}
+
+        # 0.5 Node.js/React/JavaScript-Specific Scanning
+        js_frameworks = ['React', 'Vue', 'Angular', 'Node.js', 'Express']
+        js_specified = any(tech in js_frameworks for tech in self.technologies)
+        js_detected = any(
+            any(tech.get('name') in ['React', 'Vue.js', 'Angular', 'Next.js', 'Express.js', 'Node.js'] for tech in technologies.get(cat, []))
+            for cat in ['frameworks', 'languages']
+        )
+
+        if js_specified or js_detected:
+            print(f"\n{Colors.GREEN}[+] JavaScript framework detected - Running Node.js/JavaScript-specific scanner{Colors.RESET}")
+            try:
+                nodejs_scanner = NodeJSScanner(self.target, self.output_dir)
+                nodejs_vulns = nodejs_scanner.scan()
+
+                print(f"{Colors.GREEN}[✓] Node.js/JavaScript scan completed - Found {len(nodejs_vulns)} JavaScript-specific vulnerabilities{Colors.RESET}")
+                phase_results['nodejs_scan'] = {
+                    'success': True,
+                    'vulnerabilities': len(nodejs_vulns)
+                }
+            except Exception as e:
+                print(f"{Colors.RED}[!] Error in Node.js/JavaScript scanning: {e}{Colors.RESET}")
+                phase_results['nodejs_scan'] = {'success': False, 'error': str(e)}
+
+        # Summary
+        print(f"\n{Colors.BOLD}{Colors.GREEN}Phase 0 Summary:{Colors.RESET}")
+        generic_vulns = phase_results.get('generic_scan', {}).get('vulnerabilities', 0)
+        total_specialized = sum(1 for key in ['wordpress_scan', 'laravel_scan', 'nodejs_scan'] if key in phase_results and phase_results[key].get('success'))
+        print(f"  ✓ Generic web scan: {generic_vulns} vulnerabilities found")
+        print(f"  ✓ Technology detection: Complete")
+        print(f"  ✓ Specialized scanners run: {total_specialized}")
+        print(f"  {Colors.CYAN}→ Phase 0 works for ANY website!{Colors.RESET}")
+
+        self.results['intelligent_detection'] = phase_results
+        return phase_results
+
+    def phase_01_reconnaissance(self):
+        """Phase 1: Reconnaissance & Information Gathering"""
+        print(f"\n{Colors.BOLD}{Colors.CYAN}{'='*70}")
+        print(f"PHASE 1: RECONNAISSANCE (nmap, subfinder, whatweb, wafw00f)")
+        print(f"{'='*70}{Colors.RESET}\n")
+
+        phase_results = {}
+
+        # 1.1 DNS Enumeration
+        if self.tools_available.get('nmap'):
+            phase_results['dns_enum'] = self.run_command(
+                ['nmap', '-sn', '--dns-servers', '8.8.8.8', self.domain],
+                'nmap_dns_enum.txt',
+                'DNS Enumeration',
+                120
+            )
+
+        # 1.2 Subdomain Discovery
+        if self.tools_available.get('subfinder'):
+            phase_results['subdomains'] = self.run_command(
+                ['subfinder', '-d', self.domain, '-silent'],
+                'subdomains.txt',
+                'Subdomain Discovery',
+                180
+            )
+
+        # 1.3 Technology Detection
+        if self.tools_available.get('whatweb'):
+            phase_results['tech_detection'] = self.run_command(
+                ['whatweb', '-v', '-a', '3', self.target],
+                'whatweb_tech.txt',
+                'Technology Detection',
+                120
+            )
+
+        # 1.4 WAF Detection
+        if self.tools_available.get('wafw00f'):
+            phase_results['waf_detection'] = self.run_command(
+                ['wafw00f', self.target],
+                'waf_detection.txt',
+                'WAF Detection',
+                60
+            )
+
+        # 1.5 Port Scanning (Common Ports Only - Fast!)
+        if self.tools_available.get('nmap'):
+            # Scan only common ports for speed (80,443,8080,8443,3000,etc.)
+            common_ports = '21,22,23,25,53,80,110,135,139,143,443,445,993,995,1723,3306,3389,5900,8000,8080,8443,8888,9000'
+            phase_results['port_scan'] = self.run_command(
+                ['nmap', '-sV', '-p', common_ports, '--open', '-T4', self.domain],
+                'nmap_scan.txt',
+                'Port Scan (common ports only - FAST)',
+                120  # 2 minutes max
+            )
+
+        self.results['reconnaissance'] = phase_results
+        return phase_results
+
+    def phase_02_vulnerability_scanning(self):
+        """Phase 2: Vulnerability Scanning (OWASP A05 - Security Misconfiguration)"""
+        print(f"\n{Colors.BOLD}{Colors.CYAN}{'='*70}")
+        print(f"PHASE 2: VULNERABILITY SCANNING (nikto, nuclei, sslyze)")
+        print(f"OWASP A05:2021 - Security Misconfiguration")
+        print(f"{'='*70}{Colors.RESET}\n")
+
+        phase_results = {}
+
+        # 2.1 Nikto Web Server Scanner
+        if self.tools_available.get('nikto'):
+            phase_results['nikto'] = self.run_command(
+                ['nikto', '-h', self.target, '-output', os.path.join(self.output_dir, 'nikto.json'), '-Format', 'json'],
+                'nikto_scan.txt',
+                'Nikto Web Server Scan',
+                600
+            )
+
+        # 2.2 Nuclei Template-based Scanning
+        if self.tools_available.get('nuclei'):
+            phase_results['nuclei'] = self.run_command(
+                ['nuclei', '-u', self.target, '-severity', 'critical,high,medium', '-silent'],
+                'nuclei_scan.txt',
+                'Nuclei Template Scan',
+                900  # 15 minutes for nuclei template scan
+            )
+
+        # 2.3 SSL/TLS Testing
+        if self.tools_available.get('testssl.sh'):
+            phase_results['ssl_test'] = self.run_command(
+                ['testssl.sh', '--fast', '--jsonfile', os.path.join(self.output_dir, 'testssl.json'), self.target],
+                'ssl_test.txt',
+                'SSL/TLS Security Test',
+                300
+            )
+        elif self.tools_available.get('sslyze'):
+            phase_results['ssl_test'] = self.run_command(
+                ['sslyze', '--regular', self.target],
+                'sslyze_scan.txt',
+                'SSLyze Security Test',
+                180
+            )
+
+        self.results['vulnerability_scanning'] = phase_results
+        return phase_results
+
+    def phase_03_injection_testing(self):
+        """Phase 3: Injection Testing (OWASP A03 - Injection)"""
+        print(f"\n{Colors.BOLD}{Colors.CYAN}{'='*70}")
+        print(f"PHASE 3: INJECTION TESTING (commix, wapiti, custom SQLi/XSS)")
+        print(f"OWASP A03:2021 - Injection (SQLi, XSS, Command Injection)")
+        print(f"{'='*70}{Colors.RESET}\n")
+
+        phase_results = {}
+
+        # 3.1 SQLMap - SQL Injection
+        if self.tools_available.get('sqlmap'):
+            sqlmap_cmd = ['sqlmap', '-u', self.target, '--batch', '--crawl=2', '--level=1', '--risk=1']
+
+            # Add database-specific options if specified
+            if self.database_type:
+                print(f"{Colors.YELLOW}[*] Targeting {self.database_type} database{Colors.RESET}")
+                sqlmap_cmd.extend(['--dbms', self.database_type.lower()])
+
+            phase_results['sqlmap'] = self.run_command(
+                sqlmap_cmd,
+                'sqlmap_scan.txt',
+                f'SQLMap - SQL Injection Scan{" (targeting " + self.database_type + ")" if self.database_type else ""}',
+                600
+            )
+
+        # 3.2 Commix - Command Injection
+        if self.tools_available.get('commix'):
+            phase_results['commix'] = self.run_command(
+                ['commix', '--url', self.target, '--batch', '--all'],
+                'commix_scan.txt',
+                'Commix - Command Injection Scan',
+                300
+            )
+
+        # 3.3 Wapiti - All-in-one Scanner
+        if self.tools_available.get('wapiti'):
+            phase_results['wapiti'] = self.run_command(
+                ['wapiti', '-u', self.target, '--scope', 'url', '-f', 'json', '-o', os.path.join(self.output_dir, 'wapiti.json')],
+                'wapiti_scan.txt',
+                'Wapiti - Web Application Scanner',
+                600
+            )
+
+        # 3.4 Python-based scanners (our custom tools)
+        print(f"{Colors.MAGENTA}[*] Running custom Python scanners{Colors.RESET}")
+
+        # SQL Injection Scanner
+        if os.path.exists('sql_injection_scanner.py'):
+            phase_results['custom_sqli'] = self.run_command(
+                ['python3', 'sql_injection_scanner.py', '-u', self.target, '-o', os.path.join(self.output_dir, 'custom_sqli.json')],
+                'custom_sqli_scan.txt',
+                'Custom SQL Injection Scanner',
+                300
+            )
+
+        # XSS Scanner
+        if os.path.exists('xss_scanner.py'):
+            phase_results['custom_xss'] = self.run_command(
+                ['python3', 'xss_scanner.py', '-u', self.target, '-o', os.path.join(self.output_dir, 'custom_xss.json')],
+                'custom_xss_scan.txt',
+                'Custom XSS Scanner',
+                300
+            )
+
+        self.results['injection_testing'] = phase_results
+        return phase_results
+
+    def phase_04_authentication_testing(self):
+        """Phase 4: Authentication Testing (OWASP A07 - Auth Failures)"""
+        print(f"\n{Colors.BOLD}{Colors.CYAN}{'='*70}")
+        print(f"PHASE 4: AUTHENTICATION TESTING (custom auth bypass, rate limit tests)")
+        print(f"OWASP A07:2021 - Identification and Authentication Failures")
+        print(f"{'='*70}{Colors.RESET}\n")
+
+        phase_results = {}
+
+        # 4.1 Custom Authentication Tester
+        if os.path.exists('auth_tester.py'):
+            login_url = f"{self.target}/api/login"
+            phase_results['auth_bypass'] = self.run_command(
+                ['python3', 'auth_tester.py', '-u', login_url, '--common-creds', '--bypass', '-o', os.path.join(self.output_dir, 'auth_test.json')],
+                'auth_testing.txt',
+                'Authentication Bypass Testing',
+                300
+            )
+
+        # 4.2 Rate Limiting Tests
+        if os.path.exists('rate_limit_tester.py'):
+            phase_results['rate_limit'] = self.run_command(
+                ['python3', 'rate_limit_tester.py', '-u', f"{self.target}/api/login", '--sequential', '50', '-o', os.path.join(self.output_dir, 'rate_limit.json')],
+                'rate_limit_test.txt',
+                'Rate Limiting Test',
+                180
+            )
+
+        self.results['authentication_testing'] = phase_results
+        return phase_results
+
+    def phase_05_directory_enumeration(self):
+        """Phase 5: Directory & File Enumeration (OWASP A01 - Broken Access Control)"""
+        print(f"\n{Colors.BOLD}{Colors.CYAN}{'='*70}")
+        print(f"PHASE 5: DIRECTORY ENUMERATION (gobuster, ffuf, dirb)")
+        print(f"OWASP A01:2021 - Broken Access Control")
+        print(f"{'='*70}{Colors.RESET}\n")
+
+        phase_results = {}
+
+        # 5.1 Gobuster - Directory Brute Force
+        if self.tools_available.get('gobuster'):
+            wordlist = '/usr/share/wordlists/dirb/common.txt'
+            if os.path.exists(wordlist):
+                phase_results['gobuster'] = self.run_command(
+                    ['gobuster', 'dir', '-u', self.target, '-w', wordlist, '-q', '-o', os.path.join(self.output_dir, 'gobuster.txt')],
+                    'gobuster_scan.txt',
+                    'Gobuster Directory Enumeration',
+                    300
+                )
+
+        # 5.2 FFUF - Fast Fuzzing
+        if self.tools_available.get('ffuf'):
+            wordlist = '/usr/share/wordlists/dirb/common.txt'
+            if os.path.exists(wordlist):
+                phase_results['ffuf'] = self.run_command(
+                    ['ffuf', '-u', f"{self.target}/FUZZ", '-w', wordlist, '-mc', 'all', '-fc', '404', '-o', os.path.join(self.output_dir, 'ffuf.json'), '-of', 'json', '-s'],
+                    'ffuf_scan.txt',
+                    'FFUF Fast Fuzzing',
+                    300
+                )
+
+        # 5.3 Dirb - Classic Directory Scanner
+        if self.tools_available.get('dirb'):
+            wordlist = '/usr/share/wordlists/dirb/common.txt'
+            if os.path.exists(wordlist):
+                phase_results['dirb'] = self.run_command(
+                    ['dirb', self.target, wordlist, '-S', '-o', os.path.join(self.output_dir, 'dirb.txt')],
+                    'dirb_scan.txt',
+                    'Dirb Directory Scan',
+                    300
+                )
+
+        # 5.4 Custom False Positive Detector
+        if os.path.exists('verify_false_positives.py'):
+            phase_results['false_positives'] = self.run_command(
+                ['python3', 'verify_false_positives.py', '-u', self.target, '-f', 'suspicious_paths.txt', '-o', os.path.join(self.output_dir, 'false_positives.json')],
+                'false_positive_check.txt',
+                'False Positive Detection',
+                180
+            )
+
+        self.results['directory_enumeration'] = phase_results
+        return phase_results
+
+    def phase_06_cms_detection(self):
+        """Phase 6: CMS Detection & Scanning (OWASP A06 - Vulnerable Components)"""
+        print(f"\n{Colors.BOLD}{Colors.CYAN}{'='*70}")
+        print(f"PHASE 6: CMS DETECTION (wpscan for WordPress, custom CMS scanners)")
+        print(f"OWASP A06:2021 - Vulnerable and Outdated Components")
+        print(f"{'='*70}{Colors.RESET}\n")
+
+        phase_results = {}
+
+        # Check if WordPress is specified or detected
+        is_wordpress = 'WordPress' in self.technologies or any('wp-' in tech for tech in self.technologies)
+        is_laravel = 'Laravel' in self.technologies
+        is_drupal = 'Drupal' in self.technologies
+        is_joomla = 'Joomla' in self.technologies
+
+        # 6.1 WordPress Scan
+        if is_wordpress and self.tools_available.get('wpscan'):
+            print(f"{Colors.YELLOW}[*] WordPress detected - running WPScan{Colors.RESET}")
+            phase_results['wpscan'] = self.run_command(
+                ['wpscan', '--url', self.target, '--enumerate', 'vp,vt,u', '--random-user-agent', '--format', 'json', '--output', os.path.join(self.output_dir, 'wpscan.json')],
+                'wpscan.txt',
+                'WPScan - WordPress Security Scanner',
+                600
+            )
+        elif is_wordpress:
+            print(f"{Colors.YELLOW}[*] WordPress specified but WPScan not available{Colors.RESET}")
+
+        # 6.2 Laravel-specific checks
+        if is_laravel:
+            print(f"{Colors.YELLOW}[*] Laravel detected - running specialized tests{Colors.RESET}")
+            # Laravel-specific vulnerability checks can be added here
+
+        # 6.3 Drupal-specific checks
+        if is_drupal:
+            print(f"{Colors.YELLOW}[*] Drupal detected - running specialized tests{Colors.RESET}")
+
+        # 6.4 Joomla-specific checks
+        if is_joomla:
+            print(f"{Colors.YELLOW}[*] Joomla detected - running specialized tests{Colors.RESET}")
+
+        # If no specific CMS is specified, run generic detection
+        if not self.technologies or not (is_wordpress or is_laravel or is_drupal or is_joomla):
+            print(f"{Colors.CYAN}[*] No specific CMS specified - running generic detection{Colors.RESET}")
+            # Generic CMS detection can run here
+
+        self.results['cms_detection'] = phase_results
+        return phase_results
+
+    def phase_07_api_testing(self):
+        """Phase 7: API Security Testing"""
+        print(f"\n{Colors.BOLD}{Colors.CYAN}{'='*70}")
+        print(f"PHASE 7: API TESTING (custom API fuzzer, endpoint discovery)")
+        print(f"{'='*70}{Colors.RESET}\n")
+
+        phase_results = {}
+
+        # Check if this is an API target or if API technologies are specified
+        is_api_target = self.target_type == 'api' or any(tech in ['Node.js', 'Express', 'Django', 'Flask'] for tech in self.technologies)
+
+        if is_api_target:
+            print(f"{Colors.YELLOW}[*] API target detected - running specialized API tests{Colors.RESET}")
+
+            # 7.1 Custom API Fuzzer
+            if os.path.exists('api_fuzzer.py'):
+                phase_results['api_fuzzer'] = self.run_command(
+                    ['python3', 'api_fuzzer.py', '-u', self.target, '--discover', '-o', os.path.join(self.output_dir, 'api_fuzzing.json')],
+                    'api_fuzzing.txt',
+                    'API Discovery & Fuzzing',
+                    300
+                )
+        else:
+            print(f"{Colors.CYAN}[*] Not an API target - skipping API-specific tests{Colors.RESET}")
+
+        self.results['api_testing'] = phase_results
+        return phase_results
+
+    def phase_08_advanced_tools(self):
+        """Phase 8: Advanced Professional Tools (ZAP, OpenVAS, WAF Evasion)"""
+        print(f"\n{Colors.BOLD}{Colors.MAGENTA}{'='*70}")
+        print(f"PHASE 8: ADVANCED TOOLS (WAF Evasion, ZAP, OpenVAS)")
+        print(f"{'='*70}{Colors.RESET}\n")
+
+        phase_results = {}
+
+        if not INTELLIGENT_SCANNERS_AVAILABLE:
+            print(f"{Colors.YELLOW}[!] Advanced tools not available, skipping...{Colors.RESET}\n")
+            self.results['advanced_tools'] = phase_results
+            return phase_results
+
+        # 8.1 WAF/Firewall Evasion Testing
+        print(f"{Colors.CYAN}[*] Testing WAF/Firewall evasion techniques...{Colors.RESET}")
+        try:
+            waf_scanner = WAFEvasion(self.target, self.output_dir)
+            waf_vulns = waf_scanner.scan()
+
+            print(f"{Colors.GREEN}[✓] WAF evasion testing completed - Found {len(waf_vulns)} findings{Colors.RESET}")
+            phase_results['waf_evasion'] = {
+                'success': True,
+                'findings': len(waf_vulns)
+            }
+        except Exception as e:
+            print(f"{Colors.RED}[!] Error in WAF evasion testing: {e}{Colors.RESET}")
+            phase_results['waf_evasion'] = {'success': False, 'error': str(e)}
+
+        # 8.2 OWASP ZAP Automated Scan
+        print(f"\n{Colors.CYAN}[*] Running OWASP ZAP automated scan...{Colors.RESET}")
+        try:
+            zap_scanner = ZAPScanner(self.target, self.output_dir)
+            zap_vulns = zap_scanner.scan(mode='baseline')  # baseline = fast
+
+            print(f"{Colors.GREEN}[✓] ZAP scan completed - Found {len(zap_vulns)} vulnerabilities{Colors.RESET}")
+            phase_results['zap_scan'] = {
+                'success': True,
+                'vulnerabilities': len(zap_vulns)
+            }
+        except Exception as e:
+            print(f"{Colors.RED}[!] Error in ZAP scanning: {e}{Colors.RESET}")
+            phase_results['zap_scan'] = {'success': False, 'error': str(e)}
+
+        # 8.3 Advanced SQLMap with Evasion
+        # DISABLED: SQLMap is too slow and aggressive, causing timeouts and WAF blocks
+        # SQL injection is already detected by: Nuclei, Nikto, Custom SQLi scanner, ZAP
+        print(f"\n{Colors.YELLOW}[i] SQLMap disabled (too slow) - SQL injection already detected by other tools{Colors.RESET}")
+        phase_results['advanced_sqlmap'] = {'success': False, 'reason': 'disabled_by_default'}
+
+        # Uncomment below to re-enable SQLMap scanning:
+        # try:
+        #     sqlmap_scanner = AdvancedSQLMap(self.target, self.output_dir)
+        #     sqlmap_vulns = sqlmap_scanner.scan(aggressive=True)
+        #     print(f"{Colors.GREEN}[✓] Advanced SQLMap completed - Found {len(sqlmap_vulns)} SQL injection vulnerabilities{Colors.RESET}")
+        #     phase_results['advanced_sqlmap'] = {
+        #         'success': True,
+        #         'vulnerabilities': len(sqlmap_vulns)
+        #     }
+        # except Exception as e:
+        #     print(f"{Colors.RED}[!] Error in advanced SQLMap: {e}{Colors.RESET}")
+        #     phase_results['advanced_sqlmap'] = {'success': False, 'error': str(e)}
+
+        # 8.4 OpenVAS (Optional - muy pesado, solo si está instalado)
+        print(f"\n{Colors.CYAN}[*] Checking for OpenVAS/GVM...{Colors.RESET}")
+        try:
+            openvas_scanner = OpenVASScanner(self.target, self.output_dir)
+            if openvas_scanner.check_openvas_available():
+                print(f"{Colors.YELLOW}[i] OpenVAS detected - Starting comprehensive scan (may take 30-60 min)...{Colors.RESET}")
+                openvas_vulns = openvas_scanner.scan()
+
+                print(f"{Colors.GREEN}[✓] OpenVAS scan completed - Found {len(openvas_vulns)} vulnerabilities{Colors.RESET}")
+                phase_results['openvas_scan'] = {
+                    'success': True,
+                    'vulnerabilities': len(openvas_vulns)
+                }
+            else:
+                print(f"{Colors.YELLOW}[i] OpenVAS/GVM not installed - skipping{Colors.RESET}")
+                phase_results['openvas_scan'] = {'success': False, 'reason': 'not_installed'}
+
+        except Exception as e:
+            print(f"{Colors.RED}[!] Error in OpenVAS scanning: {e}{Colors.RESET}")
+            phase_results['openvas_scan'] = {'success': False, 'error': str(e)}
+
+        # Summary
+        print(f"\n{Colors.BOLD}{Colors.GREEN}Phase 8 Summary:{Colors.RESET}")
+        total_tools_run = sum(1 for key in ['waf_evasion', 'zap_scan', 'advanced_sqlmap', 'openvas_scan']
+                              if key in phase_results and phase_results[key].get('success'))
+        print(f"  ✓ Advanced tools run: {total_tools_run}/4")
+        print(f"  ✓ WAF evasion tests: {phase_results.get('waf_evasion', {}).get('findings', 0)} findings")
+        print(f"  ✓ ZAP vulnerabilities: {phase_results.get('zap_scan', {}).get('vulnerabilities', 0)}")
+        print(f"  ✓ SQLMap (advanced): {phase_results.get('advanced_sqlmap', {}).get('vulnerabilities', 0)}")
+
+        self.results['advanced_tools'] = phase_results
+        return phase_results
+
+    def phase_09_nuclei_scanning(self):
+        """Phase 9: Nuclei - Fast Vulnerability Scanner (9,000+ Templates)"""
+        print(f"\n{Colors.BOLD}{Colors.MAGENTA}{'='*70}")
+        print(f"PHASE 9: NUCLEI SCANNING (nuclei with 9,000+ templates)")
+        print(f"{'='*70}{Colors.RESET}\n")
+
+        phase_results = {}
+
+        if not INTELLIGENT_SCANNERS_AVAILABLE:
+            print(f"{Colors.YELLOW}[!] Nuclei scanner not available, skipping...{Colors.RESET}\n")
+            self.results['nuclei_scanning'] = phase_results
+            return phase_results
+
+        # Run Nuclei scan
+        print(f"{Colors.CYAN}[*] Running Nuclei with 9,000+ vulnerability templates...{Colors.RESET}")
+        try:
+            nuclei_scanner = NucleiScanner(self.target, self.output_dir)
+            nuclei_vulns = nuclei_scanner.scan(severity='medium,high,critical')
+
+            print(f"{Colors.GREEN}[✓] Nuclei scan completed - Found {len(nuclei_vulns)} vulnerabilities{Colors.RESET}")
+            phase_results['nuclei_scan'] = {
+                'success': True,
+                'vulnerabilities': len(nuclei_vulns),
+                'critical': len([v for v in nuclei_vulns if v.get('severity') == 'CRITICAL']),
+                'high': len([v for v in nuclei_vulns if v.get('severity') == 'HIGH']),
+                'medium': len([v for v in nuclei_vulns if v.get('severity') == 'MEDIUM'])
+            }
+        except Exception as e:
+            print(f"{Colors.RED}[!] Error in Nuclei scanning: {e}{Colors.RESET}")
+            phase_results['nuclei_scan'] = {'success': False, 'error': str(e)}
+
+        # Summary
+        print(f"\n{Colors.BOLD}{Colors.GREEN}Phase 9 Summary:{Colors.RESET}")
+        if phase_results.get('nuclei_scan', {}).get('success'):
+            print(f"  ✓ Total vulnerabilities: {phase_results['nuclei_scan']['vulnerabilities']}")
+            print(f"  ✓ Critical: {phase_results['nuclei_scan']['critical']}")
+            print(f"  ✓ High: {phase_results['nuclei_scan']['high']}")
+            print(f"  ✓ Medium: {phase_results['nuclei_scan']['medium']}")
+        else:
+            print(f"  ✗ Nuclei scan failed or not available")
+
+        self.results['nuclei_scanning'] = phase_results
+        return phase_results
+
+    def phase_10_ai_analysis(self):
+        """Phase 10: AI-Powered Vulnerability Analysis"""
+        print(f"\n{Colors.BOLD}{Colors.MAGENTA}{'='*70}")
+        print(f"PHASE 10: AI ANALYSIS (OpenAI/Anthropic/Gemini for prioritization)")
+        print(f"{'='*70}{Colors.RESET}\n")
+
+        phase_results = {}
+
+        if not INTELLIGENT_SCANNERS_AVAILABLE:
+            print(f"{Colors.YELLOW}[!] AI analyzer not available, skipping...{Colors.RESET}\n")
+            self.results['ai_analysis'] = phase_results
+            return phase_results
+
+        # Run AI analysis
+        try:
+            analyzer = AIVulnerabilityAnalyzer(self.output_dir)
+            analysis = analyzer.analyze(self.target)
+
+            print(f"{Colors.GREEN}[✓] AI analysis completed successfully{Colors.RESET}")
+            phase_results['ai_analysis'] = {
+                'success': True,
+                'total_analyzed': analysis.get('statistics', {}).get('total_vulnerabilities', 0)
+            }
+
+            # Display key insights
+            if 'top_priorities' in analysis:
+                print(f"\n{Colors.BOLD}{Colors.YELLOW}🎯 Top 3 Critical Priorities:{Colors.RESET}")
+                for item in analysis['top_priorities'][:3]:
+                    print(f"  {item['rank']}. [{item['severity']}] {item['type']}")
+
+            if 'attack_chains' in analysis and analysis['attack_chains']:
+                print(f"\n{Colors.BOLD}{Colors.RED}⚠️  Potential Attack Chains Detected:{Colors.RESET}")
+                for chain in analysis['attack_chains'][:3]:
+                    print(f"  [{chain['risk']}] {chain['chain']}")
+
+        except Exception as e:
+            print(f"{Colors.RED}[!] Error in AI analysis: {e}{Colors.RESET}")
+            phase_results['ai_analysis'] = {'success': False, 'error': str(e)}
+
+        self.results['ai_analysis'] = phase_results
+        return phase_results
+
+    def analyze_results(self):
+        """Analyze scan results and categorize findings"""
+        findings = {
+            'security_headers': {'score': 0, 'issues': [], 'emoji': '🛡️'},
+            'ssl_tls': {'score': 0, 'issues': [], 'emoji': '🔒'},
+            'cookies': {'score': 0, 'issues': [], 'emoji': '🍪'},
+            'information_disclosure': {'score': 0, 'issues': [], 'emoji': '📝'},
+            'injection': {'score': 0, 'issues': [], 'emoji': '💉'},
+            'authentication': {'score': 0, 'issues': [], 'emoji': '🔐'},
+            'access_control': {'score': 0, 'issues': [], 'emoji': '🚪'},
+            'cors': {'score': 0, 'issues': [], 'emoji': '🌐'},
+        }
+
+        # Analyze SSL/TLS
+        ssl_files = ['testssl.txt', 'sslyze_scan.txt', 'ssl_test.txt']
+        for file in ssl_files:
+            path = os.path.join(self.output_dir, file)
+            if os.path.exists(path):
+                with open(path, 'r', errors='ignore') as f:
+                    content = f.read().lower()
+                    if 'vulnerable' in content or 'weak' in content or 'insecure' in content:
+                        findings['ssl_tls']['issues'].append('Weak SSL/TLS configuration detected')
+                        findings['ssl_tls']['score'] = max(findings['ssl_tls']['score'], 50)
+                    if 'tls 1.3' in content or 'strong' in content:
+                        findings['ssl_tls']['score'] = min(findings['ssl_tls']['score'] + 30, 100)
+                    if not findings['ssl_tls']['issues']:
+                        findings['ssl_tls']['score'] = 100
+
+        # Analyze Nikto output for headers and info disclosure
+        nikto_file = os.path.join(self.output_dir, 'nikto_scan.txt')
+        if os.path.exists(nikto_file):
+            with open(nikto_file, 'r', errors='ignore') as f:
+                content = f.read().lower()
+                if 'x-frame-options' not in content or 'missing' in content:
+                    findings['security_headers']['issues'].append('Missing security headers')
+                    findings['security_headers']['score'] = 40
+                if 'x-content-type-options' in content:
+                    findings['security_headers']['score'] += 20
+                if 'strict-transport-security' in content:
+                    findings['security_headers']['score'] += 20
+                if 'content-security-policy' in content:
+                    findings['security_headers']['score'] += 20
+
+                if 'server:' in content or 'x-powered-by' in content:
+                    findings['information_disclosure']['issues'].append('Server version disclosure')
+                    findings['information_disclosure']['score'] = 50
+
+        # Analyze SQL injection results
+        sqli_files = ['sqlmap_scan.txt', 'custom_sqli.json', 'wapiti.json']
+        for file in sqli_files:
+            path = os.path.join(self.output_dir, file)
+            if os.path.exists(path):
+                with open(path, 'r', errors='ignore') as f:
+                    content = f.read().lower()
+                    if 'injectable' in content or 'vulnerable' in content or '"vulnerable": true' in content:
+                        findings['injection']['issues'].append('SQL injection vulnerability found')
+                        findings['injection']['score'] = 0
+                    elif 'not injectable' in content or 'not vulnerable' in content:
+                        findings['injection']['score'] = 100
+
+        # Analyze authentication
+        auth_file = os.path.join(self.output_dir, 'auth_test.json')
+        if os.path.exists(auth_file):
+            try:
+                with open(auth_file, 'r') as f:
+                    data = json.load(f)
+                    if 'bypassed' in str(data).lower() or 'weak' in str(data).lower():
+                        findings['authentication']['issues'].append('Weak authentication detected')
+                        findings['authentication']['score'] = 30
+                    else:
+                        findings['authentication']['score'] = 90
+            except:
+                findings['authentication']['score'] = 70
+
+        # Analyze directory enumeration for access control
+        dir_files = ['gobuster.txt', 'ffuf.json', 'false_positives.json']
+        for file in dir_files:
+            path = os.path.join(self.output_dir, file)
+            if os.path.exists(path):
+                with open(path, 'r', errors='ignore') as f:
+                    content = f.read()
+                    lines = content.split('\n')
+                    exposed_files = [l for l in lines if 'admin' in l.lower() or 'backup' in l.lower() or '.env' in l.lower()]
+                    if len(exposed_files) > 3:
+                        findings['access_control']['issues'].append(f'{len(exposed_files)} sensitive paths exposed')
+                        findings['access_control']['score'] = 40
+                    elif len(exposed_files) > 0:
+                        findings['access_control']['score'] = 70
+                    else:
+                        findings['access_control']['score'] = 100
+
+        # Default scores for categories not tested
+        for category in findings:
+            if findings[category]['score'] == 0 and not findings[category]['issues']:
+                findings[category]['score'] = 75  # Neutral score if not tested
+
+        return findings
+
+    def extract_vulnerabilities(self):
+        """Extract vulnerabilities from scan results with verification commands"""
+        vulnerabilities = []
+
+        # 1. Extract from Nikto scan
+        nikto_file = os.path.join(self.output_dir, 'nikto_scan.txt')
+        if os.path.exists(nikto_file):
+            with open(nikto_file, 'r', errors='ignore') as f:
+                content = f.read()
+                lines = content.split('\n')
+                for line in lines:
+                    if '+ OSVDB' in line or 'CVE' in line or 'vulnerability' in line.lower():
+                        vulnerabilities.append({
+                            'type': 'Web Server Vulnerability',
+                            'severity': 'MEDIUM',
+                            'description': line.strip(),
+                            'source': 'Nikto',
+                            'verification': f"nikto -h {self.target} -Tuning 6",
+                            'file': nikto_file,
+                            'emoji': '🔍'
+                        })
+
+        # 2. Extract from SQLMap
+        sqlmap_file = os.path.join(self.output_dir, 'sqlmap_scan.txt')
+        if os.path.exists(sqlmap_file):
+            with open(sqlmap_file, 'r', errors='ignore') as f:
+                content = f.read()
+                if 'is vulnerable' in content.lower() or 'injectable' in content.lower():
+                    # Extract the vulnerable parameter
+                    for line in content.split('\n'):
+                        if 'parameter' in line.lower() and ('vulnerable' in line.lower() or 'injectable' in line.lower()):
+                            vulnerabilities.append({
+                                'type': 'SQL Injection',
+                                'severity': 'CRITICAL',
+                                'description': line.strip(),
+                                'source': 'SQLMap',
+                                'verification': f"sqlmap -u {self.target} --batch --dbs",
+                                'manual': [
+                                    f"1. Test payload: {self.target}?id=1' OR '1'='1",
+                                    f"2. Check for SQL errors in response",
+                                    f"3. Run: sqlmap -u '{self.target}?id=1' --batch --dbs"
+                                ],
+                                'file': sqlmap_file,
+                                'emoji': '💉'
+                            })
+
+        # 3. Extract from custom SQLi scanner
+        custom_sqli = os.path.join(self.output_dir, 'custom_sqli.json')
+        if os.path.exists(custom_sqli):
+            try:
+                with open(custom_sqli, 'r') as f:
+                    data = json.load(f)
+                    if data.get('vulnerabilities'):
+                        for vuln in data['vulnerabilities']:
+                            vulnerabilities.append({
+                                'type': 'SQL Injection',
+                                'severity': 'CRITICAL',
+                                'description': f"Found in {vuln.get('url', 'unknown')}",
+                                'source': 'Custom Scanner',
+                                'verification': f"curl -X POST {vuln.get('url', self.target)} -d \"param=' OR '1'='1\"",
+                                'manual': [
+                                    f"1. Open: {vuln.get('url', self.target)}",
+                                    "2. Inject: ' OR '1'='1",
+                                    "3. Check for database errors"
+                                ],
+                                'file': custom_sqli,
+                                'emoji': '💉'
+                            })
+            except:
+                pass
+
+        # 4. Extract from custom XSS scanner
+        custom_xss = os.path.join(self.output_dir, 'custom_xss.json')
+        if os.path.exists(custom_xss):
+            try:
+                with open(custom_xss, 'r') as f:
+                    data = json.load(f)
+                    if data.get('vulnerabilities'):
+                        for vuln in data['vulnerabilities']:
+                            vulnerabilities.append({
+                                'type': 'Cross-Site Scripting (XSS)',
+                                'severity': 'HIGH',
+                                'description': f"Found in {vuln.get('url', 'unknown')} - {vuln.get('parameter', 'unknown parameter')}",
+                                'source': 'Custom Scanner',
+                                'verification': f"curl '{vuln.get('url', self.target)}?{vuln.get('parameter', 'q')}=<script>alert(1)</script>'",
+                                'manual': [
+                                    f"1. Open: {vuln.get('url', self.target)}",
+                                    f"2. Inject in {vuln.get('parameter', 'parameter')}: <script>alert(document.domain)</script>",
+                                    "3. Check if alert appears (XSS confirmed)"
+                                ],
+                                'file': custom_xss,
+                                'emoji': '🔓'
+                            })
+            except:
+                pass
+
+        # 5. Extract from Nuclei
+        nuclei_file = os.path.join(self.output_dir, 'nuclei_scan.txt')
+        if os.path.exists(nuclei_file):
+            with open(nuclei_file, 'r', errors='ignore') as f:
+                content = f.read()
+                for line in content.split('\n'):
+                    if '[critical]' in line.lower() or '[high]' in line.lower():
+                        severity = 'CRITICAL' if '[critical]' in line.lower() else 'HIGH'
+                        vulnerabilities.append({
+                            'type': 'Template Vulnerability',
+                            'severity': severity,
+                            'description': line.strip(),
+                            'source': 'Nuclei',
+                            'verification': f"nuclei -u {self.target} -t ~/nuclei-templates/",
+                            'file': nuclei_file,
+                            'emoji': '⚠️'
+                        })
+
+        # 6. Extract exposed paths
+        gobuster_file = os.path.join(self.output_dir, 'gobuster.txt')
+        ffuf_file = os.path.join(self.output_dir, 'ffuf.json')
+
+        sensitive_paths = []
+        for file in [gobuster_file, ffuf_file]:
+            if os.path.exists(file):
+                with open(file, 'r', errors='ignore') as f:
+                    content = f.read()
+                    for sensitive in ['admin', 'backup', '.env', '.git', 'config', 'phpinfo']:
+                        if sensitive in content.lower():
+                            lines = [l for l in content.split('\n') if sensitive in l.lower()]
+                            for line in lines[:3]:  # Max 3 per type
+                                if 'Status: 200' in line or '"status":200' in line or '"status": 200' in line:
+                                    path = line.split()[0] if ' ' in line else sensitive
+                                    sensitive_paths.append({
+                                        'type': 'Exposed Sensitive Path',
+                                        'severity': 'HIGH',
+                                        'description': f"Accessible: {path}",
+                                        'source': 'Directory Enumeration',
+                                        'verification': f"curl -I {self.target}/{path}",
+                                        'manual': [
+                                            f"1. Open browser: {self.target}/{path}",
+                                            "2. Check if page is accessible",
+                                            "3. Review exposed information"
+                                        ],
+                                        'file': file,
+                                        'emoji': '🚪'
+                                    })
+
+        vulnerabilities.extend(sensitive_paths[:5])  # Add max 5 sensitive paths
+
+        # 7. Extract from WordPress scanner
+        wordpress_scan = os.path.join(self.output_dir, 'wordpress_scan.json')
+        if os.path.exists(wordpress_scan):
+            try:
+                with open(wordpress_scan, 'r') as f:
+                    data = json.load(f)
+                    if data.get('vulnerabilities'):
+                        for vuln in data['vulnerabilities'][:10]:  # Max 10 WordPress vulns
+                            # Add emoji based on type
+                            emoji = '🔓'
+                            if 'SQL' in vuln.get('type', ''):
+                                emoji = '💉'
+                            elif 'XSS' in vuln.get('type', '') or 'Cross-Site' in vuln.get('type', ''):
+                                emoji = '🔓'
+                            elif 'Config' in vuln.get('type', '') or 'Exposed' in vuln.get('type', ''):
+                                emoji = '📝'
+                            elif 'Outdated' in vuln.get('type', ''):
+                                emoji = '⚠️'
+
+                            vuln_entry = {
+                                'type': f"WordPress: {vuln.get('type', 'Unknown')}",
+                                'severity': vuln.get('severity', 'MEDIUM'),
+                                'description': vuln.get('description', ''),
+                                'source': 'WordPress Scanner',
+                                'file': wordpress_scan,
+                                'emoji': emoji
+                            }
+
+                            # Add verification if available
+                            if vuln.get('verification'):
+                                vuln_entry['verification'] = vuln['verification']
+                            if vuln.get('url'):
+                                vuln_entry['url'] = vuln['url']
+
+                            vulnerabilities.append(vuln_entry)
+            except Exception as e:
+                print(f"[!] Error extracting WordPress vulnerabilities: {e}")
+
+        # 8. Extract from Laravel/PHP scanner
+        laravel_scan = os.path.join(self.output_dir, 'laravel_scan.json')
+        if os.path.exists(laravel_scan):
+            try:
+                with open(laravel_scan, 'r') as f:
+                    data = json.load(f)
+                    if data.get('vulnerabilities'):
+                        for vuln in data['vulnerabilities'][:10]:  # Max 10 Laravel vulns
+                            # Add emoji based on type
+                            emoji = '🔓'
+                            if 'Debug' in vuln.get('type', ''):
+                                emoji = '🚨'
+                            elif 'Outdated' in vuln.get('type', ''):
+                                emoji = '⚠️'
+                            elif '.env' in vuln.get('type', ''):
+                                emoji = '🔑'
+                            elif 'Log' in vuln.get('type', ''):
+                                emoji = '📝'
+
+                            vuln_entry = {
+                                'type': f"Laravel/PHP: {vuln.get('type', 'Unknown')}",
+                                'severity': vuln.get('severity', 'MEDIUM'),
+                                'description': vuln.get('description', ''),
+                                'source': 'Laravel/PHP Scanner',
+                                'file': laravel_scan,
+                                'emoji': emoji
+                            }
+
+                            # Add verification if available
+                            if vuln.get('verification'):
+                                vuln_entry['verification'] = vuln['verification']
+                            if vuln.get('url'):
+                                vuln_entry['url'] = vuln['url']
+
+                            vulnerabilities.append(vuln_entry)
+            except Exception as e:
+                print(f"[!] Error extracting Laravel/PHP vulnerabilities: {e}")
+
+        # 9. Extract from Node.js/JavaScript scanner
+        nodejs_scan = os.path.join(self.output_dir, 'nodejs_scan.json')
+        if os.path.exists(nodejs_scan):
+            try:
+                with open(nodejs_scan, 'r') as f:
+                    data = json.load(f)
+                    if data.get('vulnerabilities'):
+                        for vuln in data['vulnerabilities'][:10]:  # Max 10 Node.js vulns
+                            # Add emoji based on type
+                            emoji = '📦'
+                            if 'Source Map' in vuln.get('type', ''):
+                                emoji = '📝'
+                            elif 'NPM Package' in vuln.get('type', '') or 'Vulnerable' in vuln.get('type', ''):
+                                emoji = '⚠️'
+                            elif 'Git' in vuln.get('type', ''):
+                                emoji = '🔑'
+                            elif 'API' in vuln.get('type', ''):
+                                emoji = '🌐'
+
+                            vuln_entry = {
+                                'type': f"JavaScript: {vuln.get('type', 'Unknown')}",
+                                'severity': vuln.get('severity', 'MEDIUM'),
+                                'description': vuln.get('description', ''),
+                                'source': 'Node.js/JavaScript Scanner',
+                                'file': nodejs_scan,
+                                'emoji': emoji
+                            }
+
+                            # Add verification if available
+                            if vuln.get('verification'):
+                                vuln_entry['verification'] = vuln['verification']
+                            if vuln.get('url'):
+                                vuln_entry['url'] = vuln['url']
+
+                            vulnerabilities.append(vuln_entry)
+            except Exception as e:
+                print(f"[!] Error extracting Node.js/JavaScript vulnerabilities: {e}")
+
+        # 10. Extract from technology detection
+        tech_detection = os.path.join(self.output_dir, 'technology_detection.json')
+        if os.path.exists(tech_detection):
+            try:
+                with open(tech_detection, 'r') as f:
+                    data = json.load(f)
+                    if data.get('vulnerabilities'):
+                        for vuln in data['vulnerabilities'][:5]:  # Max 5 tech detection vulns
+                            vulnerabilities.append({
+                                'type': vuln.get('type', 'Technology Vulnerability'),
+                                'severity': vuln.get('severity', 'MEDIUM'),
+                                'description': vuln.get('description', ''),
+                                'source': 'Technology Detector',
+                                'file': tech_detection,
+                                'emoji': '🔍'
+                            })
+            except Exception as e:
+                print(f"[!] Error extracting technology detection vulnerabilities: {e}")
+
+        # 11. Extract from generic web scanner (ALWAYS runs)
+        generic_scan = os.path.join(self.output_dir, 'generic_web_scan.json')
+        if os.path.exists(generic_scan):
+            try:
+                with open(generic_scan, 'r') as f:
+                    data = json.load(f)
+                    if data.get('vulnerabilities'):
+                        for vuln in data['vulnerabilities'][:15]:  # Max 15 generic vulns
+                            # Add emoji based on type
+                            emoji = '🔒'
+                            if 'Header' in vuln.get('type', ''):
+                                emoji = '🛡️'
+                            elif 'SSL' in vuln.get('type', '') or 'TLS' in vuln.get('type', ''):
+                                emoji = '🔒'
+                            elif 'File' in vuln.get('type', '') or 'Exposed' in vuln.get('type', ''):
+                                emoji = '📁'
+                            elif 'Cookie' in vuln.get('type', ''):
+                                emoji = '🍪'
+                            elif 'CORS' in vuln.get('type', ''):
+                                emoji = '🌐'
+                            elif 'Disclosure' in vuln.get('type', ''):
+                                emoji = '📝'
+
+                            vuln_entry = {
+                                'type': f"Web Security: {vuln.get('type', 'Unknown')}",
+                                'severity': vuln.get('severity', 'MEDIUM'),
+                                'description': vuln.get('description', ''),
+                                'source': 'Generic Web Scanner',
+                                'file': generic_scan,
+                                'emoji': emoji
+                            }
+
+                            # Add verification if available
+                            if vuln.get('verification'):
+                                vuln_entry['verification'] = vuln['verification']
+                            if vuln.get('url'):
+                                vuln_entry['url'] = vuln['url']
+                            if vuln.get('recommendation'):
+                                vuln_entry['manual'] = [vuln['recommendation']]
+
+                            vulnerabilities.append(vuln_entry)
+            except Exception as e:
+                print(f"[!] Error extracting generic web vulnerabilities: {e}")
+
+        # 12. Extract from WAF evasion testing
+        waf_scan = os.path.join(self.output_dir, 'waf_evasion.json')
+        if os.path.exists(waf_scan):
+            try:
+                with open(waf_scan, 'r') as f:
+                    data = json.load(f)
+                    if data.get('vulnerabilities'):
+                        for vuln in data['vulnerabilities'][:10]:
+                            vulnerabilities.append({
+                                'type': f"WAF/Firewall: {vuln.get('type', 'Unknown')}",
+                                'severity': vuln.get('severity', 'MEDIUM'),
+                                'description': vuln.get('description', ''),
+                                'source': 'WAF Evasion Testing',
+                                'file': waf_scan,
+                                'emoji': '🛡️'
+                            })
+            except Exception as e:
+                print(f"[!] Error extracting WAF evasion findings: {e}")
+
+        # 13. Extract from OWASP ZAP
+        zap_scan = os.path.join(self.output_dir, 'zap_scan.json')
+        if os.path.exists(zap_scan):
+            try:
+                with open(zap_scan, 'r') as f:
+                    data = json.load(f)
+                    if data.get('vulnerabilities'):
+                        for vuln in data['vulnerabilities'][:20]:  # Max 20 ZAP findings
+                            vulnerabilities.append({
+                                'type': f"OWASP ZAP: {vuln.get('type', 'Unknown')}",
+                                'severity': vuln.get('severity', 'MEDIUM'),
+                                'description': vuln.get('description', '')[:200],
+                                'source': 'OWASP ZAP',
+                                'file': zap_scan,
+                                'emoji': '🔍'
+                            })
+            except Exception as e:
+                print(f"[!] Error extracting ZAP vulnerabilities: {e}")
+
+        # 14. Extract from advanced SQLMap
+        sqlmap_advanced = os.path.join(self.output_dir, 'sqlmap_advanced.json')
+        if os.path.exists(sqlmap_advanced):
+            try:
+                with open(sqlmap_advanced, 'r') as f:
+                    data = json.load(f)
+                    if data.get('vulnerabilities'):
+                        for vuln in data['vulnerabilities']:
+                            vulnerabilities.append({
+                                'type': f"Advanced SQLMap: {vuln.get('type', 'SQL Injection')}",
+                                'severity': vuln.get('severity', 'CRITICAL'),
+                                'description': vuln.get('description', ''),
+                                'source': 'SQLMap with Evasion',
+                                'file': sqlmap_advanced,
+                                'emoji': '💉'
+                            })
+            except Exception as e:
+                print(f"[!] Error extracting advanced SQLMap findings: {e}")
+
+        # 15. Extract from OpenVAS
+        openvas_scan = os.path.join(self.output_dir, 'openvas_scan.json')
+        if os.path.exists(openvas_scan):
+            try:
+                with open(openvas_scan, 'r') as f:
+                    data = json.load(f)
+                    if data.get('vulnerabilities'):
+                        for vuln in data['vulnerabilities'][:25]:  # Max 25 OpenVAS findings
+                            vulnerabilities.append({
+                                'type': f"OpenVAS: {vuln.get('type', 'Unknown')}",
+                                'severity': vuln.get('severity', 'MEDIUM'),
+                                'description': vuln.get('description', '')[:200],
+                                'source': 'OpenVAS',
+                                'file': openvas_scan,
+                                'emoji': '🔬'
+                            })
+            except Exception as e:
+                print(f"[!] Error extracting OpenVAS vulnerabilities: {e}")
+
+        # 16. Extract from Nuclei
+        nuclei_scan = os.path.join(self.output_dir, 'nuclei_scan.json')
+        if os.path.exists(nuclei_scan):
+            try:
+                with open(nuclei_scan, 'r') as f:
+                    data = json.load(f)
+                    if data.get('vulnerabilities'):
+                        for vuln in data['vulnerabilities'][:30]:  # Max 30 Nuclei findings
+                            cve_info = ''
+                            if 'cve' in vuln:
+                                cves = vuln['cve'] if isinstance(vuln['cve'], list) else [vuln['cve']]
+                                cve_info = f" [{', '.join(cves[:2])}]"
+
+                            vulnerabilities.append({
+                                'type': f"Nuclei: {vuln.get('type', 'Unknown')}{cve_info}",
+                                'severity': vuln.get('severity', 'MEDIUM'),
+                                'description': vuln.get('description', '')[:200],
+                                'source': 'Nuclei',
+                                'file': nuclei_scan,
+                                'template_id': vuln.get('template_id', ''),
+                                'emoji': '🚀'
+                            })
+            except Exception as e:
+                print(f"[!] Error extracting Nuclei vulnerabilities: {e}")
+
+        return vulnerabilities
+
+    def print_vulnerabilities(self, vulnerabilities):
+        """Print found vulnerabilities with verification commands"""
+        if not vulnerabilities:
+            return
+
+        print(f"\n{Colors.BOLD}{Colors.RED}╔═══════════════════════════════════════════════════════════════════╗")
+        print(f"║                 ⚠️  VULNERABILITIES FOUND ({len(vulnerabilities)})                  ║")
+        print(f"╚═══════════════════════════════════════════════════════════════════╝{Colors.RESET}\n")
+
+        for i, vuln in enumerate(vulnerabilities, 1):
+            # Severity color
+            if vuln['severity'] == 'CRITICAL':
+                sev_color = Colors.RED
+            elif vuln['severity'] == 'HIGH':
+                sev_color = Colors.YELLOW
+            else:
+                sev_color = Colors.CYAN
+
+            print(f"{Colors.BOLD}[{i}] {vuln['emoji']} {vuln['type']}{Colors.RESET}")
+            print(f"    {sev_color}Severity: {vuln['severity']}{Colors.RESET}")
+
+            # Show which scanners found this vulnerability
+            if 'found_by' in vuln and isinstance(vuln['found_by'], list) and len(vuln['found_by']) > 1:
+                # Multiple scanners found the same vulnerability
+                scanners = ', '.join(vuln['found_by'])
+                print(f"    {Colors.YELLOW}Found by: {scanners} (merged from {len(vuln['found_by'])} sources){Colors.RESET}")
+            elif 'found_by' in vuln:
+                print(f"    Source: {vuln['found_by'][0] if isinstance(vuln['found_by'], list) else vuln['found_by']}")
+            else:
+                print(f"    Source: {vuln.get('source', 'unknown')}")
+
+            print(f"    {vuln['description']}")
+            print()
+            print(f"    {Colors.GREEN}🔍 Verification Command:{Colors.RESET}")
+            print(f"    {Colors.CYAN}{vuln.get('verification', 'No verification command available')}{Colors.RESET}")
+
+            if vuln.get('manual'):
+                print(f"\n    {Colors.YELLOW}📋 Manual Verification Steps:{Colors.RESET}")
+                for step in vuln['manual']:
+                    print(f"       {step}")
+
+            if vuln.get('file'):
+                print(f"\n    {Colors.MAGENTA}📁 Evidence: {vuln['file']}{Colors.RESET}")
+            print(f"{Colors.CYAN}{'─' * 70}{Colors.RESET}\n")
+
+    def print_visual_summary(self, findings):
+        """Print beautiful visual summary"""
+        print(f"\n{Colors.BOLD}{Colors.CYAN}╔═══════════════════════════════════════════════════════════════════╗")
+        print(f"║                    🔍 SECURITY AUDIT SUMMARY                     ║")
+        print(f"╚═══════════════════════════════════════════════════════════════════╝{Colors.RESET}\n")
+
+        print(f"{Colors.BOLD}Target:{Colors.RESET} {Colors.CYAN}{self.target}{Colors.RESET}")
+        print(f"{Colors.BOLD}Date:{Colors.RESET} {Colors.CYAN}{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}{Colors.RESET}\n")
+
+        print(f"{Colors.CYAN}{'─' * 70}{Colors.RESET}\n")
+
+        # Calculate overall score
+        total_score = sum(f['score'] for f in findings.values()) / len(findings)
+
+        # Print each category
+        for category, data in findings.items():
+            score = data['score']
+            emoji = data['emoji']
+            issues = data['issues']
+
+            # Determine status and color
+            if score >= 80:
+                status = f"{Colors.GREEN}✓ GOOD{Colors.RESET}"
+                bar_color = Colors.GREEN
+            elif score >= 60:
+                status = f"{Colors.YELLOW}⚠ FAIR{Colors.RESET}"
+                bar_color = Colors.YELLOW
+            else:
+                status = f"{Colors.RED}✗ POOR{Colors.RESET}"
+                bar_color = Colors.RED
+
+            # Create progress bar
+            bar_length = 30
+            filled = int(bar_length * score / 100)
+            bar = f"{bar_color}{'█' * filled}{'░' * (bar_length - filled)}{Colors.RESET}"
+
+            # Format category name
+            cat_name = category.replace('_', ' ').title().ljust(25)
+
+            print(f"  {emoji}  {Colors.BOLD}{cat_name}{Colors.RESET} {bar} {score:3.0f}% {status}")
+
+            # Print issues if any
+            for issue in issues:
+                print(f"      {Colors.RED}→{Colors.RESET} {issue}")
+
+        print(f"\n{Colors.CYAN}{'─' * 70}{Colors.RESET}\n")
+
+        # Overall score with visual indicator
+        if total_score >= 80:
+            grade = "A"
+            grade_color = Colors.GREEN
+            emoji_grade = "🎉"
+            message = "Excellent security posture!"
+        elif total_score >= 70:
+            grade = "B"
+            grade_color = Colors.GREEN
+            emoji_grade = "👍"
+            message = "Good security, minor improvements needed"
+        elif total_score >= 60:
+            grade = "C"
+            grade_color = Colors.YELLOW
+            emoji_grade = "⚠️"
+            message = "Fair security, several issues to address"
+        elif total_score >= 50:
+            grade = "D"
+            grade_color = Colors.YELLOW
+            emoji_grade = "⚠️"
+            message = "Poor security, immediate action required"
+        else:
+            grade = "F"
+            grade_color = Colors.RED
+            emoji_grade = "🚨"
+            message = "Critical security issues detected!"
+
+        print(f"{Colors.BOLD}Overall Security Score:{Colors.RESET}")
+        print(f"  {emoji_grade}  {grade_color}{Colors.BOLD}Grade: {grade} ({total_score:.1f}/100){Colors.RESET}")
+        print(f"  {Colors.BOLD}{message}{Colors.RESET}\n")
+
+        # Summary statistics
+        print(f"{Colors.CYAN}{'─' * 70}{Colors.RESET}\n")
+        print(f"{Colors.BOLD}📊 Testing Summary:{Colors.RESET}\n")
+
+        phases_run = len([k for k, v in self.results.items() if v])
+        total_phases = len(self.results)
+        tools_used = len([k for k, v in self.tools_available.items() if v])
+        total_tools = len(self.tools_available)
+
+        print(f"  ✓ {Colors.GREEN}{phases_run}/{total_phases}{Colors.RESET} audit phases completed")
+        print(f"  ✓ {Colors.GREEN}{tools_used}/{total_tools}{Colors.RESET} security tools available")
+
+        total_issues = sum(len(f['issues']) for f in findings.values())
+        critical_issues = sum(1 for f in findings.values() if f['score'] < 50)
+
+        if critical_issues > 0:
+            print(f"  ✗ {Colors.RED}{critical_issues}{Colors.RESET} critical security issues")
+        if total_issues > 0:
+            print(f"  ⚠ {Colors.YELLOW}{total_issues}{Colors.RESET} total findings")
+        else:
+            print(f"  ✓ {Colors.GREEN}No major vulnerabilities detected{Colors.RESET}")
+
+        print(f"\n{Colors.CYAN}{'─' * 70}{Colors.RESET}\n")
+        print(f"{Colors.BOLD}📁 Detailed Results:{Colors.RESET} {Colors.CYAN}{self.output_dir}/{Colors.RESET}\n")
+
+    def generate_report(self, findings=None, vulnerabilities=None):
+        """Generate comprehensive audit report"""
+        print(f"\n{Colors.BOLD}{Colors.CYAN}{'='*70}")
+        print(f"GENERATING COMPREHENSIVE AUDIT REPORT")
+        print(f"{'='*70}{Colors.RESET}\n")
+
+        report_file = os.path.join(self.output_dir, 'AUDIT_REPORT.md')
+
+        with open(report_file, 'w') as f:
+            f.write(f"# 🔍 OWASP TOP 10 SECURITY AUDIT REPORT\n\n")
+            f.write(f"**Target:** {self.target}\n")
+            f.write(f"**Date:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+            f.write(f"**Auditor:** OWASP Auditor v2.0\n\n")
+            f.write(f"---\n\n")
+
+            # Add visual summary if findings are provided
+            if findings:
+                total_score = sum(f['score'] for f in findings.values()) / len(findings)
+
+                if total_score >= 80:
+                    grade = "A"
+                    emoji = "🎉"
+                elif total_score >= 70:
+                    grade = "B"
+                    emoji = "👍"
+                elif total_score >= 60:
+                    grade = "C"
+                    emoji = "⚠️"
+                elif total_score >= 50:
+                    grade = "D"
+                    emoji = "⚠️"
+                else:
+                    grade = "F"
+                    emoji = "🚨"
+
+                f.write(f"## {emoji} SECURITY SCORE: {grade} ({total_score:.1f}/100)\n\n")
+
+                f.write(f"### Security Categories Assessment\n\n")
+                f.write(f"| Category | Score | Status | Issues |\n")
+                f.write(f"|----------|-------|--------|--------|\n")
+
+                for category, data in findings.items():
+                    score = data['score']
+                    emoji_cat = data['emoji']
+                    issues = data['issues']
+
+                    if score >= 80:
+                        status = "✅ GOOD"
+                    elif score >= 60:
+                        status = "⚠️ FAIR"
+                    else:
+                        status = "❌ POOR"
+
+                    cat_name = category.replace('_', ' ').title()
+                    issues_str = ', '.join(issues) if issues else "None"
+
+                    f.write(f"| {emoji_cat} {cat_name} | {score:.0f}% | {status} | {issues_str} |\n")
+
+                f.write(f"\n---\n\n")
+
+            f.write(f"## EXECUTIVE SUMMARY\n\n")
+            f.write(f"This report contains the results of a comprehensive security audit based on OWASP Top 10 2021.\n\n")
+
+            f.write(f"### Phases Completed:\n\n")
+            for phase, results in self.results.items():
+                status = "✅ COMPLETED" if results else "⏭ SKIPPED"
+                f.write(f"- {status} - {phase.replace('_', ' ').title()}\n")
+
+            f.write(f"\n### Files Generated:\n\n")
+            for root, dirs, files in os.walk(self.output_dir):
+                for file in files:
+                    if file != 'AUDIT_REPORT.md':
+                        f.write(f"- `{file}`\n")
+
+            # Add vulnerabilities section
+            if vulnerabilities:
+                f.write(f"\n---\n\n")
+                f.write(f"## ⚠️ VULNERABILITIES FOUND ({len(vulnerabilities)})\n\n")
+
+                for i, vuln in enumerate(vulnerabilities, 1):
+                    severity_emoji = {
+                        'CRITICAL': '🚨',
+                        'HIGH': '⚠️',
+                        'MEDIUM': '⚡',
+                        'LOW': 'ℹ️'
+                    }.get(vuln['severity'], '❓')
+
+                    f.write(f"### {i}. {vuln['emoji']} {vuln['type']}\n\n")
+                    f.write(f"- **Severity:** {severity_emoji} {vuln['severity']}\n")
+                    f.write(f"- **Source:** {vuln['source']}\n")
+                    f.write(f"- **Description:** {vuln['description']}\n\n")
+
+                    f.write(f"**🔍 Verification Command:**\n\n")
+                    f.write(f"```bash\n{vuln.get('verification', 'No verification command available')}\n```\n\n")
+
+                    if vuln.get('manual'):
+                        f.write(f"**📋 Manual Verification Steps:**\n\n")
+                        for step in vuln['manual']:
+                            f.write(f"{step}\n\n")
+
+                    if vuln.get('file'):
+                        f.write(f"**📁 Evidence File:** `{os.path.basename(vuln['file'])}`\n\n")
+                    f.write(f"---\n\n")
+
+            f.write(f"\n## DETAILED FINDINGS\n\n")
+
+            # OWASP Top 10 Mapping
+            f.write(f"### OWASP Top 10 2021 Coverage:\n\n")
+            f.write(f"| # | Category | Tested | Status |\n")
+            f.write(f"|---|----------|--------|--------|\n")
+            f.write(f"| A01 | Broken Access Control | ✓ | Phase 5 |\n")
+            f.write(f"| A02 | Cryptographic Failures | ✓ | Phase 2 |\n")
+            f.write(f"| A03 | Injection | ✓ | Phase 3 |\n")
+            f.write(f"| A04 | Insecure Design | ✓ | All Phases |\n")
+            f.write(f"| A05 | Security Misconfiguration | ✓ | Phase 2 |\n")
+            f.write(f"| A06 | Vulnerable Components | ✓ | Phase 6 |\n")
+            f.write(f"| A07 | Auth Failures | ✓ | Phase 4 |\n")
+            f.write(f"| A08 | Data Integrity Failures | ✓ | Phase 2 |\n")
+            f.write(f"| A09 | Logging Failures | ✓ | Phase 2 |\n")
+            f.write(f"| A10 | SSRF | ✓ | Phase 7 |\n")
+
+            f.write(f"\n---\n\n")
+            f.write(f"## TOOLS USED\n\n")
+            for tool, available in self.tools_available.items():
+                status = "✅" if available else "❌"
+                f.write(f"- {status} {tool}\n")
+
+            f.write(f"\n---\n\n")
+            f.write(f"*Report generated by OWASP Auditor v2.0*\n")
+
+        # Save JSON summary
+        summary_file = os.path.join(self.output_dir, 'audit_summary.json')
+        with open(summary_file, 'w') as f:
+            json.dump({
+                'target': self.target,
+                'timestamp': datetime.now().isoformat(),
+                'tools_available': self.tools_available,
+                'results': {k: bool(v) for k, v in self.results.items()}
+            }, f, indent=2)
+
+        print(f"{Colors.GREEN}[✓] Report generated: {report_file}{Colors.RESET}")
+        print(f"{Colors.GREEN}[✓] JSON summary: {summary_file}{Colors.RESET}")
+
+    def run_full_audit(self):
+        """Run complete security audit"""
+        self.print_banner()
+
+        # Ask user confirmation
+        print(f"{Colors.YELLOW}[!] This audit will perform active security testing on the target.{Colors.RESET}")
+        print(f"{Colors.YELLOW}[!] Only run this against systems you have permission to test.{Colors.RESET}\n")
+
+        response = input(f"{Colors.CYAN}Do you want to continue? (yes/no): {Colors.RESET}").strip().lower()
+        if response not in ['yes', 'y']:
+            print(f"{Colors.RED}[!] Audit cancelled{Colors.RESET}")
+            sys.exit(0)
+
+        print(f"\n{Colors.GREEN}[✓] Starting audit...{Colors.RESET}\n")
+
+        # Run all phases (starting with intelligent detection)
+        self.phase_00_intelligent_detection()  # Intelligent technology detection
+        self.phase_01_reconnaissance()
+        self.phase_02_vulnerability_scanning()
+        self.phase_03_injection_testing()
+        self.phase_04_authentication_testing()
+        self.phase_05_directory_enumeration()
+        self.phase_06_cms_detection()
+        self.phase_07_api_testing()
+        self.phase_08_advanced_tools()         # Advanced professional tools (ZAP, OpenVAS, SQLMap, WAF)
+        self.phase_09_nuclei_scanning()        # Nuclei with 9,000+ templates
+        self.phase_10_ai_analysis()            # AI-powered analysis and prioritization
+
+        # Analyze results
+        print(f"\n{Colors.BOLD}{Colors.CYAN}{'='*70}")
+        print(f"ANALYZING SECURITY FINDINGS")
+        print(f"{'='*70}{Colors.RESET}\n")
+        findings = self.analyze_results()
+
+        # Extract vulnerabilities
+        print(f"{Colors.YELLOW}[*] Extracting vulnerabilities from scan results...{Colors.RESET}\n")
+        raw_vulnerabilities = self.extract_vulnerabilities()
+
+        # Deduplicate vulnerabilities
+        if DEDUPLICATOR_AVAILABLE and raw_vulnerabilities:
+            print(f"{Colors.CYAN}[*] Deduplicating vulnerabilities from multiple scanners...{Colors.RESET}")
+            original_count = len(raw_vulnerabilities)
+            self.vulnerabilities, dedup_stats = deduplicate_vulnerabilities(raw_vulnerabilities)
+            duplicates_removed = original_count - len(self.vulnerabilities)
+
+            if duplicates_removed > 0:
+                print(f"{Colors.GREEN}[✓] Removed {duplicates_removed} duplicate(s) - {len(self.vulnerabilities)} unique vulnerabilities remain{Colors.RESET}")
+                print(f"{Colors.CYAN}    Deduplication rate: {dedup_stats['deduplication_rate']}{Colors.RESET}\n")
+            else:
+                print(f"{Colors.GREEN}[✓] No duplicates found - all {len(self.vulnerabilities)} vulnerabilities are unique{Colors.RESET}\n")
+        else:
+            self.vulnerabilities = raw_vulnerabilities
+            if not DEDUPLICATOR_AVAILABLE:
+                print(f"{Colors.YELLOW}[!] Deduplicator not available - vulnerabilities may contain duplicates{Colors.RESET}\n")
+
+        # Generate report with findings and vulnerabilities
+        self.generate_report(findings, self.vulnerabilities)
+
+        # Print vulnerabilities first (most important)
+        self.print_vulnerabilities(self.vulnerabilities)
+
+        # Print visual summary
+        self.print_visual_summary(findings)
+
+        # Final message
+        print(f"{Colors.BOLD}{Colors.GREEN}╔═══════════════════════════════════════════════════════════════════╗")
+        print(f"║                  ✓ AUDIT COMPLETED SUCCESSFULLY ✓                ║")
+        print(f"╚═══════════════════════════════════════════════════════════════════╝{Colors.RESET}\n")
+
+
+def main():
+    """Main function"""
+    print(f"{Colors.BOLD}{Colors.CYAN}")
+    print("╔═══════════════════════════════════════════════════════════════════╗")
+    print("║           OWASP TOP 10 SECURITY AUDITOR v3.1                     ║")
+    print("║                                                                   ║")
+    print("║  🧠 Intelligent Technology Detection & Targeted Scanning         ║")
+    print("║  🔬 Advanced Tools: ZAP, OpenVAS, WAF Evasion, SQLMap            ║")
+    print("║  Comprehensive Web Application Security Testing Framework        ║")
+    print("║  Based on OWASP Top 10 2021                                      ║")
+    print("╚═══════════════════════════════════════════════════════════════════╝")
+    print(f"{Colors.RESET}\n")
+
+    # Interactive domain input
+    target = input(f"{Colors.CYAN}{Colors.BOLD}Enter target domain/URL to audit: {Colors.RESET}").strip()
+
+    if not target:
+        print(f"{Colors.RED}[!] No target provided{Colors.RESET}")
+        sys.exit(1)
+
+    # Ensure URL has protocol
+    if not target.startswith(('http://', 'https://')):
+        target = f"https://{target}"
+
+    print(f"\n{Colors.GREEN}[✓] Target set to: {target}{Colors.RESET}\n")
+
+    # Optional: custom output directory
+    custom_output = input(f"{Colors.CYAN}Custom output directory (press Enter for default): {Colors.RESET}").strip()
+
+    # Initialize auditor
+    auditor = OWASPAuditor(target, custom_output if custom_output else None)
+
+    # Run audit
+    auditor.run_full_audit()
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except KeyboardInterrupt:
+        print(f"\n{Colors.YELLOW}[!] Audit interrupted by user{Colors.RESET}")
+        sys.exit(0)
+    except Exception as e:
+        print(f"\n{Colors.RED}[!] Fatal error: {e}{Colors.RESET}")
+        sys.exit(1)

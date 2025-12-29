@@ -1,0 +1,460 @@
+#!/usr/bin/env python3
+"""
+Laravel & PHP-Specific Vulnerability Scanner
+Detects Laravel version, PHP misconfigurations, and framework-specific vulnerabilities
+"""
+
+import requests
+import re
+import json
+from urllib.parse import urljoin
+
+class LaravelScanner:
+    """Laravel and PHP vulnerability scanner"""
+
+    def __init__(self, url, output_dir, php_version=None):
+        self.url = url
+        self.output_dir = output_dir
+        self.php_version = php_version
+        self.session = requests.Session()
+        self.session.headers.update({
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        })
+        self.vulnerabilities = []
+        self.laravel_version = None
+        self.debug_mode = False
+
+    def scan(self):
+        """Main Laravel/PHP scanning function"""
+        print(f"[*] Starting Laravel/PHP-specific scan for {self.url}")
+
+        try:
+            # Detect Laravel version
+            self.detect_laravel_version()
+
+            # Check for debug mode
+            self.check_debug_mode()
+
+            # Check for .env exposure
+            self.check_env_exposure()
+
+            # Check Laravel-specific paths
+            self.check_laravel_paths()
+
+            # Check for known Laravel vulnerabilities
+            self.check_laravel_vulnerabilities()
+
+            # Check PHP-specific issues
+            self.check_php_vulnerabilities()
+
+            # Check for exposed logs
+            self.check_logs()
+
+            # Check session security
+            self.check_session_security()
+
+            # Generate report
+            self.generate_report()
+
+        except Exception as e:
+            print(f"[!] Error in Laravel/PHP scanning: {e}")
+
+        return self.vulnerabilities
+
+    def detect_laravel_version(self):
+        """Detect Laravel version from various sources"""
+        print("[*] Detecting Laravel version...")
+
+        try:
+            response = self.session.get(self.url, timeout=10, verify=False)
+            html = response.text
+            headers = response.headers
+
+            # Check cookies for laravel_session
+            if 'laravel_session' in response.cookies:
+                print("[+] Laravel detected (laravel_session cookie present)")
+
+            # Check for X-Powered-By header
+            if 'X-Powered-By' in headers:
+                powered_by = headers['X-Powered-By']
+                if 'Laravel' in powered_by:
+                    version_match = re.search(r'Laravel/([0-9.]+)', powered_by)
+                    if version_match:
+                        self.laravel_version = version_match.group(1)
+                        print(f"[+] Laravel version: {self.laravel_version}")
+
+            # Try to access /vendor/laravel/framework/composer.json
+            composer_url = urljoin(self.url, '/vendor/laravel/framework/composer.json')
+            resp = self.session.get(composer_url, timeout=5, verify=False)
+            if resp.status_code == 200:
+                try:
+                    composer_data = resp.json()
+                    version = composer_data.get('version', 'unknown')
+                    self.laravel_version = version
+                    print(f"[+] Laravel version from composer.json: {version}")
+
+                    self.vulnerabilities.append({
+                        'type': 'Information Disclosure',
+                        'severity': 'MEDIUM',
+                        'description': 'composer.json is publicly accessible',
+                        'url': composer_url,
+                        'recommendation': 'Restrict access to /vendor directory'
+                    })
+                except:
+                    pass
+
+        except Exception as e:
+            print(f"[!] Error detecting Laravel version: {e}")
+
+    def check_debug_mode(self):
+        """Check if Laravel debug mode is enabled"""
+        print("[*] Checking for debug mode...")
+
+        try:
+            # Trigger an error by accessing invalid route
+            test_url = urljoin(self.url, '/this-route-should-not-exist-12345')
+            resp = self.session.get(test_url, timeout=5, verify=False)
+
+            if resp.status_code == 404:
+                html = resp.text
+
+                # Check for Laravel debug page indicators
+                debug_indicators = [
+                    'Whoops, looks like something went wrong',
+                    'Ignition',
+                    'Laravel\\',
+                    'vendor/laravel',
+                    'APP_DEBUG',
+                    'DebugBar'
+                ]
+
+                if any(indicator in html for indicator in debug_indicators):
+                    self.debug_mode = True
+                    print("[!] CRITICAL: Laravel debug mode is ENABLED")
+
+                    # Extract sensitive info from debug page
+                    sensitive_info = []
+
+                    # Check for database credentials
+                    if 'DB_DATABASE' in html or 'DB_PASSWORD' in html:
+                        sensitive_info.append('Database credentials visible')
+
+                    # Check for APP_KEY
+                    if 'APP_KEY' in html:
+                        sensitive_info.append('APP_KEY visible')
+
+                    # Check for file paths
+                    if '/var/www' in html or '/home/' in html:
+                        sensitive_info.append('Server file paths exposed')
+
+                    self.vulnerabilities.append({
+                        'type': 'Debug Mode Enabled',
+                        'severity': 'CRITICAL',
+                        'description': f'Laravel debug mode is enabled, exposing: {", ".join(sensitive_info)}',
+                        'url': test_url,
+                        'recommendation': 'Set APP_DEBUG=false in .env file',
+                        'verification': f"curl {test_url}"
+                    })
+
+        except Exception as e:
+            print(f"[!] Error checking debug mode: {e}")
+
+    def check_env_exposure(self):
+        """Check for exposed .env file"""
+        print("[*] Checking for .env exposure...")
+
+        env_paths = [
+            '.env',
+            '.env.backup',
+            '.env.old',
+            '.env.save',
+            '.env.example',
+            '.env.dev',
+            '.env.production',
+            '.env.local',
+            'env',
+        ]
+
+        for env_file in env_paths:
+            try:
+                url = urljoin(self.url, f'/{env_file}')
+                resp = self.session.get(url, timeout=5, verify=False)
+
+                if resp.status_code == 200:
+                    content = resp.text
+
+                    # Check if it looks like a real .env file
+                    if any(key in content for key in ['APP_KEY', 'DB_PASSWORD', 'DB_DATABASE', 'APP_ENV']):
+                        print(f"[!] CRITICAL: Exposed .env file found: {env_file}")
+
+                        # Extract sensitive keys
+                        sensitive_keys = []
+                        for line in content.split('\n'):
+                            if any(key in line for key in ['PASSWORD', 'SECRET', 'KEY', 'TOKEN', 'API']):
+                                sensitive_keys.append(line.split('=')[0].strip())
+
+                        severity = 'CRITICAL' if env_file == '.env' else 'HIGH'
+
+                        self.vulnerabilities.append({
+                            'type': 'Exposed Environment File',
+                            'severity': severity,
+                            'description': f'{env_file} is publicly accessible, exposing: {", ".join(sensitive_keys[:5])}',
+                            'url': url,
+                            'recommendation': 'Remove or restrict access to .env files immediately',
+                            'verification': f"curl {url}"
+                        })
+
+            except:
+                pass
+
+    def check_laravel_paths(self):
+        """Check for exposed Laravel paths and directories"""
+        print("[*] Checking Laravel-specific paths...")
+
+        sensitive_paths = {
+            '/storage/logs/laravel.log': 'Log file exposure',
+            '/.git/config': 'Git repository exposure',
+            '/.gitignore': 'Git ignore file',
+            '/composer.json': 'Composer configuration',
+            '/composer.lock': 'Composer lock file',
+            '/package.json': 'NPM package file',
+            '/artisan': 'Laravel artisan file',
+            '/phpunit.xml': 'PHPUnit configuration',
+            '/.phpunit.result.cache': 'PHPUnit cache',
+            '/webpack.mix.js': 'Webpack configuration',
+            '/server.php': 'Laravel server file',
+        }
+
+        for path, description in sensitive_paths.items():
+            try:
+                url = urljoin(self.url, path)
+                resp = self.session.head(url, timeout=5, verify=False)
+
+                if resp.status_code == 200:
+                    print(f"[+] Found exposed path: {path}")
+
+                    severity = 'HIGH' if any(x in path for x in ['.git', '.env', 'log']) else 'MEDIUM'
+
+                    self.vulnerabilities.append({
+                        'type': 'Exposed Sensitive Path',
+                        'severity': severity,
+                        'description': f'{description}: {path}',
+                        'url': url,
+                        'recommendation': 'Restrict access to sensitive files',
+                        'verification': f"curl -I {url}"
+                    })
+
+            except:
+                pass
+
+    def check_laravel_vulnerabilities(self):
+        """Check for known Laravel vulnerabilities"""
+        if not self.laravel_version:
+            return
+
+        print(f"[*] Checking vulnerabilities for Laravel {self.laravel_version}...")
+
+        try:
+            # Parse version
+            version_match = re.search(r'(\d+)\.(\d+)\.(\d+)', self.laravel_version)
+            if not version_match:
+                return
+
+            major = int(version_match.group(1))
+            minor = int(version_match.group(2))
+            patch = int(version_match.group(3))
+
+            # Laravel < 8.x vulnerabilities
+            if major < 8:
+                self.vulnerabilities.append({
+                    'type': 'Outdated Laravel',
+                    'severity': 'CRITICAL',
+                    'description': f'Laravel {self.laravel_version} is outdated (current LTS is 11.x)',
+                    'recommendation': 'Upgrade to Laravel 11 LTS or at least Laravel 10',
+                    'cve': 'Multiple CVEs exist for Laravel < 8'
+                })
+
+            # Laravel 8.x vulnerabilities
+            elif major == 8 and minor < 83:
+                self.vulnerabilities.append({
+                    'type': 'Outdated Laravel',
+                    'severity': 'HIGH',
+                    'description': f'Laravel {self.laravel_version} has known vulnerabilities',
+                    'recommendation': 'Update to Laravel 8.83+ or upgrade to Laravel 11',
+                    'cve': 'CVE-2021-43808 - SQL Injection via validated data'
+                })
+
+            # Check specific CVEs
+            self.check_laravel_cves(major, minor, patch)
+
+        except Exception as e:
+            print(f"[!] Error checking Laravel vulnerabilities: {e}")
+
+    def check_laravel_cves(self, major, minor, patch):
+        """Check for specific Laravel CVEs"""
+
+        # Known Laravel CVEs
+        cves = {
+            (5, 8, 38): 'CVE-2021-21263 - Remote code execution via Facade',
+            (6, 20, 42): 'CVE-2021-43808 - SQL Injection',
+            (8, 75, 0): 'CVE-2022-30778 - Authentication bypass',
+        }
+
+        for (v_major, v_minor, v_patch), cve in cves.items():
+            if major == v_major and minor == v_minor and patch <= v_patch:
+                self.vulnerabilities.append({
+                    'type': 'Known CVE',
+                    'severity': 'CRITICAL',
+                    'description': cve,
+                    'recommendation': f'Update Laravel to latest {major}.x version',
+                    'cve': cve.split(' - ')[0]
+                })
+
+    def check_php_vulnerabilities(self):
+        """Check for PHP-specific vulnerabilities"""
+        if not self.php_version:
+            return
+
+        print(f"[*] Checking PHP vulnerabilities for version {self.php_version}...")
+
+        try:
+            # Parse PHP version
+            version_match = re.search(r'(\d+)\.(\d+)\.(\d+)', self.php_version)
+            if not version_match:
+                return
+
+            major = int(version_match.group(1))
+            minor = int(version_match.group(2))
+
+            # PHP < 7.4 is EOL
+            if major < 7 or (major == 7 and minor < 4):
+                self.vulnerabilities.append({
+                    'type': 'Outdated PHP',
+                    'severity': 'CRITICAL',
+                    'description': f'PHP {self.php_version} is End-of-Life and has critical vulnerabilities',
+                    'recommendation': 'Upgrade to PHP 8.2 or 8.3',
+                    'cve': 'Multiple CVEs including RCE vulnerabilities'
+                })
+
+            # PHP 7.4.x - 8.0.x
+            elif major == 7 or (major == 8 and minor == 0):
+                self.vulnerabilities.append({
+                    'type': 'Outdated PHP',
+                    'severity': 'HIGH',
+                    'description': f'PHP {self.php_version} is no longer actively supported',
+                    'recommendation': 'Upgrade to PHP 8.2 or 8.3',
+                    'cve': 'Security updates no longer provided'
+                })
+
+        except Exception as e:
+            print(f"[!] Error checking PHP vulnerabilities: {e}")
+
+    def check_logs(self):
+        """Check for exposed log files"""
+        print("[*] Checking for exposed log files...")
+
+        log_paths = [
+            '/storage/logs/laravel.log',
+            '/storage/logs/laravel-' + '2025-01-01.log',
+            '/var/log/apache2/error.log',
+            '/var/log/nginx/error.log',
+            '/error_log',
+            '/error.log',
+            '/debug.log',
+        ]
+
+        for log_path in log_paths:
+            try:
+                url = urljoin(self.url, log_path)
+                resp = self.session.get(url, timeout=5, verify=False)
+
+                if resp.status_code == 200 and len(resp.text) > 100:
+                    # Check if it looks like a log file
+                    if any(indicator in resp.text for indicator in ['[error]', '[warning]', 'Stack trace', 'Exception']):
+                        print(f"[!] Found exposed log file: {log_path}")
+
+                        self.vulnerabilities.append({
+                            'type': 'Exposed Log File',
+                            'severity': 'HIGH',
+                            'description': f'Log file is publicly accessible: {log_path}',
+                            'url': url,
+                            'recommendation': 'Restrict access to log files',
+                            'verification': f"curl {url} | head -20"
+                        })
+
+            except:
+                pass
+
+    def check_session_security(self):
+        """Check Laravel session security"""
+        print("[*] Checking session security...")
+
+        try:
+            response = self.session.get(self.url, timeout=10, verify=False)
+
+            # Check laravel_session cookie
+            if 'laravel_session' in response.cookies:
+                cookie = response.cookies['laravel_session']
+
+                issues = []
+
+                # Check Secure flag
+                if not cookie.secure:
+                    issues.append('Missing Secure flag')
+
+                # Check HttpOnly flag
+                if not cookie.has_nonstandard_attr('HttpOnly'):
+                    issues.append('Missing HttpOnly flag')
+
+                # Check SameSite
+                if not cookie.has_nonstandard_attr('SameSite'):
+                    issues.append('Missing SameSite attribute')
+
+                if issues:
+                    self.vulnerabilities.append({
+                        'type': 'Insecure Session Cookie',
+                        'severity': 'MEDIUM',
+                        'description': f'laravel_session cookie has security issues: {", ".join(issues)}',
+                        'recommendation': 'Configure session security in config/session.php',
+                    })
+
+        except Exception as e:
+            print(f"[!] Error checking session security: {e}")
+
+    def generate_report(self):
+        """Generate Laravel/PHP scan report"""
+        report_file = f"{self.output_dir}/laravel_scan.json"
+
+        report = {
+            'url': self.url,
+            'laravel_version': self.laravel_version,
+            'php_version': self.php_version,
+            'debug_mode': self.debug_mode,
+            'vulnerabilities': self.vulnerabilities
+        }
+
+        try:
+            with open(report_file, 'w') as f:
+                json.dump(report, f, indent=2)
+            print(f"[+] Laravel/PHP scan report saved: {report_file}")
+        except Exception as e:
+            print(f"[!] Error saving report: {e}")
+
+if __name__ == '__main__':
+    import sys
+
+    if len(sys.argv) < 2:
+        print("Usage: python3 laravel_scanner.py <url> [output_dir] [php_version]")
+        sys.exit(1)
+
+    url = sys.argv[1]
+    output_dir = sys.argv[2] if len(sys.argv) > 2 else '.'
+    php_version = sys.argv[3] if len(sys.argv) > 3 else None
+
+    if not url.startswith('http'):
+        url = f'https://{url}'
+
+    scanner = LaravelScanner(url, output_dir, php_version)
+    vulnerabilities = scanner.scan()
+
+    print(f"\n[*] Found {len(vulnerabilities)} Laravel/PHP-specific vulnerabilities")

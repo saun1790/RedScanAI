@@ -1,0 +1,102 @@
+# Dockerfile for OWASP Security Auditor Backend
+# Base: Kali Linux rolling (includes most security tools pre-installed)
+
+FROM kalilinux/kali-rolling:latest
+
+# Metadata
+LABEL maintainer="OWASP Security Auditor"
+LABEL version="4.0"
+LABEL description="Complete security auditing backend with all tools"
+
+# Avoid prompts during package installation
+ENV DEBIAN_FRONTEND=noninteractive
+ENV PYTHONUNBUFFERED=1
+
+# Update and install base packages
+RUN apt-get update && apt-get upgrade -y && \
+    apt-get install -y \
+    python3 \
+    python3-pip \
+    python3-dev \
+    git \
+    curl \
+    wget \
+    build-essential \
+    libssl-dev \
+    libffi-dev \
+    libxml2-dev \
+    libxslt1-dev \
+    zlib1g-dev \
+    ca-certificates \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# Install security scanning tools
+RUN apt-get update && apt-get install -y \
+    nmap \
+    nikto \
+    sqlmap \
+    dirb \
+    gobuster \
+    wpscan \
+    whatweb \
+    wafw00f \
+    wapiti \
+    commix \
+    hydra \
+    medusa \
+    netcat-traditional \
+    dnsutils \
+    net-tools \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# Install sslyze via pip
+RUN pip3 install --no-cache-dir sslyze
+
+# Install testssl.sh
+RUN git clone --depth 1 https://github.com/drwetter/testssl.sh.git /opt/testssl.sh && \
+    ln -s /opt/testssl.sh/testssl.sh /usr/local/bin/testssl.sh && \
+    chmod +x /usr/local/bin/testssl.sh
+
+# Install Go (required for ProjectDiscovery tools)
+ENV GO_VERSION=1.22.0
+RUN wget https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz && \
+    tar -C /usr/local -xzf go${GO_VERSION}.linux-amd64.tar.gz && \
+    rm go${GO_VERSION}.linux-amd64.tar.gz
+
+ENV PATH="/usr/local/go/bin:/root/go/bin:${PATH}"
+ENV GOPATH="/root/go"
+
+# Install ProjectDiscovery tools (nuclei, subfinder, httpx, ffuf)
+RUN go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest && \
+    go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest && \
+    go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest && \
+    go install -v github.com/ffuf/ffuf/v2@latest
+
+# Update Nuclei templates
+RUN nuclei -update-templates -silent
+
+# Install Python dependencies
+WORKDIR /app
+
+# Copy Python requirements
+COPY backend/requirements.txt /app/
+RUN pip3 install --no-cache-dir -r requirements.txt
+
+# Copy all backend code
+COPY backend/ /app/
+
+# Create output directory
+RUN mkdir -p /app/output /app/scans
+
+# Expose API port
+EXPOSE 8000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD curl -f http://localhost:8000/health || exit 1
+
+# Set working directory
+WORKDIR /app
+
+# Default command (can be overridden)
+CMD ["python3", "api_server.py"]

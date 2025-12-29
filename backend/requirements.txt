@@ -1,0 +1,91 @@
+# OPT - OpenPenTest - Python Dependencies
+# Version: 4.0
+
+# Web Framework for API
+fastapi==0.115.5
+uvicorn[standard]==0.32.1
+python-multipart==0.0.12
+pydantic==2.10.3
+pydantic-settings==2.6.1
+
+# HTTP Requests
+requests==2.32.3
+httpx==0.28.1
+aiohttp==3.11.10
+
+# Web Scraping & Parsing
+beautifulsoup4==4.12.3
+lxml==5.3.0
+html5lib==1.1
+
+# Security Tools Integration
+python-nmap==0.7.1
+shodan==1.31.0
+
+# Database
+sqlalchemy==2.0.36
+asyncpg==0.30.0
+psycopg2-binary==2.9.10
+pymysql==1.1.1
+
+# Authentication & Security
+bcrypt==4.2.1
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+cryptography==44.0.0
+
+# AI Integration
+openai==1.57.2
+anthropic==0.40.0
+google-generativeai==0.8.3
+
+# Data Processing
+pandas==2.2.3
+numpy==2.2.0
+python-dateutil==2.9.0.post0
+
+# File Handling
+python-magic==0.4.27
+PyPDF2==3.0.1
+openpyxl==3.1.5
+reportlab==4.2.5
+
+# Utilities
+python-dotenv==1.0.1
+pyyaml==6.0.2
+toml==0.10.2
+click==8.1.8
+
+# Logging & Monitoring
+loguru==0.7.3
+
+# Testing
+pytest==8.3.4
+pytest-asyncio==0.24.0
+
+# XML Processing
+defusedxml==0.7.1
+
+# URL Parsing
+validators==0.34.0
+
+# SSLyze for SSL/TLS scanning
+sslyze==6.0.0
+
+# CORS
+fastapi-cors==0.0.6
+
+# JWT
+pyjwt==2.10.1
+
+# Async support
+anyio==4.7.0
+
+# JSON handling
+orjson==3.10.12
+
+# Rate limiting
+slowapi==0.1.9
+
+# WebSocket support
+websockets==14.1

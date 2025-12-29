@@ -1,0 +1,851 @@
+#!/usr/bin/env python3
+"""
+OPT - OpenPenTest - FastAPI Backend Server
+Provides REST API for frontend to interact with security scanners
+"""
+
+import os
+import sys
+import json
+import asyncio
+import uuid
+import subprocess
+from datetime import datetime
+from pathlib import Path
+from typing import Optional, List, Dict, Any
+from enum import Enum
+
+from fastapi import FastAPI, HTTPException, Depends, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, FileResponse
+from pydantic import BaseModel, Field, HttpUrl
+import uvicorn
+from sqlalchemy.orm import Session
+
+# Import our scanners
+from owasp_auditor import OWASPAuditor
+from ai_vulnerability_analyzer import AIVulnerabilityAnalyzer
+
+# Import Celery app
+from celery_app import celery_app, run_scan, cancel_scan
+
+# Import database
+from database import (
+    get_db, init_db, Scan as DBScan, User as DBUser,
+    ScanStatus as DBScanStatus, get_scan_by_id, create_scan as db_create_scan,
+    update_scan as db_update_scan, get_all_scans
+)
+
+# ============================================================================
+# CONFIGURATION
+# ============================================================================
+
+API_VERSION = "4.0"
+API_TITLE = "OPT - OpenPenTest API"
+API_DESCRIPTION = "REST API for comprehensive web security auditing with AI analysis"
+
+# Get configuration from environment
+ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+SCAN_RESULTS_DIR = Path(os.getenv("SCAN_RESULTS_DIR", "./scans"))
+MAX_CONCURRENT_SCANS = int(os.getenv("MAX_CONCURRENT_SCANS", "3"))
+
+# Create scan results directory
+SCAN_RESULTS_DIR.mkdir(exist_ok=True)
+
+# ============================================================================
+# MODELS
+# ============================================================================
+
+class ScanStatus(str, Enum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+class AIProvider(str, Enum):
+    OPENAI = "openai"
+    ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
+    NONE = "none"
+
+class ScanPhase(str, Enum):
+    PHASE_00 = "phase_00_intelligent_detection"
+    PHASE_01 = "phase_01_reconnaissance"
+    PHASE_02 = "phase_02_vulnerability_scanning"
+    PHASE_03 = "phase_03_injection_testing"
+    PHASE_04 = "phase_04_authentication_testing"
+    PHASE_05 = "phase_05_directory_enumeration"
+    PHASE_06 = "phase_06_cms_detection"
+    PHASE_07 = "phase_07_api_testing"
+    PHASE_08 = "phase_08_advanced_tools"
+    PHASE_09 = "phase_09_nuclei_scanning"
+    PHASE_10 = "phase_10_ai_analysis"
+
+class ScanRequest(BaseModel):
+    target: HttpUrl = Field(..., description="Target URL to scan")
+    phases: Optional[List[ScanPhase]] = Field(None, description="Specific phases to run (all if not specified)")
+    use_ai: bool = Field(False, description="Enable AI-powered analysis")
+    ai_provider: AIProvider = Field(AIProvider.NONE, description="AI provider to use")
+    ai_api_key: Optional[str] = Field(None, description="API key for AI provider")
+    options: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional scan options")
+
+class ScanResponse(BaseModel):
+    scan_id: str
+    status: ScanStatus
+    target: str
+    created_at: datetime
+    message: str
+
+class ScanStatusResponse(BaseModel):
+    scan_id: str
+    status: ScanStatus
+    target: str
+    created_at: datetime
+    started_at: Optional[datetime]
+    completed_at: Optional[datetime]
+    current_phase: Optional[str]
+    progress: int  # 0-100
+    total_vulnerabilities: Optional[int]
+    severity_counts: Optional[dict] = None  # {critical, high, medium, low, info}
+    error: Optional[str]
+
+class VulnerabilitySummary(BaseModel):
+    total: int
+    critical: int
+    high: int
+    medium: int
+    low: int
+    info: int
+
+class ScanResult(BaseModel):
+    scan_id: str
+    status: ScanStatus
+    target: str
+    created_at: datetime
+    completed_at: Optional[datetime]
+    duration_seconds: Optional[int]
+    summary: Optional[VulnerabilitySummary]
+    ai_analysis_available: bool
+    output_dir: str
+
+# ============================================================================
+# FASTAPI APP
+# ============================================================================
+
+app = FastAPI(
+    title=API_TITLE,
+    description=API_DESCRIPTION,
+    version=API_VERSION,
+    docs_url="/docs",
+    redoc_url="/redoc"
+)
+
+# CORS Middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Initialize database on startup
+@app.on_event("startup")
+async def startup_event():
+    """Initialize database on startup"""
+    init_db()
+    print("✓ Database initialized and connected")
+
+# ============================================================================
+# HELPER FUNCTIONS
+# ============================================================================
+
+def get_scan_job(scan_id: str, db: Session = None) -> Dict:
+    """Get scan job by ID from database"""
+    # Get a database session if not provided
+    if db is None:
+        db = next(get_db())
+
+    scan = get_scan_by_id(db, scan_id)
+    if not scan:
+        raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found")
+
+    # Convert SQLAlchemy model to dict matching the old format
+    return {
+        "scan_id": scan.backendScanId or scan.id,
+        "id": scan.id,
+        "status": scan.status.lower() if hasattr(scan.status, 'lower') else scan.status,
+        "target": scan.target,
+        "progress": scan.progress,
+        "created_at": scan.createdAt,
+        "started_at": scan.startedAt,
+        "completed_at": scan.completedAt,
+        "current_phase": scan.currentPhase,
+        "total_vulnerabilities": scan.totalVulnerabilities,
+        "severity_counts": {
+            "critical": scan.criticalCount or 0,
+            "high": scan.highCount or 0,
+            "medium": scan.mediumCount or 0,
+            "low": scan.lowCount or 0,
+            "info": scan.infoCount or 0,
+        } if scan.totalVulnerabilities else None,
+        "error": scan.error,
+        "output_dir": scan.outputDir,
+        "duration_seconds": scan.duration,
+        "ai_analysis_available": scan.useAI and scan.status.upper() == "COMPLETED",
+        "use_ai": scan.useAI,
+        "ai_provider": scan.aiProvider,
+        "ai_model": scan.aiModel,
+    }
+
+# ============================================================================
+# API ENDPOINTS
+# ============================================================================
+# Note: Scan execution logic has been moved to celery_app.py for better
+# task management, retry logic, and distributed processing.
+
+@app.get("/")
+async def root():
+    """API root endpoint"""
+    return {
+        "name": API_TITLE,
+        "version": API_VERSION,
+        "status": "online",
+        "endpoints": {
+            "docs": "/docs",
+            "health": "/health",
+            "scans": "/scans",
+            "create_scan": "/scans (POST)",
+            "scan_status": "/scans/{scan_id}",
+            "scan_results": "/scans/{scan_id}/results"
+        }
+    }
+
+@app.get("/health")
+async def health_check(db: Session = Depends(get_db)):
+    """Health check endpoint"""
+    # Get total scans from database
+    total_scans = db.query(DBScan).count()
+
+    # Get active scans (RUNNING or QUEUED) from database
+    active_scans_count = db.query(DBScan).filter(
+        DBScan.status.in_(['RUNNING', 'QUEUED'])
+    ).count()
+
+    # Get Celery stats
+    celery_stats = celery_app.control.inspect().stats()
+    active_workers = len(celery_stats) if celery_stats else 0
+
+    return {
+        "status": "healthy",
+        "timestamp": datetime.now().isoformat(),
+        "active_scans": active_scans_count,
+        "total_scans": total_scans,
+        "celery_workers": active_workers,
+        "redis_connected": True  # If we get here, Redis is working
+    }
+
+@app.post("/scans", response_model=ScanResponse, status_code=status.HTTP_201_CREATED)
+async def create_scan(request: ScanRequest, db: Session = Depends(get_db)):
+    """Create and start a new security scan using Celery"""
+
+    # Generate scan ID (backend scan ID - UUID format)
+    backend_scan_id = str(uuid.uuid4())
+
+    # Get or create system user (for backend-initiated scans)
+    user = db.query(DBUser).filter(DBUser.email == "system@backend").first()
+    if not user:
+        # Create system user
+        from database import UserRole
+        user = DBUser(
+            id=str(uuid.uuid4()),
+            email="system@backend",
+            name="Backend System",
+            role=UserRole.SUPER_ADMIN.value,
+            isActive=True,
+            canUseAI=True
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
+    # Parse AI provider to match DB enum format
+    ai_provider_db = None
+    if request.ai_provider and request.ai_provider != AIProvider.NONE:
+        ai_provider_db = request.ai_provider.value.upper()
+
+    # Create scan in database
+    scan_data = {
+        "id": str(uuid.uuid4()),  # Prisma ID
+        "userId": user.id,
+        "backendScanId": backend_scan_id,
+        "target": str(request.target),
+        "status": "QUEUED",
+        "progress": 0,
+        "useAI": request.use_ai,
+        "aiProvider": ai_provider_db,
+        "aiModel": None,  # Will be set by AI analysis if used
+        "createdAt": datetime.now()
+    }
+
+    # Add scan configuration from options
+    if request.options:
+        if "target_type" in request.options:
+            scan_data["targetType"] = request.options["target_type"]
+        if "technologies" in request.options:
+            import json
+            scan_data["technologies"] = json.dumps(request.options["technologies"])
+        if "database_type" in request.options:
+            scan_data["database"] = request.options["database_type"]
+
+    scan = db_create_scan(db, scan_data)
+
+    # Enqueue scan task in Celery (persistent queue)
+    task = run_scan.apply_async(
+        args=[
+            backend_scan_id,
+            str(request.target),
+            request.use_ai,
+            request.ai_provider.value if request.ai_provider else "none",
+            request.ai_api_key,
+            request.options or {}
+        ],
+        task_id=backend_scan_id,  # Use scan_id as Celery task_id for tracking
+        queue='scans'
+    )
+
+    print(f"[API] Scan {backend_scan_id} enqueued in Celery (task_id: {task.id})")
+
+    return ScanResponse(
+        scan_id=backend_scan_id,
+        status=ScanStatus.QUEUED,
+        target=str(request.target),
+        created_at=scan.createdAt,
+        message=f"Scan queued successfully. Track progress at /scans/{backend_scan_id}"
+    )
+
+@app.get("/scans/{scan_id}", response_model=ScanStatusResponse)
+async def get_scan_status(scan_id: str, db: Session = Depends(get_db)):
+    """Get status of a specific scan"""
+    scan = get_scan_by_id(db, scan_id)
+    if not scan:
+        raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found")
+
+    # For completed scans, recalculate severity counts from actual vulnerabilities
+    severity_counts = {
+        "critical": scan.criticalCount or 0,
+        "high": scan.highCount or 0,
+        "medium": scan.mediumCount or 0,
+        "low": scan.lowCount or 0,
+        "info": scan.infoCount or 0
+    }
+    total_vulnerabilities = scan.totalVulnerabilities
+
+    if scan.status and scan.status.upper() == "COMPLETED":
+        try:
+            from vulnerability_enhancer import enhance_vulnerability_list
+            from pathlib import Path
+            import json
+
+            # Load vulnerabilities from scan output directory
+            output_dir = Path(scan.outputDir) if scan.outputDir else Path("scans") / scan_id
+            if output_dir.exists():
+                all_vulns = []
+                for json_file in output_dir.glob("*.json"):
+                    if json_file.name == "ai_vulnerability_analysis.json":
+                        continue
+                    try:
+                        with open(json_file, 'r') as f:
+                            data = json.load(f)
+                            if "vulnerabilities" in data:
+                                all_vulns.extend(data["vulnerabilities"])
+                    except:
+                        continue
+
+                # Enhance, group, and count
+                if all_vulns:
+                    from vulnerability_deduplicator import group_by_type
+                    all_vulns = enhance_vulnerability_list(all_vulns, scan.target)
+                    # Group similar vulnerabilities to avoid duplicates
+                    all_vulns = group_by_type(all_vulns)
+                    severity_counts = {
+                        "critical": len([v for v in all_vulns if v.get('severity', '').upper() == 'CRITICAL']),
+                        "high": len([v for v in all_vulns if v.get('severity', '').upper() == 'HIGH']),
+                        "medium": len([v for v in all_vulns if v.get('severity', '').upper() == 'MEDIUM']),
+                        "low": len([v for v in all_vulns if v.get('severity', '').upper() == 'LOW']),
+                        "info": len([v for v in all_vulns if v.get('severity', '').upper() == 'INFO']),
+                    }
+                    total_vulnerabilities = len(all_vulns)
+        except Exception as e:
+            # Fallback to database counts if recalculation fails
+            print(f"Warning: Failed to recalculate severity counts: {e}")
+            pass
+
+    return ScanStatusResponse(
+        scan_id=scan.backendScanId or scan.id,
+        status=scan.status.lower() if hasattr(scan.status, 'lower') else scan.status,
+        target=scan.target,
+        created_at=scan.createdAt,
+        started_at=scan.startedAt,
+        completed_at=scan.completedAt,
+        current_phase=scan.currentPhase,
+        progress=scan.progress,
+        total_vulnerabilities=total_vulnerabilities,
+        severity_counts=severity_counts,
+        error=scan.error
+    )
+
+@app.get("/scans/{scan_id}/results")
+async def get_scan_results(scan_id: str, db: Session = Depends(get_db)):
+    """Get detailed results of a completed scan"""
+    from vulnerability_enhancer import enhance_vulnerability_list
+
+    # Get scan from database or check disk
+    scan = get_scan_by_id(db, scan_id)
+
+    # Determine output directory
+    if scan:
+        # Check status if we have the scan
+        current_status = scan.status.upper() if hasattr(scan.status, 'upper') else scan.status
+        if current_status not in ["COMPLETED", "FAILED"]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Scan is {current_status}. Results only available for completed scans."
+            )
+        output_dir = Path(scan.outputDir) if scan.outputDir else SCAN_RESULTS_DIR / (scan.backendScanId or scan.id)
+    else:
+        # Scan not in database, try to find it on disk (old scans)
+        output_dir = SCAN_RESULTS_DIR / scan_id
+
+    # Check if scan results exist on disk
+    if not output_dir.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Scan results not found for scan ID: {scan_id}"
+        )
+
+    # Collect all JSON results
+    results = {
+        "scan_id": scan_id,
+        "status": (scan.status.lower() if hasattr(scan.status, 'lower') else scan.status) if scan else "completed",
+        "target": scan.target if scan else "Unknown",
+        "created_at": scan.createdAt.isoformat() if scan and scan.createdAt else None,
+        "completed_at": scan.completedAt.isoformat() if scan and scan.completedAt else None,
+        "duration_seconds": scan.duration if scan and scan.duration else None,
+        "summary": {
+            "total": scan.totalVulnerabilities or 0,
+            "critical": scan.criticalCount or 0,
+            "high": scan.highCount or 0,
+            "medium": scan.mediumCount or 0,
+            "low": scan.lowCount or 0,
+            "info": scan.infoCount or 0
+        } if scan else None,
+        "ai_analysis_available": scan.useAI if scan else False,
+        "vulnerabilities": [],
+        "ai_analysis": None
+    }
+
+    # Load AI analysis if available
+    ai_file = output_dir / "ai_vulnerability_analysis.json"
+    if ai_file.exists():
+        try:
+            with open(ai_file, 'r') as f:
+                ai_data = json.load(f)
+                results["ai_analysis"] = ai_data
+                # Also enhance vulnerabilities from AI analysis
+                if "vulnerabilities" in ai_data:
+                    results["vulnerabilities"].extend(ai_data["vulnerabilities"])
+        except:
+            pass
+
+    # Load vulnerability files
+    json_files = list(output_dir.glob("*.json"))
+    for json_file in json_files:
+        if json_file.name == "ai_vulnerability_analysis.json":
+            continue
+
+        try:
+            with open(json_file, 'r') as f:
+                data = json.load(f)
+                if "vulnerabilities" in data:
+                    results["vulnerabilities"].extend(data["vulnerabilities"])
+        except:
+            continue
+
+    # Enhance all vulnerabilities with recommendations and testing commands
+    if results["vulnerabilities"]:
+        target_url = results.get("target", "")
+        results["vulnerabilities"] = enhance_vulnerability_list(results["vulnerabilities"], target_url)
+
+        # Group similar vulnerabilities together (e.g., multiple "exposed backup file" findings)
+        from vulnerability_deduplicator import group_by_type
+        results["vulnerabilities"] = group_by_type(results["vulnerabilities"])
+
+        # Sort by severity (CRITICAL > HIGH > MEDIUM > LOW > INFO)
+        # Note: group_by_type already sorts, but we keep this for consistency
+        severity_order = {'CRITICAL': 0, 'HIGH': 1, 'MEDIUM': 2, 'LOW': 3, 'INFO': 4}
+        results["vulnerabilities"] = sorted(
+            results["vulnerabilities"],
+            key=lambda v: severity_order.get(v.get('severity', 'INFO').upper(), 5)
+        )
+
+        # Recalculate summary counts from actual vulnerabilities (database may be stale)
+        recalculated_counts = {
+            'critical': len([v for v in results["vulnerabilities"] if v.get('severity', '').upper() == 'CRITICAL']),
+            'high': len([v for v in results["vulnerabilities"] if v.get('severity', '').upper() == 'HIGH']),
+            'medium': len([v for v in results["vulnerabilities"] if v.get('severity', '').upper() == 'MEDIUM']),
+            'low': len([v for v in results["vulnerabilities"] if v.get('severity', '').upper() == 'LOW']),
+            'info': len([v for v in results["vulnerabilities"] if v.get('severity', '').upper() == 'INFO']),
+        }
+
+        results["summary"] = {
+            "total": len(results["vulnerabilities"]),
+            "critical": recalculated_counts['critical'],
+            "high": recalculated_counts['high'],
+            "medium": recalculated_counts['medium'],
+            "low": recalculated_counts['low'],
+            "info": recalculated_counts['info']
+        }
+
+    return results
+
+@app.get("/scans")
+async def list_scans(limit: int = 50, status: Optional[ScanStatus] = None, db: Session = Depends(get_db)):
+    """List all scans with optional filtering"""
+    # Build query
+    query = db.query(DBScan)
+
+    # Filter by status if provided
+    if status:
+        query = query.filter(DBScan.status == status.value.upper())
+
+    # Get total before limiting
+    total = query.count()
+
+    # Sort by created_at descending and limit
+    scans = query.order_by(DBScan.createdAt.desc()).limit(limit).all()
+
+    # Return simplified view
+    return {
+        "total": total,
+        "filtered": len(scans),
+        "scans": [
+            {
+                "scan_id": s.backendScanId or s.id,
+                "target": s.target,
+                "status": s.status.lower() if hasattr(s.status, 'lower') else s.status,
+                "created_at": s.createdAt.isoformat(),
+                "started_at": s.startedAt.isoformat() if s.startedAt else None,
+                "completed_at": s.completedAt.isoformat() if s.completedAt else None,
+                "current_phase": s.currentPhase,
+                "progress": s.progress,
+                "total_vulnerabilities": s.totalVulnerabilities,
+                "severity_counts": {
+                    "critical": s.criticalCount or 0,
+                    "high": s.highCount or 0,
+                    "medium": s.mediumCount or 0,
+                    "low": s.lowCount or 0,
+                    "info": s.infoCount or 0,
+                },
+                "duration_seconds": s.duration,
+                "error": s.error,
+                "output_dir": s.outputDir,
+                "use_ai": s.useAI or False,
+                "ai_provider": s.aiProvider,
+                "ai_model": s.aiModel
+            }
+            for s in scans
+        ]
+    }
+
+@app.delete("/scans/{scan_id}")
+async def delete_scan(scan_id: str, db: Session = Depends(get_db)):
+    """Delete a scan and its results"""
+    scan = get_scan_by_id(db, scan_id)
+    if not scan:
+        raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found")
+
+    # Can't delete running scans
+    if scan.status.upper() == "RUNNING":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot delete a running scan. Cancel it first."
+        )
+
+    # Delete output directory
+    output_dir = Path(scan.outputDir) if scan.outputDir else SCAN_RESULTS_DIR / (scan.backendScanId or scan.id)
+    if output_dir.exists():
+        import shutil
+        shutil.rmtree(output_dir)
+
+    # Delete from database
+    db.delete(scan)
+    db.commit()
+
+    return {"message": f"Scan {scan_id} deleted successfully"}
+
+@app.post("/scans/{scan_id}/cancel")
+async def cancel_scan_endpoint(scan_id: str, db: Session = Depends(get_db)):
+    """Cancel a running or queued scan using Celery revoke"""
+    scan = get_scan_by_id(db, scan_id)
+    if not scan:
+        raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found")
+
+    # Can only cancel running or queued scans
+    current_status = scan.status.upper() if hasattr(scan.status, 'upper') else scan.status
+    if current_status not in ["RUNNING", "QUEUED"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot cancel a scan with status: {current_status}"
+        )
+
+    backend_id = scan.backendScanId or scan.id
+
+    # Revoke the Celery task (terminate=True will kill the worker if already running)
+    celery_app.control.revoke(
+        backend_id,
+        terminate=True,
+        signal='SIGTERM'  # Graceful termination
+    )
+
+    print(f"[!] Revoked Celery task {backend_id}", flush=True)
+
+    # Mark as cancelled in database
+    db_update_scan(db, scan_id, {
+        "status": "CANCELLED",
+        "completedAt": datetime.now(),
+        "error": "Scan cancelled by user"
+    })
+
+    print(f"[!] Scan {scan_id} cancelled by user", flush=True)
+
+    return {
+        "message": f"Scan {scan_id} cancelled successfully",
+        "scan_id": backend_id,
+        "status": "CANCELLED"
+    }
+
+@app.get("/scans/{scan_id}/download/{file_type}")
+async def download_scan_report(scan_id: str, file_type: str, db: Session = Depends(get_db)):
+    """Download scan report in specified format"""
+    scan = get_scan_by_id(db, scan_id)
+    if not scan:
+        raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found")
+
+    current_status = scan.status.upper() if hasattr(scan.status, 'upper') else scan.status
+    if current_status != "COMPLETED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Scan must be completed before downloading reports"
+        )
+
+    output_dir = Path(scan.outputDir) if scan.outputDir else SCAN_RESULTS_DIR / (scan.backendScanId or scan.id)
+
+    # Map file types to actual files
+    file_map = {
+        "json": "ai_vulnerability_analysis.json",
+        "summary": "AI_ANALYSIS_SUMMARY.txt",
+        "html": "audit_summary.html",
+    }
+
+    if file_type not in file_map:
+        raise HTTPException(status_code=400, detail=f"Invalid file type. Choose from: {list(file_map.keys())}")
+
+    file_path = output_dir / file_map[file_type]
+
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail=f"Report file not found: {file_map[file_type]}")
+
+    return FileResponse(
+        path=file_path,
+        filename=f"scan_{scan_id}_{file_type}.{file_path.suffix.lstrip('.')}",
+        media_type="application/octet-stream"
+    )
+
+@app.post("/scans/{scan_id}/export-pdf")
+async def export_scan_pdf(scan_id: str, db: Session = Depends(get_db)):
+    """Generate and download PDF report for a completed scan"""
+    from pdf_report_generator import generate_pdf_report
+    from vulnerability_enhancer import enhance_vulnerability_list
+    from fastapi.responses import StreamingResponse
+
+    # Get scan from database or check disk
+    scan = get_scan_by_id(db, scan_id)
+
+    # Check status if we have the scan in database
+    if scan:
+        current_status = scan.status.upper() if hasattr(scan.status, 'upper') else scan.status
+        if current_status != "COMPLETED":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Scan must be completed before exporting PDF"
+            )
+        output_dir = Path(scan.outputDir) if scan.outputDir else SCAN_RESULTS_DIR / (scan.backendScanId or scan.id)
+    else:
+        # Scan not in database, try to find it on disk (old scans)
+        output_dir = SCAN_RESULTS_DIR / scan_id
+
+    # Load scan results
+    if not output_dir.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Scan results not found for scan ID: {scan_id}"
+        )
+
+    # Collect all vulnerabilities from all JSON files
+    all_vulnerabilities = []
+
+    # Load AI analysis if available
+    ai_file = output_dir / "ai_vulnerability_analysis.json"
+    if ai_file.exists():
+        try:
+            with open(ai_file, 'r') as f:
+                ai_data = json.load(f)
+                if "vulnerabilities" in ai_data:
+                    all_vulnerabilities.extend(ai_data["vulnerabilities"])
+        except:
+            pass
+
+    # Load other vulnerability files
+    json_files = list(output_dir.glob("*.json"))
+    for json_file in json_files:
+        if json_file.name == "ai_vulnerability_analysis.json":
+            continue
+        try:
+            with open(json_file, 'r') as f:
+                data = json.load(f)
+                if "vulnerabilities" in data:
+                    all_vulnerabilities.extend(data["vulnerabilities"])
+        except:
+            continue
+
+    # If no vulnerabilities found, try to get from results file
+    if not all_vulnerabilities:
+        results_file = output_dir / "ai_vulnerability_analysis.json"
+        if not results_file.exists():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Scan results not found"
+            )
+        try:
+            with open(results_file, 'r') as f:
+                scan_results = json.load(f)
+                all_vulnerabilities = scan_results.get('vulnerabilities', [])
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to load scan results: {str(e)}"
+            )
+
+    # Enhance vulnerabilities with recommendations and testing commands
+    # Pass the target URL so testing commands use the actual domain
+    target_url = scan.target if scan else None
+    enhanced_vulnerabilities = enhance_vulnerability_list(all_vulnerabilities, target_url)
+
+    # Prepare scan data for PDF generation
+    scan_data = {
+        'scan_id': scan_id,
+        'target': target_url or 'N/A',
+        'status': scan.status if scan else 'completed',
+        'created_at': scan.createdAt.isoformat() if scan and scan.createdAt else datetime.now().isoformat(),
+        'completed_at': scan.completedAt.isoformat() if scan and scan.completedAt else None,
+        'vulnerabilities': enhanced_vulnerabilities,
+        'metadata': {}
+    }
+
+    try:
+        # Generate PDF
+        pdf_buffer = generate_pdf_report(scan_data)
+
+        # Return as streaming response
+        return StreamingResponse(
+            pdf_buffer,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f"attachment; filename=security-report-{scan_id}.pdf"
+            }
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to generate PDF: {str(e)}"
+        )
+
+@app.post("/reports/export-consolidated-pdf")
+async def export_consolidated_report_pdf(report_data: dict):
+    """Generate and download consolidated PDF report with summary statistics"""
+    from pdf_report_generator import generate_consolidated_pdf_report
+    from fastapi.responses import StreamingResponse
+
+    try:
+        # Generate consolidated PDF from summary data
+        pdf_buffer = generate_consolidated_pdf_report(report_data)
+
+        # Get time range for filename
+        time_range = report_data.get('time_range', 'all')
+        filename = f"consolidated-security-report-{time_range}.pdf"
+
+        # Return as streaming response
+        return StreamingResponse(
+            pdf_buffer,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f"attachment; filename={filename}"
+            }
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to generate consolidated PDF: {str(e)}"
+        )
+
+@app.get("/tools/status")
+async def get_tools_status():
+    """Get status of installed security tools"""
+    import shutil
+
+    tools = [
+        "nmap", "nikto", "sqlmap", "dirb", "gobuster", "wpscan",
+        "testssl.sh", "whatweb", "wafw00f", "sslyze", "nuclei",
+        "ffuf", "subfinder", "httpx", "wapiti"
+    ]
+
+    status = {}
+    for tool in tools:
+        status[tool] = shutil.which(tool) is not None
+
+    return {
+        "tools": status,
+        "total": len(tools),
+        "installed": sum(status.values()),
+        "missing": len(tools) - sum(status.values())
+    }
+
+# ============================================================================
+# MAIN
+# ============================================================================
+
+if __name__ == "__main__":
+    host = os.getenv("API_HOST", "0.0.0.0")
+    port = int(os.getenv("API_PORT", "8000"))
+    workers = int(os.getenv("API_WORKERS", "4"))
+
+    print(f"""
+╔═══════════════════════════════════════════════════════════════════╗
+║           OPT - OPENPENTEST API SERVER v{API_VERSION}                ║
+║                    FastAPI Backend Service                        ║
+╚═══════════════════════════════════════════════════════════════════╝
+
+Starting server on {host}:{port}
+Workers: {workers}
+Docs: http://{host}:{port}/docs
+""")
+
+    uvicorn.run(
+        "api_server:app",
+        host=host,
+        port=port,
+        workers=workers,
+        reload=False
+    )
