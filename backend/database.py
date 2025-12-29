@@ -8,16 +8,29 @@ import os
 from datetime import datetime
 from enum import Enum
 from typing import Optional
+from pathlib import Path
 from sqlalchemy import create_engine, Column, String, Integer, Boolean, DateTime, Text, ForeignKey, Index
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship
 from dotenv import load_dotenv
 
-# Load environment variables
-load_dotenv()
+# Load environment variables from parent directory
+env_path = Path(__file__).parent.parent / '.env'
+load_dotenv(dotenv_path=env_path)
 
-# Database configuration
-DATABASE_URL = os.getenv("DATABASE_URL", "mysql+pymysql://openpentest:S1st3m4s018*+@localhost:3306/openpentest")
+# Build DATABASE_URL from individual variables or use provided URL
+DATABASE_URL = os.getenv("DATABASE_URL")
+if not DATABASE_URL:
+    DB_USER = os.getenv("DB_USER", "openpentest")
+    DB_PASSWORD = os.getenv("DB_PASSWORD", "S1st3m4s018*+")
+    DB_HOST = os.getenv("DB_HOST", "localhost")
+    DB_PORT = os.getenv("DB_PORT", "3306")
+    DB_NAME = os.getenv("DB_NAME", "openpentest")
+    DATABASE_URL = f"mysql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
+
+# Auto-convert Prisma format (mysql://) to SQLAlchemy format (mysql+pymysql://)
+if DATABASE_URL.startswith("mysql://"):
+    DATABASE_URL = DATABASE_URL.replace("mysql://", "mysql+pymysql://", 1)
 
 # Create engine
 engine = create_engine(
@@ -75,6 +88,11 @@ class User(Base):
     # Limits
     maxScansPerDay = Column(Integer, nullable=True, default=10)
     canUseAI = Column(Boolean, nullable=False, default=True)
+
+    # AI API Keys (encrypted, only visible to ADMIN/SUPER_ADMIN)
+    openaiApiKey = Column(String(500), nullable=True)
+    anthropicApiKey = Column(String(500), nullable=True)
+    googleApiKey = Column(String(500), nullable=True)
 
     # Timestamps
     createdAt = Column(DateTime, nullable=False, default=datetime.utcnow)

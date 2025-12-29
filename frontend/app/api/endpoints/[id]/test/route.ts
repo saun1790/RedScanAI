@@ -22,7 +22,26 @@ export async function POST(request: Request, { params }: RouteParams) {
 
     const { id } = await params;
 
-    const response = await fetch(`${BACKEND_API_URL}/endpoints/${id}/test`, {
+    // Get user to obtain user ID and role
+    const { prisma } = require('@/lib/prisma');
+    const user = await prisma.user.findUnique({
+      where: { email: session.user.email },
+    });
+
+    if (!user) {
+      return NextResponse.json(
+        { error: 'User not found' },
+        { status: 404 }
+      );
+    }
+
+    // Construct URL with user_id for non-SUPER_ADMIN
+    let url = `${BACKEND_API_URL}/endpoints/${id}/test`;
+    if (user.role !== 'SUPER_ADMIN') {
+      url += `?user_id=${user.id}`;
+    }
+
+    const response = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

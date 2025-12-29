@@ -66,8 +66,8 @@ export default function DashboardPage() {
 
   useEffect(() => {
     fetchScans()
-    // Poll for updates every 60 seconds
-    const interval = setInterval(fetchScans, 60000)
+    // Poll for updates every 30 seconds
+    const interval = setInterval(fetchScans, 30000)
     return () => clearInterval(interval)
   }, [])
 

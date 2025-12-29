@@ -19,8 +19,21 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const includeInactive = searchParams.get('include_inactive') === 'true';
 
+    // Get user to obtain user ID
+    const { prisma } = require('@/lib/prisma');
+    const user = await prisma.user.findUnique({
+      where: { email: session.user.email },
+    });
+
+    if (!user) {
+      return NextResponse.json(
+        { error: 'User not found' },
+        { status: 404 }
+      );
+    }
+
     const response = await fetch(
-      `${BACKEND_API_URL}/endpoints?include_inactive=${includeInactive}`,
+      `${BACKEND_API_URL}/endpoints?user_id=${user.id}&user_role=${user.role}&include_inactive=${includeInactive}`,
       {
         headers: {
           'Content-Type': 'application/json',
@@ -61,7 +74,20 @@ export async function POST(request: Request) {
 
     const body = await request.json();
 
-    const response = await fetch(`${BACKEND_API_URL}/endpoints`, {
+    // Get user to obtain user ID
+    const { prisma } = require('@/lib/prisma');
+    const user = await prisma.user.findUnique({
+      where: { email: session.user.email },
+    });
+
+    if (!user) {
+      return NextResponse.json(
+        { error: 'User not found' },
+        { status: 404 }
+      );
+    }
+
+    const response = await fetch(`${BACKEND_API_URL}/endpoints?user_id=${user.id}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

@@ -51,9 +51,10 @@ echo -e "  Logs: ${BACKEND_DIR}/logs/uvicorn.log"
 echo ""
 
 # Start Celery Worker
-echo -e "${YELLOW}[3/4] Starting Celery Worker...${NC}"
+echo -e "${YELLOW}[3/5] Starting Celery Worker...${NC}"
 # Kill any existing celery processes
 pkill -9 -f "celery.*worker" 2>/dev/null
+pkill -9 -f "celery.*beat" 2>/dev/null
 sleep 2
 
 cd "$BACKEND_DIR"
@@ -67,8 +68,21 @@ echo -e "${GREEN}✓ Celery Worker started (PID: $CELERY_PID)${NC}"
 echo -e "  Logs: ${BACKEND_DIR}/logs/celery_worker.log"
 echo ""
 
+# Start Celery Beat (scheduler for periodic tasks like zombie cleanup)
+echo -e "${YELLOW}[4/5] Starting Celery Beat (scheduler)...${NC}"
+cd "$BACKEND_DIR"
+nohup "$BACKEND_DIR/venv/bin/python" -m celery -A celery_app beat \
+    --loglevel=info \
+    > "$BACKEND_DIR/logs/celery_beat.log" 2>&1 &
+
+CELERY_BEAT_PID=$!
+echo -e "${GREEN}✓ Celery Beat started (PID: $CELERY_BEAT_PID)${NC}"
+echo -e "  Logs: ${BACKEND_DIR}/logs/celery_beat.log"
+echo -e "  ${BLUE}(Runs zombie cleanup every 30 min)${NC}"
+echo ""
+
 # Start Frontend (Next.js)
-echo -e "${YELLOW}[4/4] Starting Frontend (port 3000)...${NC}"
+echo -e "${YELLOW}[5/5] Starting Frontend (port 3000)...${NC}"
 cd "$FRONTEND_DIR"
 if lsof -ti:3000 > /dev/null 2>&1; then
     echo -e "${YELLOW}⚠ Port 3000 is already in use. Killing existing process...${NC}"
@@ -95,7 +109,7 @@ echo -e "${BLUE}Services:${NC}"
 echo -e "  🌐 Frontend:    ${GREEN}http://localhost:3000${NC}"
 echo -e "  🔌 Backend API: ${GREEN}http://localhost:8000${NC}"
 echo -e "  📚 API Docs:    ${GREEN}http://localhost:8000/docs${NC}"
-echo -e "  ⚙️  Celery:      Running in background"
+echo -e "  ⚙️  Celery:      Running in background (worker + beat scheduler)"
 echo -e "  🔴 Redis:       Running"
 echo ""
 echo -e "${YELLOW}Process IDs:${NC}"

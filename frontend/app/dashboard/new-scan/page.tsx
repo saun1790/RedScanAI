@@ -133,15 +133,8 @@ export default function NewScanPage() {
     setIsLoading(true)
 
     try {
-      // Get the API key for the selected provider
-      let aiApiKey: string | null = null
-      if (formData.useAI && formData.aiProvider) {
-        aiApiKey = getApiKeyForProvider(formData.aiProvider)
-        if (!aiApiKey) {
-          throw new Error(`No API key configured for ${formData.aiProvider}. Please configure it in Settings.`)
-        }
-      }
-
+      // Note: API keys are now stored in the database and will be retrieved by the backend
+      // No need to pass them from the frontend
       const response = await fetch('/api/scans', {
         method: 'POST',
         headers: {
@@ -150,7 +143,6 @@ export default function NewScanPage() {
         body: JSON.stringify({
           ...formData,
           tags: tags.join(', '), // Convert array to comma-separated string
-          aiApiKey, // Include the API key from settings
         }),
       })
 

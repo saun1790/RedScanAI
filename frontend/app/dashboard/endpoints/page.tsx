@@ -15,13 +15,6 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import {
   Globe,
   Plus,
   Trash2,
@@ -31,8 +24,6 @@ import {
   CheckCircle2,
   XCircle,
   Loader2,
-  Server,
-  Database,
   Clock,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -51,29 +42,7 @@ interface Endpoint {
   createdAt: string
 }
 
-const TARGET_TYPES = [
-  { id: 'web', name: 'Web Application', icon: Globe },
-  { id: 'api', name: 'API Endpoint', icon: Server },
-  { id: 'database', name: 'Database Server', icon: Database },
-]
 
-const TECHNOLOGIES = [
-  { id: 'PHP', category: 'Backend' },
-  { id: 'Laravel', category: 'Framework' },
-  { id: 'WordPress', category: 'CMS' },
-  { id: 'Node.js', category: 'Backend' },
-  { id: 'React', category: 'Frontend' },
-  { id: 'Django', category: 'Framework' },
-  { id: 'Flask', category: 'Framework' },
-  { id: 'Spring Boot', category: 'Framework' },
-]
-
-const DATABASES = [
-  { id: 'mysql', name: 'MySQL' },
-  { id: 'postgresql', name: 'PostgreSQL' },
-  { id: 'mongodb', name: 'MongoDB' },
-  { id: 'mssql', name: 'SQL Server' },
-]
 
 export default function EndpointsPage() {
   const [endpoints, setEndpoints] = useState<Endpoint[]>([])
@@ -85,9 +54,6 @@ export default function EndpointsPage() {
   const [formData, setFormData] = useState({
     name: '',
     url: '',
-    targetType: 'web',
-    technologies: [] as string[],
-    database: '',
   })
 
   useEffect(() => {
@@ -173,9 +139,6 @@ export default function EndpointsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           target: endpoint.url,
-          targetType: endpoint.targetType || 'web',
-          technologies: endpoint.technologies || [],
-          database: endpoint.database || '',
           useAI: false,
         }),
       })
@@ -195,9 +158,6 @@ export default function EndpointsPage() {
     setFormData({
       name: endpoint.name,
       url: endpoint.url,
-      targetType: endpoint.targetType || 'web',
-      technologies: endpoint.technologies || [],
-      database: endpoint.database || '',
     })
     setIsDialogOpen(true)
   }
@@ -207,20 +167,10 @@ export default function EndpointsPage() {
     setFormData({
       name: '',
       url: '',
-      targetType: 'web',
-      technologies: [],
-      database: '',
     })
   }
 
-  const toggleTechnology = (tech: string) => {
-    setFormData(prev => ({
-      ...prev,
-      technologies: prev.technologies.includes(tech)
-        ? prev.technologies.filter(t => t !== tech)
-        : [...prev.technologies, tech]
-    }))
-  }
+
 
   if (isLoading) {
     return (
@@ -284,63 +234,6 @@ export default function EndpointsPage() {
                 <p className="text-xs text-slate-500">
                   Accepts: https://example.com, example.com, 192.168.1.1:8080
                 </p>
-              </div>
-              
-              <div className="space-y-2">
-                <Label>Target Type</Label>
-                <Select
-                  value={formData.targetType}
-                  onValueChange={(value) => setFormData({ ...formData, targetType: value })}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select type" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {TARGET_TYPES.map((type) => (
-                      <SelectItem key={type.id} value={type.id}>
-                        {type.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              
-              <div className="space-y-2">
-                <Label>Technologies (optional)</Label>
-                <div className="flex flex-wrap gap-2">
-                  {TECHNOLOGIES.map((tech) => (
-                    <Button
-                      key={tech.id}
-                      type="button"
-                      variant={formData.technologies.includes(tech.id) ? 'default' : 'outline'}
-                      size="sm"
-                      onClick={() => toggleTechnology(tech.id)}
-                      className={formData.technologies.includes(tech.id) ? 'bg-purple-600' : ''}
-                    >
-                      {tech.id}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-              
-              <div className="space-y-2">
-                <Label>Database (optional)</Label>
-                <Select
-                  value={formData.database || "none"}
-                  onValueChange={(value) => setFormData({ ...formData, database: value === "none" ? "" : value })}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select database" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">None</SelectItem>
-                    {DATABASES.map((db) => (
-                      <SelectItem key={db.id} value={db.id}>
-                        {db.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
               </div>
               
               <DialogFooter>

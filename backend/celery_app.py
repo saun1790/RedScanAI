@@ -5,10 +5,16 @@ Handles background tasks for security scanning with retry logic and monitoring
 """
 
 import os
+from pathlib import Path
 from datetime import datetime
 from celery import Celery, Task
 from celery.schedules import crontab
 from kombu import Queue
+from dotenv import load_dotenv
+
+# Load environment variables from parent directory
+env_path = Path(__file__).parent.parent / '.env'
+load_dotenv(dotenv_path=env_path)
 
 # Redis configuration
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379")
@@ -152,11 +158,12 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
         # Initialize auditor
         auditor = OWASPAuditor(target, str(output_dir), options)
 
-        # Update progress function
+        # Update progress function with heartbeat timestamp
         def update_progress(phase: str, progress: int):
             update_scan(db, scan_id, {
                 'currentPhase': phase,
-                'progress': progress
+                'progress': progress,
+                'updatedAt': datetime.utcnow()
             })
             # Update Celery task state for monitoring
             self.update_state(
@@ -331,14 +338,14 @@ def cleanup_zombie_scans():
     db = next(get_db())
 
     try:
-        # Find scans that have been RUNNING for more than 6 hours
+        # Find scans that have been RUNNING for more than 2 hours without updates
         result = db.execute(text("""
             UPDATE Scan
             SET status = 'FAILED',
-                error = 'Timeout - scan exceeded 6 hours',
+                error = 'Worker lost - scan appears to be orphaned',
                 completedAt = NOW()
             WHERE status = 'RUNNING'
-            AND startedAt < NOW() - INTERVAL 6 HOUR
+            AND (updatedAt < NOW() - INTERVAL 2 HOUR OR startedAt < NOW() - INTERVAL 4 HOUR)
         """))
 
         db.commit()

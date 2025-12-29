@@ -33,14 +33,21 @@ fi
 echo ""
 
 # Stop Celery Workers
-echo -e "${YELLOW}[3/3] Stopping Celery Workers...${NC}"
+echo -e "${YELLOW}[3/3] Stopping Celery (Worker + Beat)...${NC}"
 if pgrep -f "celery.*worker" > /dev/null; then
     pkill -9 -f "celery.*worker" 2>/dev/null
-    sleep 2
-    echo -e "${GREEN}✓ Celery Workers stopped${NC}"
+    echo -e "${GREEN}✓ Celery Worker stopped${NC}"
 else
-    echo -e "${YELLOW}⚠ Celery Workers are not running${NC}"
+    echo -e "${YELLOW}⚠ Celery Worker is not running${NC}"
 fi
+
+if pgrep -f "celery.*beat" > /dev/null; then
+    pkill -9 -f "celery.*beat" 2>/dev/null
+    echo -e "${GREEN}✓ Celery Beat stopped${NC}"
+else
+    echo -e "${YELLOW}⚠ Celery Beat is not running${NC}"
+fi
+sleep 2
 echo ""
 
 # Final check

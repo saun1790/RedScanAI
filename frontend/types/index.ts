@@ -1,6 +1,7 @@
 export interface AIProvider {
   id: string;
   name: string;
+  description?: string;
   models: AIModel[];
 }
 

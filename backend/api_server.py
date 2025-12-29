@@ -35,6 +35,7 @@ from database import (
     ScanStatus as DBScanStatus, get_scan_by_id, create_scan as db_create_scan,
     update_scan as db_update_scan, get_all_scans
 )
+from encryption import encrypt_api_key, decrypt_api_key
 
 # ============================================================================
 # CONFIGURATION
@@ -51,8 +52,8 @@ BACKEND_DIR = Path(__file__).parent.absolute()
 SCAN_RESULTS_DIR = Path(os.getenv("SCAN_RESULTS_DIR", str(BACKEND_DIR / "scans")))
 MAX_CONCURRENT_SCANS = int(os.getenv("MAX_CONCURRENT_SCANS", "3"))
 
-# Create scan results directory
-SCAN_RESULTS_DIR.mkdir(exist_ok=True)
+# Create scan results directory (with parent directories if needed)
+SCAN_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
 # ============================================================================
 # MODELS
@@ -85,7 +86,7 @@ class ScanPhase(str, Enum):
     PHASE_10 = "phase_10_ai_analysis"
 
 class ScanRequest(BaseModel):
-    target: HttpUrl = Field(..., description="Target URL to scan")
+    target: str = Field(..., description="Target URL, domain, or IP to scan")
     phases: Optional[List[ScanPhase]] = Field(None, description="Specific phases to run (all if not specified)")
     use_ai: bool = Field(False, description="Enable AI-powered analysis")
     ai_provider: AIProvider = Field(AIProvider.NONE, description="AI provider to use")
@@ -249,28 +250,61 @@ async def health_check(db: Session = Depends(get_db)):
     }
 
 @app.post("/scans", response_model=ScanResponse, status_code=status.HTTP_201_CREATED)
-async def create_scan(request: ScanRequest, db: Session = Depends(get_db)):
+async def create_scan(request: ScanRequest, user_id: Optional[str] = None, db: Session = Depends(get_db)):
     """Create and start a new security scan using Celery"""
 
     # Generate scan ID (backend scan ID - UUID format)
     backend_scan_id = str(uuid.uuid4())
 
-    # Get or create system user (for backend-initiated scans)
-    user = db.query(DBUser).filter(DBUser.email == "system@backend").first()
-    if not user:
-        # Create system user
-        from database import UserRole
-        user = DBUser(
-            id=str(uuid.uuid4()),
-            email="system@backend",
-            name="Backend System",
-            role=UserRole.SUPER_ADMIN.value,
-            isActive=True,
-            canUseAI=True
-        )
-        db.add(user)
-        db.commit()
-        db.refresh(user)
+    # Get user from database
+    if user_id:
+        user = db.query(DBUser).filter(DBUser.id == user_id).first()
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+    else:
+        # Get or create system user (for backend-initiated scans without user_id)
+        user = db.query(DBUser).filter(DBUser.email == "system@backend").first()
+        if not user:
+            # Create system user
+            from database import UserRole
+            user = DBUser(
+                id=str(uuid.uuid4()),
+                email="system@backend",
+                name="Backend System",
+                role=UserRole.SUPER_ADMIN.value,
+                isActive=True,
+                canUseAI=True
+            )
+            db.add(user)
+            db.commit()
+            db.refresh(user)
+
+    # Get AI API key from user's database record if AI is enabled
+    ai_api_key = request.ai_api_key  # Use provided key if given (backward compatibility)
+    if request.use_ai and request.ai_provider and request.ai_provider != AIProvider.NONE:
+        if not ai_api_key:
+            # Get encrypted API key from user's database record and decrypt it
+            encrypted_key = None
+            if request.ai_provider == AIProvider.OPENAI:
+                encrypted_key = user.openaiApiKey
+            elif request.ai_provider == AIProvider.ANTHROPIC:
+                encrypted_key = user.anthropicApiKey
+            elif request.ai_provider == AIProvider.GEMINI:
+                encrypted_key = user.googleApiKey
+            
+            if not encrypted_key:
+                raise HTTPException(
+                    status_code=400, 
+                    detail=f"No API key configured for {request.ai_provider.value}. Please configure it in Settings."
+                )
+            
+            # Decrypt the API key for use
+            ai_api_key = decrypt_api_key(encrypted_key)
+            if not ai_api_key:
+                raise HTTPException(
+                    status_code=500,
+                    detail="Failed to decrypt API key. Contact administrator."
+                )
 
     # Parse AI provider to match DB enum format
     ai_provider_db = None
@@ -328,11 +362,15 @@ async def create_scan(request: ScanRequest, db: Session = Depends(get_db)):
     )
 
 @app.get("/scans/{scan_id}", response_model=ScanStatusResponse)
-async def get_scan_status(scan_id: str, db: Session = Depends(get_db)):
-    """Get status of a specific scan"""
+async def get_scan_status(scan_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
+    """Get status of a specific scan - optionally filter by user_id for authorization"""
     scan = get_scan_by_id(db, scan_id)
     if not scan:
         raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found")
+    
+    # Authorization check: if user_id provided, verify scan ownership
+    if user_id and scan.userId != user_id:
+        raise HTTPException(status_code=403, detail="Access denied - you can only view your own scans")
 
     # For completed scans, recalculate severity counts from actual vulnerabilities
     severity_counts = {
@@ -399,12 +437,16 @@ async def get_scan_status(scan_id: str, db: Session = Depends(get_db)):
     )
 
 @app.get("/scans/{scan_id}/results")
-async def get_scan_results(scan_id: str, db: Session = Depends(get_db)):
-    """Get detailed results of a completed scan"""
+async def get_scan_results(scan_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
+    """Get detailed results of a completed scan - optionally filter by user_id for authorization"""
     from vulnerability_enhancer import enhance_vulnerability_list
 
     # Get scan from database or check disk
     scan = get_scan_by_id(db, scan_id)
+    
+    # Authorization check: if user_id provided and scan exists, verify ownership
+    if scan and user_id and scan.userId != user_id:
+        raise HTTPException(status_code=403, detail="Access denied - you can only view your own scan results")
 
     # Determine output directory
     if scan:
@@ -521,10 +563,20 @@ async def get_scan_results(scan_id: str, db: Session = Depends(get_db)):
     return results
 
 @app.get("/scans")
-async def list_scans(limit: int = 50, status: Optional[ScanStatus] = None, db: Session = Depends(get_db)):
-    """List all scans with optional filtering"""
+async def list_scans(
+    limit: int = 50, 
+    status: Optional[ScanStatus] = None, 
+    user_id: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    """List scans with optional filtering by status and user_id"""
     # Build query
     query = db.query(DBScan)
+
+    # Filter by user_id if provided (for regular users)
+    # SUPER_ADMIN can see all scans by not providing user_id
+    if user_id:
+        query = query.filter(DBScan.userId == user_id)
 
     # Filter by status if provided
     if status:
@@ -600,11 +652,15 @@ async def delete_scan(scan_id: str, db: Session = Depends(get_db)):
     return {"message": f"Scan {scan_id} deleted successfully"}
 
 @app.post("/scans/{scan_id}/cancel")
-async def cancel_scan_endpoint(scan_id: str, db: Session = Depends(get_db)):
-    """Cancel a running or queued scan using Celery revoke"""
+async def cancel_scan_endpoint(scan_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
+    """Cancel a running or queued scan using Celery revoke - optionally filter by user_id for authorization"""
     scan = get_scan_by_id(db, scan_id)
     if not scan:
         raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found")
+    
+    # Authorization check: if user_id provided, verify scan ownership
+    if user_id and scan.userId != user_id:
+        raise HTTPException(status_code=403, detail="Access denied - you can only cancel your own scans")
 
     # Can only cancel running or queued scans
     current_status = scan.status.upper() if hasattr(scan.status, 'upper') else scan.status
@@ -641,11 +697,15 @@ async def cancel_scan_endpoint(scan_id: str, db: Session = Depends(get_db)):
     }
 
 @app.get("/scans/{scan_id}/download/{file_type}")
-async def download_scan_report(scan_id: str, file_type: str, db: Session = Depends(get_db)):
-    """Download scan report in specified format"""
+async def download_scan_report(scan_id: str, file_type: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
+    """Download scan report in specified format - optionally filter by user_id for authorization"""
     scan = get_scan_by_id(db, scan_id)
     if not scan:
         raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found")
+    
+    # Authorization check: if user_id provided, verify scan ownership
+    if user_id and scan.userId != user_id:
+        raise HTTPException(status_code=403, detail="Access denied - you can only download your own scan reports")
 
     current_status = scan.status.upper() if hasattr(scan.status, 'upper') else scan.status
     if current_status != "COMPLETED":
@@ -683,14 +743,18 @@ async def download_scan_report(scan_id: str, file_type: str, db: Session = Depen
     )
 
 @app.post("/scans/{scan_id}/export-pdf")
-async def export_scan_pdf(scan_id: str, db: Session = Depends(get_db)):
-    """Generate and download PDF report for a completed scan"""
+async def export_scan_pdf(scan_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
+    """Generate and download PDF report for a completed scan - optionally filter by user_id for authorization"""
     from pdf_report_generator import generate_pdf_report
     from vulnerability_enhancer import enhance_vulnerability_list
     from fastapi.responses import StreamingResponse
 
     # Get scan from database or check disk
     scan = get_scan_by_id(db, scan_id)
+    
+    # Authorization check: if user_id provided and scan exists, verify ownership
+    if scan and user_id and scan.userId != user_id:
+        raise HTTPException(status_code=403, detail="Access denied - you can only export your own scan reports")
 
     # Check status if we have the scan in database
     if scan:
@@ -946,16 +1010,16 @@ def validate_and_normalize_url(url: str) -> tuple[str, str]:
 @app.post("/endpoints", response_model=EndpointResponse)
 async def create_new_endpoint(
     request: EndpointRequest,
+    user_id: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
-    """Create a new endpoint for scanning"""
+    """Create a new endpoint for scanning - requires user_id"""
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+    
     try:
         # Validate and normalize URL
         normalized_url, endpoint_type = validate_and_normalize_url(request.url)
-        
-        # Get user ID (for now use a default, in production get from auth)
-        # In a real app, get this from the authenticated user
-        user_id = "default-user"  # TODO: Get from auth session
         
         endpoint_data = {
             "userId": user_id,
@@ -988,13 +1052,23 @@ async def create_new_endpoint(
 
 @app.get("/endpoints", response_model=List[EndpointResponse])
 async def list_endpoints(
+    user_id: Optional[str] = None,
+    user_role: Optional[str] = None,
     include_inactive: bool = False,
     db: Session = Depends(get_db)
 ):
-    """List all endpoints for the current user"""
-    user_id = "default-user"  # TODO: Get from auth session
+    """List all endpoints - SUPER_ADMIN sees all, others see only their own"""
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
     
-    endpoints = get_endpoints_by_user(db, user_id, active_only=not include_inactive)
+    # SUPER_ADMIN can see all endpoints
+    if user_role == 'SUPER_ADMIN':
+        query = db.query(Endpoint)
+        if not include_inactive:
+            query = query.filter(Endpoint.isActive == True)
+        endpoints = query.order_by(Endpoint.name).all()
+    else:
+        endpoints = get_endpoints_by_user(db, user_id, active_only=not include_inactive)
     
     return [
         EndpointResponse(
@@ -1015,11 +1089,15 @@ async def list_endpoints(
 
 
 @app.get("/endpoints/{endpoint_id}", response_model=EndpointResponse)
-async def get_endpoint(endpoint_id: str, db: Session = Depends(get_db)):
-    """Get endpoint by ID"""
+async def get_endpoint(endpoint_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
+    """Get endpoint by ID - optionally filter by user_id for authorization"""
     endpoint = get_endpoint_by_id(db, endpoint_id)
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
+    
+    # Authorization check: if user_id provided, verify endpoint ownership
+    if user_id and endpoint.userId != user_id:
+        raise HTTPException(status_code=403, detail="Access denied - you can only view your own endpoints")
     
     return EndpointResponse(
         id=endpoint.id,
@@ -1040,12 +1118,17 @@ async def get_endpoint(endpoint_id: str, db: Session = Depends(get_db)):
 async def update_existing_endpoint(
     endpoint_id: str,
     request: EndpointRequest,
+    user_id: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
-    """Update an existing endpoint"""
+    """Update an existing endpoint - optionally filter by user_id for authorization"""
     endpoint = get_endpoint_by_id(db, endpoint_id)
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
+    
+    # Authorization check: if user_id provided, verify endpoint ownership
+    if user_id and endpoint.userId != user_id:
+        raise HTTPException(status_code=403, detail="Access denied - you can only update your own endpoints")
     
     try:
         normalized_url, endpoint_type = validate_and_normalize_url(request.url)
@@ -1079,8 +1162,16 @@ async def update_existing_endpoint(
 
 
 @app.delete("/endpoints/{endpoint_id}")
-async def delete_existing_endpoint(endpoint_id: str, db: Session = Depends(get_db)):
-    """Delete (deactivate) an endpoint"""
+async def delete_existing_endpoint(endpoint_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
+    """Delete (deactivate) an endpoint - optionally filter by user_id for authorization"""
+    endpoint = get_endpoint_by_id(db, endpoint_id)
+    if not endpoint:
+        raise HTTPException(status_code=404, detail="Endpoint not found")
+    
+    # Authorization check: if user_id provided, verify endpoint ownership
+    if user_id and endpoint.userId != user_id:
+        raise HTTPException(status_code=403, detail="Access denied - you can only delete your own endpoints")
+    
     success = delete_endpoint(db, endpoint_id)
     if not success:
         raise HTTPException(status_code=404, detail="Endpoint not found")
@@ -1089,13 +1180,17 @@ async def delete_existing_endpoint(endpoint_id: str, db: Session = Depends(get_d
 
 
 @app.post("/endpoints/{endpoint_id}/test")
-async def test_endpoint_connectivity(endpoint_id: str, db: Session = Depends(get_db)):
-    """Test if an endpoint is reachable"""
+async def test_endpoint_connectivity(endpoint_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
+    """Test if an endpoint is reachable - optionally filter by user_id for authorization"""
     import httpx
     
     endpoint = get_endpoint_by_id(db, endpoint_id)
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
+    
+    # Authorization check: if user_id provided, verify endpoint ownership
+    if user_id and endpoint.userId != user_id:
+        raise HTTPException(status_code=403, detail="Access denied - you can only test your own endpoints")
     
     try:
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
@@ -1118,15 +1213,20 @@ async def test_endpoint_connectivity(endpoint_id: str, db: Session = Depends(get
 @app.post("/scans/schedule", response_model=ScheduledScanResponse)
 async def schedule_new_scan(
     request: ScheduledScanRequest,
+    user_id: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
-    """Schedule a scan for a specific time using Celery ETA"""
-    # Validate endpoint exists
+    """Schedule a scan for a specific time using Celery ETA - requires user_id"""
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+    
+    # Validate endpoint exists and belongs to user
     endpoint = get_endpoint_by_id(db, request.endpointId)
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
     
-    user_id = "default-user"  # TODO: Get from auth session
+    if endpoint.userId != user_id:
+        raise HTTPException(status_code=403, detail="Access denied - you can only schedule scans for your own endpoints")
     
     # Make sure scheduledAt is timezone-aware
     scheduled_at = request.scheduledAt
@@ -1202,11 +1302,13 @@ async def schedule_new_scan(
 
 @app.get("/scans/scheduled", response_model=List[ScheduledScanResponse])
 async def list_scheduled_scans(
+    user_id: Optional[str] = None,
     include_completed: bool = False,
     db: Session = Depends(get_db)
 ):
-    """List all scheduled scans for the current user"""
-    user_id = "default-user"  # TODO: Get from auth session
+    """List all scheduled scans for the current user - requires user_id"""
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
     
     scheduled_scans = get_scheduled_scans_by_user(db, user_id, include_completed)
     
@@ -1232,12 +1334,17 @@ async def list_scheduled_scans(
 @app.delete("/scans/scheduled/{scheduled_id}")
 async def cancel_scheduled_scan_endpoint(
     scheduled_id: str,
+    user_id: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
-    """Cancel a scheduled scan"""
+    """Cancel a scheduled scan - optionally filter by user_id for authorization"""
     scheduled = get_scheduled_scan_by_id(db, scheduled_id)
     if not scheduled:
         raise HTTPException(status_code=404, detail="Scheduled scan not found")
+    
+    # Authorization check: if user_id provided, verify ownership
+    if user_id and scheduled.userId != user_id:
+        raise HTTPException(status_code=403, detail="Access denied - you can only cancel your own scheduled scans")
     
     if scheduled.status not in [ScheduledScanStatus.PENDING.value, ScheduledScanStatus.QUEUED.value]:
         raise HTTPException(
@@ -1253,6 +1360,75 @@ async def cancel_scheduled_scan_endpoint(
     cancel_scheduled_scan(db, scheduled_id)
     
     return {"message": "Scheduled scan cancelled", "id": scheduled_id}
+
+# ============================================================================
+# USER SETTINGS / API KEYS
+# ============================================================================
+
+class ApiKeysResponse(BaseModel):
+    openaiApiKey: Optional[str] = None
+    anthropicApiKey: Optional[str] = None
+    googleApiKey: Optional[str] = None
+
+class ApiKeysUpdateRequest(BaseModel):
+    openaiApiKey: Optional[str] = None
+    anthropicApiKey: Optional[str] = None
+    googleApiKey: Optional[str] = None
+
+@app.get("/users/{user_id}/api-keys", response_model=ApiKeysResponse)
+async def get_user_api_keys(
+    user_id: str,
+    requesting_user_id: Optional[str] = None,
+    requesting_user_role: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    """Get API keys for a user - users can only view their own keys"""
+    # Get target user
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Verify user is accessing their own keys
+    if requesting_user_id != user_id:
+        raise HTTPException(status_code=403, detail="You can only view your own API keys")
+    
+    # Decrypt and return API keys
+    return ApiKeysResponse(
+        openaiApiKey=decrypt_api_key(user.openaiApiKey),
+        anthropicApiKey=decrypt_api_key(user.anthropicApiKey),
+        googleApiKey=decrypt_api_key(user.googleApiKey)
+    )
+
+@app.put("/users/{user_id}/api-keys")
+async def update_user_api_keys(
+    user_id: str,
+    request: ApiKeysUpdateRequest,
+    requesting_user_id: Optional[str] = None,
+    requesting_user_role: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    """Update API keys for a user - users can only modify their own keys"""
+    # Get target user
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Verify user is modifying their own keys
+    if requesting_user_id != user_id:
+        raise HTTPException(status_code=403, detail="You can only modify your own API keys")
+    
+    # Encrypt and update keys (only if provided)
+    if request.openaiApiKey is not None:
+        user.openaiApiKey = encrypt_api_key(request.openaiApiKey) if request.openaiApiKey else None
+    if request.anthropicApiKey is not None:
+        user.anthropicApiKey = encrypt_api_key(request.anthropicApiKey) if request.anthropicApiKey else None
+    if request.googleApiKey is not None:
+        user.googleApiKey = encrypt_api_key(request.googleApiKey) if request.googleApiKey else None
+    
+    user.updatedAt = datetime.utcnow()
+    db.commit()
+    
+    return {"message": "API keys updated successfully", "user_id": user_id}
 
 # ============================================================================
 # MAIN

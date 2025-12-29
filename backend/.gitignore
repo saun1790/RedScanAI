@@ -1,65 +1,9 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-
-# Virtual Environment
-venv/
-ENV/
-env/
-.venv
-
-# IDEs
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-.DS_Store
-
-# Logs
-logs/*.log
 *.log
-
-# Database
 *.db
-*.sqlite
-*.sqlite3
-
-# Environment variables
-.env
-.env.local
-
-# Scan results (optional - uncomment if you don't want to commit scan results)
-# scans/
-
-# Celery
-celerybeat-schedule
-celerybeat.pid
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Temporary files
-*.tmp
-*.temp
-*.bak
 nohup.out
+celerybeat-schedule*
+__pycache__/
+*.pyc
+*.pyo
+venv/
+.DS_Store

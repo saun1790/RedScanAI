@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # OPT - OpenPenTest - Tool Installation Script
-# Compatible with macOS, Ubuntu, Debian, and Kali Linux
+# Compatible with macOS, Ubuntu, Debian, Rocky Linux, and Kali Linux
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -12,7 +12,7 @@ NC='\033[0m' # No Color
 
 echo -e "${CYAN}${BOLD}╔═══════════════════════════════════════════════════════════════════╗${NC}"
 echo -e "${CYAN}${BOLD}║         OPT - OPENPENTEST - TOOL INSTALLATION SCRIPT             ║${NC}"
-echo -e "${CYAN}${BOLD}║             macOS | Ubuntu | Debian | Kali Linux                  ║${NC}"
+echo -e "${CYAN}${BOLD}║       macOS | Ubuntu | Debian | Rocky Linux | Kali Linux          ║${NC}"
 echo -e "${CYAN}${BOLD}╚═══════════════════════════════════════════════════════════════════╝${NC}"
 echo ""
 
@@ -21,29 +21,50 @@ detect_os() {
     if [[ "$OSTYPE" == "darwin"* ]]; then
         OS="macos"
         OS_NAME="macOS"
+        PKG_MGR="brew"
     elif [ -f /etc/os-release ]; then
         . /etc/os-release
         case $ID in
             kali)
                 OS="kali"
                 OS_NAME="Kali Linux"
+                PKG_MGR="apt"
                 ;;
             ubuntu)
                 OS="ubuntu"
                 OS_NAME="Ubuntu"
+                PKG_MGR="apt"
                 ;;
             debian)
                 OS="debian"
                 OS_NAME="Debian"
+                PKG_MGR="apt"
+                ;;
+            rocky)
+                OS="rocky"
+                OS_NAME="Rocky Linux"
+                PKG_MGR="dnf"
+                ;;
+            rhel)
+                OS="rhel"
+                OS_NAME="Red Hat Enterprise Linux"
+                PKG_MGR="dnf"
+                ;;
+            centos)
+                OS="centos"
+                OS_NAME="CentOS"
+                PKG_MGR="dnf"
                 ;;
             *)
                 OS="linux"
                 OS_NAME="Linux ($ID)"
+                PKG_MGR="unknown"
                 ;;
         esac
     else
         OS="unknown"
         OS_NAME="Unknown"
+        PKG_MGR="unknown"
     fi
 }
 
@@ -64,11 +85,19 @@ if [ "$OS" = "macos" ]; then
 fi
 
 # Check for sudo on Linux
-if [[ "$OS" =~ ^(kali|ubuntu|debian|linux)$ ]]; then
+if [[ "$PKG_MGR" =~ ^(apt|dnf)$ ]]; then
     if ! command -v sudo >/dev/null 2>&1; then
         echo -e "${RED}[✗] sudo not found! Please install sudo or run as root${NC}"
         exit 1
     fi
+fi
+
+# Install EPEL repository for Rocky/RHEL/CentOS
+if [[ "$PKG_MGR" == "dnf" ]]; then
+    echo -e "${YELLOW}[*] Enabling EPEL repository...${NC}"
+    sudo dnf install -y epel-release >/dev/null 2>&1
+    echo -e "${GREEN}[✓] EPEL enabled${NC}"
+    echo ""
 fi
 
 # Function to check if command exists
@@ -80,7 +109,8 @@ command_exists() {
 install_package() {
     local package=$1
     local apt_cmd=$2
-    local brew_cmd=$3
+    local dnf_cmd=$3
+    local brew_cmd=$4
 
     if command_exists "$package"; then
         echo -e "${GREEN}[✓] $package${NC} - already installed"
@@ -89,14 +119,21 @@ install_package() {
 
     echo -e "${YELLOW}[*] Installing $package...${NC}"
 
-    if [ "$OS" = "macos" ]; then
+    if [ "$PKG_MGR" = "brew" ]; then
         if [ -n "$brew_cmd" ]; then
             eval "$brew_cmd" 2>&1 | grep -v "Warning:" || true
         else
             brew install "$package" 2>&1 | grep -v "Warning:" || true
         fi
+    elif [ "$PKG_MGR" = "dnf" ]; then
+        # Rocky Linux / RHEL / CentOS
+        if [ -n "$dnf_cmd" ]; then
+            eval "$dnf_cmd" >/dev/null 2>&1 || true
+        else
+            sudo dnf install -y "$package" >/dev/null 2>&1 || true
+        fi
     else
-        # Linux (Ubuntu, Debian, Kali)
+        # Debian-based (Ubuntu, Debian, Kali)
         if [ -n "$apt_cmd" ]; then
             eval "$apt_cmd" >/dev/null 2>&1 || true
         else
@@ -115,9 +152,12 @@ install_package() {
 
 # Update package lists
 echo -e "${CYAN}[*] Updating package manager...${NC}"
-if [ "$OS" = "macos" ]; then
+if [ "$PKG_MGR" = "brew" ]; then
     brew update >/dev/null 2>&1
     echo -e "${GREEN}[✓] Homebrew updated${NC}"
+elif [ "$PKG_MGR" = "dnf" ]; then
+    sudo dnf check-update -q >/dev/null 2>&1 || true
+    echo -e "${GREEN}[✓] DNF updated${NC}"
 else
     sudo apt update -qq
     echo -e "${GREEN}[✓] APT updated${NC}"
@@ -131,27 +171,32 @@ echo -e "${CYAN}╚════════════════════�
 echo ""
 
 # Nmap
-install_package "nmap" "sudo apt install -y nmap" "brew install nmap"
+install_package "nmap" "sudo apt install -y nmap" "sudo dnf install -y nmap" "brew install nmap"
 
 # Nikto
-install_package "nikto" "sudo apt install -y nikto" "brew install nikto"
+install_package "nikto" "sudo apt install -y nikto" "sudo dnf install -y nikto" "brew install nikto"
 
 # SQLMap
-install_package "sqlmap" "sudo apt install -y sqlmap" "brew install sqlmap"
+install_package "sqlmap" "sudo apt install -y sqlmap" "sudo dnf install -y sqlmap" "brew install sqlmap"
 
 # Gobuster
-install_package "gobuster" "sudo apt install -y gobuster" "brew install gobuster"
+install_package "gobuster" "sudo apt install -y gobuster" "sudo dnf install -y gobuster" "brew install gobuster"
 
 # WPScan (Ruby-based, different install methods)
 if ! command_exists "wpscan"; then
     echo -e "${YELLOW}[*] Installing wpscan...${NC}"
-    if [ "$OS" = "macos" ]; then
+    if [ "$PKG_MGR" = "brew" ]; then
         brew install wpscan 2>&1 | grep -v "Warning:" || {
             echo -e "${YELLOW}[*] Trying gem install...${NC}"
             gem install wpscan 2>/dev/null || echo -e "${RED}[✗] wpscan - installation failed${NC}"
         }
     else
-        sudo apt install -y ruby ruby-dev >/dev/null 2>&1
+        # Install Ruby first
+        if [ "$PKG_MGR" = "dnf" ]; then
+            sudo dnf install -y ruby ruby-devel >/dev/null 2>&1
+        else
+            sudo apt install -y ruby ruby-dev >/dev/null 2>&1
+        fi
         sudo gem install wpscan 2>/dev/null || echo -e "${RED}[✗] wpscan - installation failed${NC}"
     fi
     if command_exists "wpscan"; then
@@ -159,13 +204,15 @@ if ! command_exists "wpscan"; then
     fi
 fi
 
-# WhatWeb (GitHub-based on macOS, apt on Linux)
+# WhatWeb (GitHub-based on macOS, package on Linux)
 if ! command_exists "whatweb"; then
     echo -e "${YELLOW}[*] Installing whatweb...${NC}"
-    if [ "$OS" = "macos" ]; then
+    if [ "$PKG_MGR" = "brew" ]; then
         brew install whatweb 2>&1 | grep -v "Warning:" || {
             echo -e "${YELLOW}[!] whatweb not available in Homebrew${NC}"
         }
+    elif [ "$PKG_MGR" = "dnf" ]; then
+        sudo dnf install -y whatweb >/dev/null 2>&1
     else
         sudo apt install -y whatweb >/dev/null 2>&1
     fi
@@ -180,8 +227,10 @@ fi
 if ! command_exists "wafw00f"; then
     echo -e "${YELLOW}[*] Installing wafw00f...${NC}"
     pip3 install wafw00f >/dev/null 2>&1 || {
-        if [ "$OS" != "macos" ]; then
-            sudo apt install -y wafw00f >/dev/null 2>&1
+        if [ "$PKG_MGR" = "dnf" ]; then
+            sudo dnf install -y wafw00f >/dev/null 2>&1 || true
+        elif [ "$PKG_MGR" = "apt" ]; then
+            sudo apt install -y wafw00f >/dev/null 2>&1 || true
         fi
     }
     if command_exists "wafw00f"; then
@@ -195,8 +244,10 @@ fi
 if ! command_exists "wapiti"; then
     echo -e "${YELLOW}[*] Installing wapiti...${NC}"
     pip3 install wapiti3 >/dev/null 2>&1 || {
-        if [ "$OS" != "macos" ]; then
-            sudo apt install -y wapiti >/dev/null 2>&1
+        if [ "$PKG_MGR" = "dnf" ]; then
+            sudo dnf install -y wapiti >/dev/null 2>&1 || true
+        elif [ "$PKG_MGR" = "apt" ]; then
+            sudo apt install -y wapiti >/dev/null 2>&1 || true
         fi
     }
     if command_exists "wapiti"; then
@@ -210,8 +261,10 @@ fi
 if ! command_exists "commix"; then
     echo -e "${YELLOW}[*] Installing commix...${NC}"
     pip3 install commix >/dev/null 2>&1 || {
-        if [ "$OS" != "macos" ]; then
-            sudo apt install -y commix >/dev/null 2>&1
+        if [ "$PKG_MGR" = "dnf" ]; then
+            sudo dnf install -y commix >/dev/null 2>&1 || true
+        elif [ "$PKG_MGR" = "apt" ]; then
+            sudo apt install -y commix >/dev/null 2>&1 || true
         fi
     }
     if command_exists "commix"; then
@@ -222,8 +275,8 @@ if ! command_exists "commix"; then
 fi
 
 # Dirb (Linux only, use Gobuster on macOS)
-if [ "$OS" != "macos" ]; then
-    install_package "dirb" "sudo apt install -y dirb" ""
+if [ "$PKG_MGR" != "brew" ]; then
+    install_package "dirb" "sudo apt install -y dirb" "sudo dnf install -y dirb" ""
 else
     echo -e "${YELLOW}[!] dirb${NC} - not available on macOS (use gobuster instead)"
 fi
@@ -237,8 +290,16 @@ echo ""
 # FFUF
 if ! command_exists "ffuf"; then
     echo -e "${YELLOW}[*] Installing ffuf...${NC}"
-    if [ "$OS" = "macos" ]; then
+    if [ "$PKG_MGR" = "brew" ]; then
         brew install ffuf 2>&1 | grep -v "Warning:"
+    elif [ "$PKG_MGR" = "dnf" ]; then
+        sudo dnf install -y ffuf >/dev/null 2>&1 || {
+            echo -e "${YELLOW}[*] Downloading ffuf binary...${NC}"
+            wget -q https://github.com/ffuf/ffuf/releases/latest/download/ffuf_2.1.0_linux_amd64.tar.gz
+            tar -xzf ffuf_2.1.0_linux_amd64.tar.gz
+            sudo mv ffuf /usr/local/bin/
+            rm ffuf_2.1.0_linux_amd64.tar.gz
+        }
     else
         sudo apt install -y ffuf >/dev/null 2>&1 || {
             echo -e "${YELLOW}[*] Downloading ffuf binary...${NC}"
@@ -258,20 +319,30 @@ fi
 # Subfinder (Go-based)
 if ! command_exists "subfinder"; then
     echo -e "${YELLOW}[*] Installing subfinder...${NC}"
-    if [ "$OS" = "macos" ]; then
+    if [ "$PKG_MGR" = "brew" ]; then
         brew install subfinder 2>&1 | grep -v "Warning:"
     else
-        # Try apt first
-        sudo apt install -y subfinder >/dev/null 2>&1 || {
-            # Try Go install if available
-            if command_exists "go"; then
-                GO111MODULE=on go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest 2>/dev/null
-                # Add Go bin to PATH if needed
-                export PATH="$PATH:$HOME/go/bin"
-            else
-                echo -e "${YELLOW}[!] Go not installed, skipping subfinder${NC}"
-            fi
-        }
+        # Try package manager first
+        if [ "$PKG_MGR" = "dnf" ]; then
+            sudo dnf install -y subfinder >/dev/null 2>&1 || {
+                # Try Go install if available
+                if command_exists "go"; then
+                    GO111MODULE=on go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest 2>/dev/null
+                    export PATH="$PATH:$HOME/go/bin"
+                else
+                    echo -e "${YELLOW}[!] Go not installed, skipping subfinder${NC}"
+                fi
+            }
+        else
+            sudo apt install -y subfinder >/dev/null 2>&1 || {
+                if command_exists "go"; then
+                    GO111MODULE=on go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest 2>/dev/null
+                    export PATH="$PATH:$HOME/go/bin"
+                else
+                    echo -e "${YELLOW}[!] Go not installed, skipping subfinder${NC}"
+                fi
+            }
+        fi
     fi
     if command_exists "subfinder"; then
         echo -e "${GREEN}[✓] subfinder${NC} - installed successfully"
@@ -283,19 +354,29 @@ fi
 # Httpx (Go-based)
 if ! command_exists "httpx"; then
     echo -e "${YELLOW}[*] Installing httpx...${NC}"
-    if [ "$OS" = "macos" ]; then
+    if [ "$PKG_MGR" = "brew" ]; then
         brew install httpx 2>&1 | grep -v "Warning:"
     else
-        # Try apt first
-        sudo apt install -y httpx >/dev/null 2>&1 || {
-            # Try Go install if available
-            if command_exists "go"; then
-                GO111MODULE=on go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest 2>/dev/null
-                export PATH="$PATH:$HOME/go/bin"
-            else
-                echo -e "${YELLOW}[!] Go not installed, skipping httpx${NC}"
-            fi
-        }
+        # Try package manager first
+        if [ "$PKG_MGR" = "dnf" ]; then
+            sudo dnf install -y httpx >/dev/null 2>&1 || {
+                if command_exists "go"; then
+                    GO111MODULE=on go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest 2>/dev/null
+                    export PATH="$PATH:$HOME/go/bin"
+                else
+                    echo -e "${YELLOW}[!] Go not installed, skipping httpx${NC}"
+                fi
+            }
+        else
+            sudo apt install -y httpx >/dev/null 2>&1 || {
+                if command_exists "go"; then
+                    GO111MODULE=on go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest 2>/dev/null
+                    export PATH="$PATH:$HOME/go/bin"
+                else
+                    echo -e "${YELLOW}[!] Go not installed, skipping httpx${NC}"
+                fi
+            }
+        fi
     fi
     if command_exists "httpx"; then
         echo -e "${GREEN}[✓] httpx${NC} - installed successfully"
@@ -307,19 +388,29 @@ fi
 # Nuclei (Go-based)
 if ! command_exists "nuclei"; then
     echo -e "${YELLOW}[*] Installing nuclei...${NC}"
-    if [ "$OS" = "macos" ]; then
+    if [ "$PKG_MGR" = "brew" ]; then
         brew install nuclei 2>&1 | grep -v "Warning:"
     else
-        # Try apt first
-        sudo apt install -y nuclei >/dev/null 2>&1 || {
-            # Try Go install if available
-            if command_exists "go"; then
-                GO111MODULE=on go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest 2>/dev/null
-                export PATH="$PATH:$HOME/go/bin"
-            else
-                echo -e "${YELLOW}[!] Go not installed, skipping nuclei${NC}"
-            fi
-        }
+        # Try package manager first
+        if [ "$PKG_MGR" = "dnf" ]; then
+            sudo dnf install -y nuclei >/dev/null 2>&1 || {
+                if command_exists "go"; then
+                    GO111MODULE=on go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest 2>/dev/null
+                    export PATH="$PATH:$HOME/go/bin"
+                else
+                    echo -e "${YELLOW}[!] Go not installed, skipping nuclei${NC}"
+                fi
+            }
+        else
+            sudo apt install -y nuclei >/dev/null 2>&1 || {
+                if command_exists "go"; then
+                    GO111MODULE=on go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest 2>/dev/null
+                    export PATH="$PATH:$HOME/go/bin"
+                else
+                    echo -e "${YELLOW}[!] Go not installed, skipping nuclei${NC}"
+                fi
+            }
+        fi
     fi
     if command_exists "nuclei"; then
         echo -e "${GREEN}[✓] nuclei${NC} - installed successfully"
@@ -328,14 +419,14 @@ if ! command_exists "nuclei"; then
     fi
 fi
 
-# TestSSL.sh (Shell script - works on both)
+# TestSSL.sh (Shell script - works on all platforms)
 if ! command_exists "testssl.sh"; then
     echo -e "${YELLOW}[*] Installing testssl.sh...${NC}"
     git clone --depth 1 https://github.com/drwetter/testssl.sh.git /tmp/testssl 2>/dev/null || {
         echo -e "${RED}[✗] testssl.sh${NC} - git clone failed"
     }
     if [ -d "/tmp/testssl" ]; then
-        if [ "$OS" = "macos" ]; then
+        if [ "$PKG_MGR" = "brew" ]; then
             sudo cp /tmp/testssl/testssl.sh /usr/local/bin/ 2>/dev/null || cp /tmp/testssl/testssl.sh ~/bin/
             sudo chmod +x /usr/local/bin/testssl.sh 2>/dev/null || chmod +x ~/bin/testssl.sh
         else
@@ -463,15 +554,21 @@ fi
 echo ""
 echo -e "${CYAN}${BOLD}🚀 Quick Start:${NC}"
 echo ""
-echo -e "  ${GREEN}1.${NC} Run quick audit menu:  ${BOLD}./quick_audit.sh${NC}"
-echo -e "  ${GREEN}2.${NC} Run full auditor:      ${BOLD}python3 owasp_auditor.py${NC}"
-echo -e "  ${GREEN}3.${NC} Check documentation:   ${BOLD}cat QUICKSTART.md${NC}"
+echo -e "  ${GREEN}1.${NC} Configure environment:  ${BOLD}cp .env.example .env${NC}"
+echo -e "  ${GREEN}2.${NC} Install Python deps:    ${BOLD}cd backend && pip install -r requirements.txt${NC}"
+echo -e "  ${GREEN}3.${NC} Start services:         ${BOLD}./scripts/run_services.sh${NC}"
+echo -e "  ${GREEN}4.${NC} Check documentation:   ${BOLD}cat README.md${NC}"
 echo ""
 
-if [ "$OS" = "macos" ]; then
+if [ "$PKG_MGR" = "brew" ]; then
     echo -e "${YELLOW}${BOLD}macOS Notes:${NC}"
     echo -e "  • dirb not available - use ${BOLD}gobuster${NC} instead"
     echo -e "  • Add Homebrew to PATH: ${CYAN}export PATH=\"/opt/homebrew/bin:\$PATH\"${NC}"
+    echo ""
+elif [ "$PKG_MGR" = "dnf" ]; then
+    echo -e "${YELLOW}${BOLD}Rocky Linux Notes:${NC}"
+    echo -e "  • Some tools may require EPEL repository (already enabled)"
+    echo -e "  • Install Go for advanced tools: ${CYAN}sudo dnf install -y golang${NC}"
     echo ""
 fi
 

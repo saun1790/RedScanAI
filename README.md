@@ -1,7 +1,5 @@
 # OPT - OpenPenTest v4.0
 
-<div align="center">
-
 ```
 ╔═══════════════════════════════════════════════════════════════════╗
 ║           OPT - OPENPENTEST v4.0                                 ║
@@ -10,689 +8,237 @@
 ╚═══════════════════════════════════════════════════════════════════╝
 ```
 
-**Complete security auditing platform with AI-powered analysis**
-
-[![Docker](https://img.shields.io/badge/Docker-Ready-blue?logo=docker)](https://www.docker.com/)
-[![Python](https://img.shields.io/badge/Python-3.11+-green?logo=python)](https://www.python.org/)
-[![Next.js](https://img.shields.io/badge/Next.js-14-black?logo=next.js)](https://nextjs.org/)
-[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-
-[Features](#-features) • [Quick Start](#-quick-start) • [AI Integration](#-ai-integration) • [Documentation](#-documentation) • [API](#-api-usage)
-
-</div>
+**Complete security auditing platform with AI-powered vulnerability analysis**
 
 ---
 
-## 🚀 Features
+## 🚀 Quick Start
 
-### Core Capabilities
-
-- ✅ **11 Scan Phases** - Complete OWASP Top 10 2021 coverage
-- ✅ **15+ Security Tools** - Integrated industry-standard tools
-- ✅ **9,000+ Nuclei Templates** - Latest CVE and vulnerability detection
-- ✅ **AI-Powered Analysis** - Claude, GPT-4, or Gemini integration
-- ✅ **Modern Web Interface** - Full-featured Next.js 14 frontend with authentication
-- ✅ **REST API** - FastAPI backend with Swagger documentation
-- ✅ **Docker Deployment** - One-command deployment with docker-compose
-- ✅ **Vulnerability Grouping** - Smart deduplication (89 → 11 vulnerabilities)
-- ✅ **Advanced Search & Filters** - Find scans instantly by URL, tags, or status
-- ✅ **Real-time Notifications** - Modern toast system (no more popups!)
-- ✅ **Professional PDF Reports** - Consolidated & individual scan reports
-- ✅ **Scan History** - Track and compare multiple scans
-- ✅ **Export Reports** - PDF, JSON formats with detailed analytics
-
-### Integrated Security Tools
-
-| Category | Tools |
-|----------|-------|
-| **Network Scanning** | nmap, subfinder, httpx |
-| **Web Scanning** | nikto, wapiti, whatweb, wafw00f |
-| **Vulnerability Detection** | Nuclei (9,000+ templates), OWASP ZAP |
-| **Injection Testing** | sqlmap, commix |
-| **Directory Discovery** | dirb, gobuster, ffuf |
-| **CMS Detection** | wpscan |
-| **SSL/TLS Testing** | testssl.sh, sslyze |
-| **WAF Evasion** | Custom bypass techniques |
-| **AI Analysis** | OpenAI, Anthropic Claude, Google Gemini |
-
----
-
-## 📋 Quick Start
-
-### Option 1: Docker Deployment (Recommended) ⚡
-
-```bash
-# 1. Navigate to project directory
-cd /Users/saloaun/vulnerabilidades
-
-# 2. Configure environment (important!)
-cp .env.example .env
-nano .env  # Edit API keys and secrets
-
-# 3. Deploy with one command
-./docker-deploy.sh
-
-# 4. Access the application
-# Backend API: http://localhost:8000
-# API Docs: http://localhost:8000/docs
-# Frontend: http://localhost:3000 (coming soon)
-```
-
-### Option 2: Python Standalone
-
-```bash
-# Install dependencies
-pip install -r requirements.txt
-
-# Run a scan
-python3 owasp_auditor.py https://example.com
-
-# Or use the API server
-python3 api_server.py
-```
-
----
-
-## 🎨 Frontend Features
-
-### Dashboard & User Experience
-
-- **🔍 Smart Search** - Search scans by URL, tags, or any text
-- **📊 Real-time Statistics** - Live scan counts, vulnerability metrics, and trends
-- **🎯 Advanced Filters** - Filter by status (Running, Completed, Failed, Cancelled)
-- **📱 Responsive Design** - Works perfectly on desktop, tablet, and mobile
-- **🌙 Dark Mode Ready** - Beautiful light and dark themes
-- **🔔 Modern Notifications** - Toast notifications instead of intrusive popups
-- **📄 Pagination** - Browse through scans 10 at a time or show all
-- **🏷️ Tagging System** - Organize scans with custom tags
-- **📁 Grouping** - Group scans by target domain or tags
-
-### Vulnerability Management
-
-- **🔗 Smart Grouping** - Automatically groups similar vulnerabilities
-  - Example: 56 "Exposed Backup File" instances → 1 grouped entry
-  - Shows all affected resources in expandable list
-  - Tracks which scanners found each issue
-- **📑 Detailed View** - Expand any vulnerability to see:
-  - Full description and impact analysis
-  - CVSS scores and CVE/CWE identifiers
-  - Step-by-step remediation recommendations
-  - Testing commands to verify the fix
-  - References and documentation links
-  - All affected URLs/files (for grouped vulnerabilities)
-- **🎨 Color-Coded Severity** - Visual indicators for Critical/High/Medium/Low/Info
-- **📊 Interactive Charts** - Pie charts and bar graphs for data visualization
-- **🔍 Advanced Pagination** - Navigate through large result sets easily
-  - 10 vulnerabilities per page by default
-  - "Show All" option available
-  - Maintains context when switching pages
-
-### Reports & Export
-
-- **📄 Individual PDF Reports** - Professional reports for each scan
-- **📚 Consolidated PDF Reports** - Summary reports across multiple scans
-  - Overall distribution graphs
-  - Vulnerability trends over time
-  - Top scanned targets with severity breakdown
-  - Time range filtering (7d, 30d, 90d, all time)
-- **📊 Executive Summaries** - High-level metrics for stakeholders
-- **🎯 Accurate Counts** - Real-time recalculation from actual vulnerabilities
-
-### Scan Management
-
-- **🚀 One-Click Launch** - Start scans with a single click
-- **⏸️ Scan Control** - Cancel running scans with confirmation
-- **🔄 Real-time Progress** - Live updates on scan status
-- **📋 Scan History** - Complete history with detailed metadata
-- **🗑️ Bulk Actions** - Clean up failed/cancelled scans in bulk
-- **🔐 Role-Based Access** - Admin panel for user management
-
----
-
-## 🏗️ Architecture
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                   OPT - OpenPenTest                         │
-├─────────────────────────────────────────────────────────────┤
-│                                                             │
-│  ┌──────────────┐         ┌──────────────┐                │
-│  │   Frontend   │◄────────┤   Backend    │                │
-│  │   Next.js    │         │   FastAPI    │                │
-│  │  (Coming Soon│         │   Python     │                │
-│  └──────────────┘         └──────┬───────┘                │
-│                                   │                         │
-│                          ┌────────▼────────┐               │
-│                          │  Security Tools │               │
-│                          ├─────────────────┤               │
-│                          │ • Nuclei        │               │
-│                          │ • nmap          │               │
-│                          │ • SQLMap        │               │
-│                          │ • OWASP ZAP     │               │
-│                          │ • nikto         │               │
-│                          │ • and 10+ more  │               │
-│                          └────────┬────────┘               │
-│                                   │                         │
-│                          ┌────────▼────────┐               │
-│                          │  AI Analysis    │               │
-│                          ├─────────────────┤               │
-│                          │ • OpenAI GPT-4  │               │
-│                          │ • Claude 3.5    │               │
-│                          │ • Gemini 1.5    │               │
-│                          └─────────────────┘               │
-│                                                             │
-└─────────────────────────────────────────────────────────────┘
-```
-
----
-
-## 📊 Scan Phases
-
-### Complete 11-Phase Security Audit
-
-| Phase | Name | Tools Used | Duration |
-|-------|------|------------|----------|
-| **0** | Intelligent Detection | Generic scanner, Wappalyzer | ~2 min |
-| **1** | Reconnaissance | nmap, subfinder, httpx | ~3 min |
-| **2** | Vulnerability Scanning | nikto, wapiti | ~5 min |
-| **3** | Injection Testing | sqlmap, commix | ~8 min |
-| **4** | Authentication Testing | Custom scripts | ~2 min |
-| **5** | Directory Enumeration | dirb, gobuster, ffuf | ~10 min |
-| **6** | CMS Detection | wpscan | ~5 min |
-| **7** | API Testing | Custom fuzzer | ~3 min |
-| **8** | Advanced Tools | ZAP, OpenVAS, WAF evasion, SQLMap | ~15 min |
-| **9** | Nuclei Scanning | Nuclei (9,000+ templates) | ~8 min |
-| **10** | AI Analysis | OpenAI/Claude/Gemini | ~2 min |
-
-**Total Duration**: ~60-90 minutes for complete scan
-
----
-
-## 🤖 AI Integration
-
-### Supported AI Providers
-
-#### 1. **Anthropic Claude** (Recommended)
-- Best for security analysis (as of 2025)
-- Larger context window
-- Detailed recommendations
-- Get API key: https://console.anthropic.com
-
-#### 2. **OpenAI GPT-4**
-- Excellent analysis quality
-- Fast response times
-- Good at technical explanations
-- Get API key: https://platform.openai.com
-
-#### 3. **Google Gemini**
-- Free tier available
-- Fast processing
-- Good technical accuracy
-- Get API key: https://aistudio.google.com
-
-### What AI Analysis Provides
-
-✅ **Intelligent Prioritization**
-- Vulnerability ranking by exploitability
-- CVSS score analysis
-- Business impact assessment
-
-✅ **Attack Path Analysis**
-- Identifies vulnerability chains
-- Maps exploitation sequences
-- Highlights critical paths
-
-✅ **OWASP Top 10 Categorization**
-- Automatic classification
-- Compliance mapping
-- Risk assessment
-
-✅ **Remediation Roadmap**
-- Prioritized fix timeline
-- Step-by-step instructions
-- Code examples
-
-### Configuring AI
-
-**Method 1: Environment Variables (.env)**
-```bash
-ANTHROPIC_API_KEY=sk-ant-...
-DEFAULT_AI_PROVIDER=anthropic
-AI_ANALYSIS_ENABLED=true
-```
-
-**Method 2: API Request**
-```bash
-curl -X POST http://localhost:8000/scans \
-  -d '{"target": "https://example.com", "use_ai": true, "ai_api_key": "sk-ant-..."}'
-```
-
-**Method 3: Frontend (Coming Soon)**
-- Settings → AI Configuration
-- Enter API key
-- Select provider
-- Enable AI analysis
-
----
-
-## 📖 Documentation
-
-- **[Docker Deployment Guide](DOCKER_DEPLOYMENT.md)** - Complete Docker setup
-- **[Docker Summary](DOCKER_SUMMARY.md)** - Quick Docker overview
-- **[Changelog v4.0](CHANGELOG_V4.0_AI_AND_NUCLEI.md)** - Latest features
-- **[Changelog v3.1](CHANGELOG_V3.1_ADVANCED_TOOLS.md)** - Advanced tools
-- **[Phase 0 & nmap Fixes](FIXES_PHASE0_NMAP.md)** - Performance improvements
-
----
-
-## 🎯 Use Cases
-
-### 1. Bug Bounty Hunting
-```bash
-python3 owasp_auditor.py https://target.com
-# Review AI_ANALYSIS_SUMMARY.txt for top priorities
-```
-
-### 2. Penetration Testing
-```bash
-./docker-deploy.sh
-# Use API to launch scans
-# Export professional reports
-```
-
-### 3. Security Audits
-```bash
-# Automated daily scans
-0 2 * * * cd /path/to/vulnerabilidades && python3 owasp_auditor.py https://app.com
-```
-
-### 4. Continuous Security (CI/CD)
-```bash
-# Integrate with Jenkins/GitLab CI
-curl -X POST http://localhost:8000/scans \
-  -d '{"target": "https://staging.app.com", "use_ai": true}'
-```
-
----
-
-## 🛠️ Installation
-
-### Requirements
-
-**System**:
-- Ubuntu 22.04 LTS / Debian 11+ / macOS
-- 4 GB RAM (8 GB recommended)
-- 20 GB disk space
-
-**Software**:
-- Node.js 20+
+### Prerequisites
 - Python 3.11+
+- Node.js 18+
 - MySQL 8.0+
-- Redis 6.0+
+- Redis
 
-### Step-by-Step Installation
+### Installation
 
 ```bash
-# 1. Install dependencies
-sudo apt update
-sudo apt install -y curl git mysql-server redis-server python3-pip
+# Clone repository
+git clone <repository-url>
+cd vulnerabilidades
 
-# Install Node.js 20
-curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-sudo apt install -y nodejs
+# Install security tools
+cd scripts && chmod +x install_tools.sh && ./install_tools.sh
 
-# Install security tools (nmap, nikto, sqlmap, etc.)
-sudo apt install -y nmap nikto sqlmap dirb gobuster wpscan whatweb wafw00f wapiti
-
-# Install Nuclei and other ProjectDiscovery tools
-sudo apt install -y golang-go
-go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
-go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
-go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest
-
-# Add Go binaries to PATH
-echo 'export PATH=$PATH:$HOME/go/bin' >> ~/.bashrc
-source ~/.bashrc
-
-# 2. Clone repository
-git clone https://github.com/saun1790/OpenPenTest.git
-cd OpenPenTest
-
-# 3. Install backend dependencies
-cd backend
+# Setup Backend
+cd ../backend
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 
-# 4. Install frontend dependencies
+# Configure database
+cp .env.example .env
+# Edit .env with your MySQL credentials and API keys
+
+# Setup Frontend
 cd ../frontend
 npm install
+cp .env.example .env.local
+# Edit .env.local with your configuration
 
-# 5. Start MySQL and Redis
-sudo systemctl start mysql redis-server
-sudo systemctl enable mysql redis-server
-
-# 6. Start the application
-cd ../backend
-source venv/bin/activate
-uvicorn api_server:app --host 0.0.0.0 --port 8000 &
-celery -A celery_app worker --loglevel=info &
-
-cd ../frontend
-npm run dev
+# Start all services
+cd ..
+./scripts/run_services.sh
 ```
-
-### 🧙‍♂️ First-Time Setup Wizard
-
-When you first access the application at `http://localhost:3000`, you'll be greeted by the **Setup Wizard** that will guide you through:
-
-1. **Database Configuration** - Connect to MySQL and create tables
-2. **Admin User Creation** - Set up your first administrator account
-3. **Security Keys** - Generate secure secret keys automatically
-4. **Tool Verification** - Check that all security tools are installed
-5. **Finish** - Complete setup and start scanning!
-
-**No manual database setup required** - the wizard handles everything!
-
-### Quick Start (Development)
-
-```bash
-# Backend
-cd backend
-source venv/bin/activate
-uvicorn api_server:app --reload --host 0.0.0.0 --port 8000
-
-# Celery Worker (new terminal)
-cd backend
-source venv/bin/activate
-celery -A celery_app worker --loglevel=info
-
-# Frontend (new terminal)
-cd frontend
-npm run dev
-```
-
-Access at: `http://localhost:3000`
-
----
-
-## 🔧 Configuration
 
 ### Environment Variables
 
+**Backend (.env):**
 ```bash
-# Database
-DB_USER=owaspauditor
-DB_PASSWORD=changeme123  # CHANGE THIS!
-
-# Security (CHANGE THESE!)
-SECRET_KEY=$(openssl rand -hex 32)
-NEXTAUTH_SECRET=$(openssl rand -hex 32)
-
-# AI API Keys (Optional - for AI features)
-OPENAI_API_KEY=sk-...
-ANTHROPIC_API_KEY=sk-ant-...
-GOOGLE_API_KEY=AIza...
-
-# Application
-MAX_CONCURRENT_SCANS=3
-AI_ANALYSIS_ENABLED=true
-DEFAULT_AI_PROVIDER=anthropic
+DATABASE_URL=mysql+pymysql://user:password@localhost:3306/openpentest
+REDIS_URL=redis://localhost:6379/0
+ENCRYPTION_KEY=<generate-with-fernet>
 ```
 
-See [.env.example](.env.example) for complete configuration options.
+**Frontend (.env.local):**
+```bash
+DATABASE_URL=mysql://user:password@localhost:3306/openpentest
+NEXTAUTH_URL=http://localhost:3000
+NEXTAUTH_SECRET=<random-secret>
+NEXT_PUBLIC_API_URL=http://localhost:8000
+```
 
 ---
 
-## 📡 API Usage
+## ✨ Features
 
-### Start a Scan
+### Security Testing
+- **11 Scan Phases** - Complete OWASP Top 10 2021 coverage
+- **15+ Security Tools** - nmap, nikto, nuclei, ZAP, sqlmap, wpscan, and more
+- **9,000+ Nuclei Templates** - Latest CVE and vulnerability detection
+- **Smart Deduplication** - Reduces 89 → 11 unique vulnerabilities
+- **Comprehensive Reports** - PDF exports with detailed findings
 
-```bash
-curl -X POST http://localhost:8000/scans \
-  -H "Content-Type: application/json" \
-  -d '{
-    "target": "https://example.com",
-    "use_ai": true,
-    "ai_provider": "anthropic",
-    "ai_api_key": "sk-ant-..."
-  }'
-```
+### AI Integration
+- **Multi-Provider Support** - OpenAI GPT-4, Anthropic Claude, Google Gemini
+- **Encrypted Storage** - API keys stored encrypted in database per user
+- **Intelligent Analysis** - Automatic vulnerability assessment and recommendations
+- **Context-Aware** - Analyzes vulnerabilities with target-specific context
 
-**Response**:
-```json
-{
-  "scan_id": "550e8400-e29b-41d4-a716-446655440000",
-  "status": "queued",
-  "target": "https://example.com",
-  "created_at": "2025-12-26T10:30:00Z",
-  "message": "Scan queued successfully"
-}
-```
+### User Management
+- **Role-Based Access** - SUPER_ADMIN, ADMIN, USER, VIEWER roles
+- **Multi-Tenancy** - Organization-based isolation
+- **Per-User API Keys** - Each user manages their own encrypted AI API keys
+- **Scan Isolation** - Users see only their scans (except SUPER_ADMIN)
 
-### Check Scan Status
+### Modern Interface
+- **Next.js 14** - React Server Components with App Router
+- **Real-time Updates** - Live scan progress and notifications
+- **Advanced Filters** - Search by URL, tags, status, date range
+- **Responsive Design** - Mobile-friendly with Tailwind CSS
+- **Dark Mode Ready** - Modern UI with shadcn/ui components
 
-```bash
-curl http://localhost:8000/scans/550e8400-e29b-41d4-a716-446655440000
-```
+---
 
-**Response**:
-```json
-{
-  "scan_id": "550e8400-e29b-41d4-a716-446655440000",
-  "status": "running",
-  "target": "https://example.com",
-  "current_phase": "phase_09_nuclei_scanning",
-  "progress": 90,
-  "total_vulnerabilities": 45
-}
-```
+## 🎯 Usage
 
-### Get Scan Results
+### Managing Services
 
 ```bash
-curl http://localhost:8000/scans/550e8400-e29b-41d4-a716-446655440000/results
+# Start all services (backend, frontend, celery workers, redis)
+./scripts/run_services.sh
+
+# Stop all services
+./scripts/stop_services.sh
 ```
 
-### Download Report
+**Services:**
+- Backend API: http://localhost:8000
+- Frontend: http://localhost:3000
+- API Docs: http://localhost:8000/docs
+- Flower (Celery Monitor): http://localhost:5555
 
+### Creating a Scan
+
+1. Navigate to http://localhost:3000
+2. Login with your credentials
+3. Go to "New Scan"
+4. Enter target URL
+5. Select AI provider (optional)
+6. Click "Start Scan"
+
+### Endpoints Management
+
+1. Go to "Endpoints" section
+2. Add your target endpoints (name + URL)
+3. Use "Scan Now" for quick testing
+4. Schedule recurring scans
+
+---
+
+## 🔐 Security Features
+
+### API Key Encryption
+- **Fernet Encryption** - Symmetric encryption for API keys
+- **Per-User Storage** - Each user has isolated encrypted keys
+- **Environment Key** - Master encryption key in environment variable
+- **No Plain Text** - Keys never stored in plain text
+
+### Access Control
+- **Role Hierarchy** - SUPER_ADMIN > ADMIN > USER > VIEWER
+- **Scan Isolation** - Users only access their own scans
+- **Endpoint Isolation** - Per-user endpoint management
+- **Report Access** - Role-based report visibility
+
+### Authentication
+- **NextAuth.js** - Secure session management
+- **bcrypt** - Password hashing
+- **JWT Tokens** - Stateless authentication
+- **CSRF Protection** - Built-in security
+
+---
+
+## 📊 Database Schema
+
+### Key Tables
+- **User** - Authentication, roles, encrypted API keys
+- **Scan** - Scan records with user isolation
+- **Endpoint** - Managed targets per user
+- **ScheduledScan** - Recurring scan configuration
+
+### Migrations
+Database migrations are in `/backend/migrations/`:
+- `001_add_api_keys_to_user.sql` - API key encryption support
+
+To apply manually:
 ```bash
-# JSON report
-curl -O http://localhost:8000/scans/550e8400-e29b-41d4-a716-446655440000/download/json
-
-# Text summary
-curl -O http://localhost:8000/scans/550e8400-e29b-41d4-a716-446655440000/download/summary
+mysql -u openpentest -p openpentest < migrations/001_add_api_keys_to_user.sql
 ```
+
+---
+
+## 🛠️ Development
+
+### Project Structure
+```
+vulnerabilidades/
+├── backend/              # FastAPI + Celery
+│   ├── api_server.py    # Main API server
+│   ├── celery_app.py    # Background workers
+│   ├── encryption.py    # API key encryption
+│   ├── database.py      # SQLAlchemy models
+│   ├── scanners/        # Security tool integrations
+│   └── migrations/      # Database migrations
+├── frontend/            # Next.js 14
+│   ├── app/            # App router pages
+│   ├── components/     # React components
+│   └── lib/            # Utilities
+├── scripts/            # Installation scripts
+├── run_services.sh     # Start all services
+└── stop_services.sh    # Stop all services
+```
+
+### Adding a New Scanner
+
+1. Create scanner in `/backend/scanners/`
+2. Implement scan logic
+3. Register in scan phases
+4. Update documentation
 
 ### API Documentation
 
-Interactive API docs available at:
-- **Swagger UI**: http://localhost:8000/docs
-- **ReDoc**: http://localhost:8000/redoc
+Interactive API docs available at: http://localhost:8000/docs
 
----
-
-## 📊 Example Output
-
-### AI Analysis Summary
-
-```
-══════════════════════════════════════════════════════════════════
-AI-POWERED VULNERABILITY ANALYSIS SUMMARY
-══════════════════════════════════════════════════════════════════
-
-Target: https://example.com
-Total Vulnerabilities: 65
-
-SEVERITY DISTRIBUTION
-──────────────────────────────────────────────────────────────────
-CRITICAL: 5
-HIGH: 18
-MEDIUM: 32
-LOW: 10
-
-TOP 10 PRIORITY VULNERABILITIES
-──────────────────────────────────────────────────────────────────
-
-#1: SQL Injection in login parameter
-  Severity: CRITICAL
-  Priority Score: 15
-  Description: Parameter "username" is vulnerable to SQL injection
-
-#2: CORS Misconfiguration allows credential theft
-  Severity: CRITICAL
-  Priority Score: 13
-  Description: CORS allows any origin with credentials
-
-#3: Missing X-Frame-Options header (Clickjacking)
-  Severity: HIGH
-  Priority Score: 10
-
-POTENTIAL ATTACK CHAINS
-──────────────────────────────────────────────────────────────────
-
-[CRITICAL] CORS Misconfiguration + XSS → Full Account Compromise
-  Combined CORS and XSS allows cross-origin account takeover
-
-[HIGH] Information Disclosure → Authentication Bypass
-  Exposed information could aid authentication attacks
-
-REMEDIATION ROADMAP
-──────────────────────────────────────────────────────────────────
-
-IMMEDIATE (0-7 days): 5 issues
-  - SQL Injection in login parameter
-  - CORS Misconfiguration allows credential theft
-  - RCE via file upload
-
-SHORT-TERM (1-4 weeks): 18 issues
-  - Missing security headers (X-Frame-Options, CSP)
-  - Weak session management
-
-MEDIUM-TERM (1-3 months): 32 issues
-LONG-TERM (3+ months): 10 issues
-```
-
----
-
-## ⚠️ Legal Disclaimer
-
-**IMPORTANT**: This tool is for **authorized security testing only**.
-
-- ✅ Use on systems you own or have **explicit written permission** to test
-- ❌ **DO NOT** use on systems without authorization
-- ❌ **DO NOT** use for malicious purposes
-- ⚖️ Unauthorized access to computer systems is **illegal** in most jurisdictions
-
-The developers assume **NO liability** for misuse of this software.
-
----
-
-## 🙏 Credits
-
-Built with open-source tools:
-
-- [Nuclei](https://github.com/projectdiscovery/nuclei) - ProjectDiscovery
-- [OWASP ZAP](https://www.zaproxy.org/) - OWASP Foundation
-- [SQLMap](https://sqlmap.org/) - sqlmap.org
-- [Next.js](https://nextjs.org/) - Vercel
-- [FastAPI](https://fastapi.tiangolo.com/) - Sebastián Ramírez
-- [Anthropic Claude](https://www.anthropic.com/) - Anthropic AI
-- And 20+ other amazing projects
-
----
-
-## 🗺️ Roadmap
-
-### v5.0 (Completed ✅)
-
-- [x] Docker deployment infrastructure
-- [x] FastAPI backend with REST API
-- [x] Complete Next.js 14 frontend with authentication
-- [x] User dashboard and scan history
-- [x] Real-time scan progress updates
-- [x] Advanced export formats (PDF reports)
-- [x] Vulnerability smart grouping and deduplication
-- [x] Modern notification system (toast/sonner)
-- [x] Advanced search and filtering
-- [x] Consolidated PDF reports with analytics
-- [x] Role-based access control (Admin panel)
-
-### v6.0 (Planned - AI Enhancement)
-
-**🤖 AI-Powered Features**:
-- [ ] **AI Scan Analysis** - Integrate AI to analyze scan results
-  - Claude/GPT-4 for intelligent vulnerability assessment
-  - Automated severity re-ranking based on context
-  - Business impact analysis
-  - Attack chain detection
-
-- [ ] **AI Vulnerability Testing** - Automated exploit verification
-  - Generate PoC (Proof of Concept) exploits for findings
-  - Test vulnerabilities automatically with AI
-  - Validate false positives using AI reasoning
-  - Generate custom payloads for specific contexts
-
-- [ ] **AI Report Generation** - Intelligent documentation
-  - Executive summaries tailored to stakeholders
-  - Technical deep-dives for security teams
-  - Remediation roadmaps with code examples
-  - Compliance mapping (OWASP, PCI-DSS, etc.)
-
-- [ ] **AI-Driven Scan Optimization** - Smart scanning
-  - Predict which tools will be most effective
-  - Adaptive scan profiles based on target characteristics
-  - Skip redundant checks using ML predictions
-  - Reduce false positives with AI filtering
-
-**🎯 Other Planned Features**:
-- [ ] Scheduled scans (cron-based automation)
-- [ ] Email notifications for critical findings
-- [ ] Slack/Discord/Teams webhooks
-- [ ] Custom scan profiles and templates
-- [ ] Comparison tool (scan A vs scan B)
-- [ ] Integration with Jira/GitHub Issues
-- [ ] Multi-tenant support for MSPs
-- [ ] Mobile app (React Native)
-- [ ] CI/CD pipeline integration (Jenkins, GitLab CI)
-- [ ] CVSS score calculator
-- [ ] Remediation tracking and ticketing
-
----
-
-## 📞 Support & Contributing
-
-### Getting Help
-
-1. Check the [Documentation](#-documentation)
-2. Review [DOCKER_DEPLOYMENT.md](DOCKER_DEPLOYMENT.md) for deployment issues
-3. Open a GitHub issue
-4. Email: support@owaspauditor.local
-
-### Contributing
-
-Contributions welcome! Please:
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Test thoroughly
-5. Submit a pull request
+Key endpoints:
+- `POST /scans` - Create new scan
+- `GET /scans` - List scans (filtered by user)
+- `GET /scans/{id}` - Get scan details
+- `PUT /users/{id}/api-keys` - Update encrypted API keys
 
 ---
 
 ## 📝 License
 
-MIT License - see [LICENSE](LICENSE) for details
+MIT License - See LICENSE file for details
 
 ---
 
-<div align="center">
+## 🤝 Contributing
 
-**Made with ❤️ for the security community**
+Contributions welcome! Please:
+1. Fork the repository
+2. Create a feature branch
+3. Submit a pull request with clear description
 
-⭐ Star this repo if you find it useful!
+---
 
-[Docker Deployment](DOCKER_DEPLOYMENT.md) • [API Documentation](http://localhost:8000/docs) • [Changelog](CHANGELOG_V4.0_AI_AND_NUCLEI.md)
+## 📞 Support
 
-</div>
+For issues or questions:
+- Check API documentation: http://localhost:8000/docs
+- Review logs in `/backend/logs/`
+- Verify service status with `./scripts/run_services.sh`
+
+---
+
+**Built with ❤️ for security professionals**

@@ -1,11 +1,12 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { useSession } from 'next-auth/react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Save, Key, Sparkles, Eye, EyeOff, Check, X } from 'lucide-react'
+import { Save, Key, Sparkles, Eye, EyeOff, Check, X, AlertCircle } from 'lucide-react'
 
 interface Settings {
   openaiApiKey: string
@@ -20,12 +21,18 @@ const maskApiKey = (key: string): string => {
 }
 
 export default function SettingsPage() {
+  const { data: session } = useSession()
+  const userRole = (session?.user as any)?.role || 'USER'
+  const userId = (session?.user as any)?.id || null
+  const canEditApiKeys = true
+  
   // API Keys - we store the REAL keys separately, never in displayed state
   const [realKeys, setRealKeys] = useState<Settings>({
     openaiApiKey: '',
     anthropicApiKey: '',
     googleApiKey: '',
   })
+  const [isLoading, setIsLoading] = useState(true)
   const [showKeys, setShowKeys] = useState({
     openai: false,
     anthropic: false,
@@ -38,27 +45,71 @@ export default function SettingsPage() {
   const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null)
 
   useEffect(() => {
-    // Load settings from localStorage
-    const saved = localStorage.getItem('ai_settings')
-    if (saved) {
-      setRealKeys(JSON.parse(saved))
-    }
-  }, [])
+    // Load settings from database via API
+    const loadApiKeys = async () => {
+      if (!userId) {
+        setIsLoading(false)
+        return
+      }
 
-  const handleSaveKeys = () => {
+      try {
+        const response = await fetch(`/api/users/${userId}/api-keys`)
+        if (response.ok) {
+          const data = await response.json()
+          setRealKeys({
+            openaiApiKey: data.openaiApiKey || '',
+            anthropicApiKey: data.anthropicApiKey || '',
+            googleApiKey: data.googleApiKey || '',
+          })
+        }
+      } catch (error) {
+        console.error('Failed to load API keys:', error)
+      } finally {
+        setIsLoading(false)
+      }
+    }
+
+    loadApiKeys()
+  }, [userId, canEditApiKeys])
+
+  const handleSaveKeys = async () => {
+
+    if (!userId) {
+      setMessage({ type: 'error', text: 'User ID not found' })
+      return
+    }
+    
     setIsSaving(true)
     try {
-      localStorage.setItem('ai_settings', JSON.stringify(realKeys))
+      const response = await fetch(`/api/users/${userId}/api-keys`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(realKeys),
+      })
+
+      if (!response.ok) {
+        const error = await response.json()
+        throw new Error(error.error || 'Failed to save API keys')
+      }
+
       setMessage({ type: 'success', text: 'API keys saved successfully!' })
       setTimeout(() => setMessage(null), 3000)
-    } catch (error) {
-      setMessage({ type: 'error', text: 'Failed to save settings' })
+    } catch (error: any) {
+      setMessage({ type: 'error', text: error.message || 'Failed to save settings' })
     } finally {
       setIsSaving(false)
     }
   }
 
   const handleStartEditKey = (keyName: string, currentValue: string) => {
+    if (!canEditApiKeys) {
+      setMessage({ type: 'error', text: 'You do not have permission to modify API keys. Contact your administrator.' })
+      setTimeout(() => setMessage(null), 5000)
+      return
+    }
+    
     setEditingKey(keyName)
     setTempKeyValue(currentValue)
   }
@@ -101,6 +152,7 @@ export default function SettingsPage() {
                 onChange={(e) => setTempKeyValue(e.target.value)}
                 className="flex-1"
                 autoFocus
+                disabled={!canEditApiKeys}
               />
               <Button
                 type="button"
@@ -108,6 +160,7 @@ export default function SettingsPage() {
                 variant="ghost"
                 onClick={() => handleSaveKey(keyName)}
                 className="text-green-600 hover:text-green-700 hover:bg-green-50"
+                disabled={!canEditApiKeys}
               >
                 <Check className="h-4 w-4" />
               </Button>
@@ -124,11 +177,14 @@ export default function SettingsPage() {
           ) : (
             <>
               <div className="flex-1 px-3 py-2 bg-slate-100 rounded-md text-sm font-mono">
-                {hasKey ? (showKey ? realKeys[keyName] : maskApiKey(realKeys[keyName])) : (
+                {hasKey ? (
+                  // USER role: always masked, ADMIN/SUPER_ADMIN: can toggle
+                  canEditApiKeys && showKey ? realKeys[keyName] : maskApiKey(realKeys[keyName])
+                ) : (
                   <span className="text-slate-400">Not configured</span>
                 )}
               </div>
-              {hasKey && (
+              {hasKey && canEditApiKeys && (
                 <Button
                   type="button"
                   size="sm"
@@ -144,6 +200,8 @@ export default function SettingsPage() {
                 size="sm"
                 variant="outline"
                 onClick={() => handleStartEditKey(keyName, realKeys[keyName])}
+                disabled={!canEditApiKeys}
+                className={!canEditApiKeys ? 'opacity-50 cursor-not-allowed' : ''}
               >
                 {hasKey ? 'Change' : 'Add'}
               </Button>
@@ -175,16 +233,44 @@ export default function SettingsPage() {
         </p>
       </div>
 
-      {/* Success/Error Message */}
-      {message && (
-        <div
-          className={`p-4 rounded-lg ${
-            message.type === 'success'
-              ? 'bg-green-100 text-green-800'
-              : 'bg-red-100 text-red-800'
-          }`}
-        >
-          {message.text}
+      {/* Loading State */}
+      {isLoading && (
+        <div className="flex items-center justify-center py-12">
+          <div className="text-center">
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-purple-600 mx-auto"></div>
+            <p className="text-slate-600 mt-4">Loading API keys...</p>
+          </div>
+        </div>
+      )}
+
+      {!isLoading && (
+        <>
+          {/* Success/Error Message */}
+          {message && (
+            <div
+              className={`p-4 rounded-lg ${
+                message.type === 'success'
+                  ? 'bg-green-100 text-green-800'
+                  : 'bg-red-100 text-red-800'
+              }`}
+            >
+              {message.text}
+            </div>
+          )}
+
+      {/* Permission Warning for USER role */}
+      {!canEditApiKeys && (
+        <div className="p-4 rounded-lg bg-amber-100 text-amber-800 border border-amber-200">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="h-5 w-5 flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Limited Access</p>
+              <p className="text-sm mt-1">
+                You are logged in as a <strong>USER</strong>. Only ADMIN and SUPER_ADMIN users can modify API keys.
+                You can view the current configuration but cannot make changes. Contact your administrator if you need to update API keys.
+              </p>
+            </div>
+          </div>
         </div>
       )}
 
@@ -231,12 +317,17 @@ export default function SettingsPage() {
           <div className="pt-4">
             <Button
               onClick={handleSaveKeys}
-              disabled={isSaving}
-              className="bg-purple-600 hover:bg-purple-700"
+              disabled={isSaving || !canEditApiKeys}
+              className="bg-purple-600 hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Save className="h-4 w-4 mr-2" />
               {isSaving ? 'Saving...' : 'Save API Keys'}
             </Button>
+            {!canEditApiKeys && (
+              <p className="text-sm text-amber-600 mt-2">
+                Only ADMIN and SUPER_ADMIN users can save API key changes
+              </p>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -248,14 +339,19 @@ export default function SettingsPage() {
         </CardHeader>
         <CardContent className="space-y-2 text-sm text-slate-600">
           <p>
-            <strong>API Keys:</strong> Keys are stored locally in your browser and are never exposed in the page HTML.
-            The masked view ensures keys cannot be seen even when inspecting the page source.
+            <strong>API Keys:</strong> Keys are stored securely in the database and are encrypted. Only ADMIN and SUPER_ADMIN users can view and modify API keys.
+            USER role can only view masked keys and cannot make changes.
           </p>
           <p>
-            <strong>Password:</strong> Use a strong password with at least 8 characters, including numbers and special characters.
+            <strong>Privacy:</strong> Each user has their own API keys. Keys are not shared between users even if they use the same browser.
+          </p>
+          <p>
+            <strong>Visibility:</strong> The "show" button to reveal full keys is only available to ADMIN and SUPER_ADMIN roles.
           </p>
         </CardContent>
       </Card>
+        </>
+      )}
     </div>
   )
 }

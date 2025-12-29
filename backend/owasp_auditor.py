@@ -390,37 +390,54 @@ class OWASPAuditor:
 
         # 2.1 Nikto Web Server Scanner
         if self.tools_available.get('nikto'):
-            phase_results['nikto'] = self.run_command(
-                ['nikto', '-h', self.target, '-output', os.path.join(self.output_dir, 'nikto.json'), '-Format', 'json'],
-                'nikto_scan.txt',
-                'Nikto Web Server Scan',
-                600
-            )
+            try:
+                # Remove JSON output format to avoid Perl JSON module dependency
+                phase_results['nikto'] = self.run_command(
+                    ['nikto', '-h', self.target],
+                    'nikto_scan.txt',
+                    'Nikto Web Server Scan',
+                    600
+                )
+            except Exception as e:
+                print(f"{Colors.RED}[!] Nikto failed: {e} - Continuing with other tools{Colors.RESET}")
+                phase_results['nikto'] = {'success': False, 'error': str(e)}
 
         # 2.2 Nuclei Template-based Scanning
         if self.tools_available.get('nuclei'):
-            phase_results['nuclei'] = self.run_command(
-                ['nuclei', '-u', self.target, '-severity', 'critical,high,medium', '-silent'],
-                'nuclei_scan.txt',
-                'Nuclei Template Scan',
-                900  # 15 minutes for nuclei template scan
-            )
+            try:
+                phase_results['nuclei'] = self.run_command(
+                    ['nuclei', '-u', self.target, '-severity', 'critical,high,medium', '-silent'],
+                    'nuclei_scan.txt',
+                    'Nuclei Template Scan',
+                    900  # 15 minutes for nuclei template scan
+                )
+            except Exception as e:
+                print(f"{Colors.RED}[!] Nuclei failed: {e} - Continuing with other tools{Colors.RESET}")
+                phase_results['nuclei'] = {'success': False, 'error': str(e)}
 
         # 2.3 SSL/TLS Testing
         if self.tools_available.get('testssl.sh'):
-            phase_results['ssl_test'] = self.run_command(
-                ['testssl.sh', '--fast', '--jsonfile', os.path.join(self.output_dir, 'testssl.json'), self.target],
-                'ssl_test.txt',
-                'SSL/TLS Security Test',
-                300
-            )
+            try:
+                phase_results['ssl_test'] = self.run_command(
+                    ['testssl.sh', '--fast', '--jsonfile', os.path.join(self.output_dir, 'testssl.json'), self.target],
+                    'ssl_test.txt',
+                    'SSL/TLS Security Test',
+                    300
+                )
+            except Exception as e:
+                print(f"{Colors.RED}[!] testssl.sh failed: {e} - Continuing{Colors.RESET}")
+                phase_results['ssl_test'] = {'success': False, 'error': str(e)}
         elif self.tools_available.get('sslyze'):
-            phase_results['ssl_test'] = self.run_command(
-                ['sslyze', '--regular', self.target],
-                'sslyze_scan.txt',
-                'SSLyze Security Test',
-                180
-            )
+            try:
+                phase_results['ssl_test'] = self.run_command(
+                    ['sslyze', '--regular', self.target],
+                    'sslyze_scan.txt',
+                    'SSLyze Security Test',
+                    180
+                )
+            except Exception as e:
+                print(f"{Colors.RED}[!] sslyze failed: {e} - Continuing{Colors.RESET}")
+                phase_results['ssl_test'] = {'success': False, 'error': str(e)}
 
         self.results['vulnerability_scanning'] = phase_results
         return phase_results
