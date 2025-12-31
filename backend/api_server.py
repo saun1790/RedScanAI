@@ -10,7 +10,8 @@ import json
 import asyncio
 import uuid
 import subprocess
-from datetime import datetime
+import signal
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 from enum import Enum
@@ -27,13 +28,18 @@ from owasp_auditor import OWASPAuditor
 from ai_vulnerability_analyzer import AIVulnerabilityAnalyzer
 
 # Import Celery app
-from celery_app import celery_app, run_scan, cancel_scan
+from celery_app import celery_app, run_scan, cancel_scan, kill_registered_process_groups
 
 # Import database
 from database import (
     get_db, init_db, Scan as DBScan, User as DBUser,
-    ScanStatus as DBScanStatus, get_scan_by_id, create_scan as db_create_scan,
-    update_scan as db_update_scan, get_all_scans
+    ScanStatus as DBScanStatus, ScheduledScan, ScheduledScanStatus,
+    get_scan_by_id, create_scan as db_create_scan,
+    update_scan as db_update_scan, get_all_scans,
+    get_scheduled_scan_by_id, get_scheduled_scans_by_user, get_scheduled_scans_by_status,
+    create_scheduled_scan, update_scheduled_scan,
+    cancel_scheduled_scan, delete_scheduled_scan, delete_scheduled_scans_by_status,
+    AIModelConfig
 )
 from encryption import encrypt_api_key, decrypt_api_key
 
@@ -51,9 +57,21 @@ ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",
 BACKEND_DIR = Path(__file__).parent.absolute()
 SCAN_RESULTS_DIR = Path(os.getenv("SCAN_RESULTS_DIR", str(BACKEND_DIR / "scans")))
 MAX_CONCURRENT_SCANS = int(os.getenv("MAX_CONCURRENT_SCANS", "3"))
+USER_MAX_ACTIVE_SCANS = int(os.getenv("USER_MAX_ACTIVE_SCANS", "5"))
 
 # Create scan results directory (with parent directories if needed)
 SCAN_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+
+# Time helpers
+def iso_utc(dt: Optional[datetime]):
+    if not dt:
+        return None
+    # Treat naive datetimes as UTC (current server behavior)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        dt = dt.astimezone(timezone.utc)
+    return dt.isoformat()
 
 # ============================================================================
 # MODELS
@@ -112,6 +130,13 @@ class ScanStatusResponse(BaseModel):
     total_vulnerabilities: Optional[int]
     severity_counts: Optional[dict] = None  # {critical, high, medium, low, info}
     error: Optional[str]
+    is_archived: bool = False
+    # AI fields
+    use_ai: Optional[bool] = None
+    ai_provider: Optional[str] = None
+    ai_model: Optional[str] = None
+    ai_tokens_used: Optional[int] = None
+    ai_cost_usd: Optional[float] = None
 
 class VulnerabilitySummary(BaseModel):
     total: int
@@ -130,6 +155,7 @@ class ScanResult(BaseModel):
     duration_seconds: Optional[int]
     summary: Optional[VulnerabilitySummary]
     ai_analysis_available: bool
+    ai_error: Optional[dict] = None  # AI quota/billing errors
     output_dir: str
 
 class ScheduledScanRequest(BaseModel):
@@ -139,6 +165,7 @@ class ScheduledScanRequest(BaseModel):
     targetType: Optional[str] = Field(None, description="Override endpoint target type")
     technologies: Optional[List[str]] = Field(None, description="Override endpoint technologies")
     database: Optional[str] = Field(None, description="Override endpoint database")
+    deepScan: bool = Field(False, description="Enable deep scan mode with more aggressive settings")
     useAI: bool = Field(False, description="Enable AI analysis")
     aiProvider: Optional[str] = Field(None, description="AI provider to use")
     aiModel: Optional[str] = Field(None, description="AI model to use")
@@ -224,6 +251,8 @@ def get_scan_job(scan_id: str, db: Session = None) -> Dict:
         "use_ai": scan.useAI,
         "ai_provider": scan.aiProvider,
         "ai_model": scan.aiModel,
+        "ai_tokens_used": scan.aiTokensUsed,
+        "ai_cost_usd": scan.aiCostUsd,
     }
 
 # ============================================================================
@@ -273,23 +302,288 @@ async def health_check(db: Session = Depends(get_db)):
         "redis_connected": True  # If we get here, Redis is working
     }
 
+
+@app.get("/health/metrics")
+async def health_metrics():
+    """Metrics focused health endpoint with Celery task insights."""
+    insp = celery_app.control.inspect()
+
+    stats = insp.stats() or {}
+    active = insp.active() or {}
+    reserved = insp.reserved() or {}
+    scheduled = insp.scheduled() or {}
+
+    def total_tasks(mapping):
+        return sum(len(tasks) for tasks in mapping.values()) if mapping else 0
+
+    return {
+        "workers": list(stats.keys()) if stats else [],
+        "active_tasks": total_tasks(active),
+        "reserved_tasks": total_tasks(reserved),
+        "scheduled_tasks": total_tasks(scheduled),
+    }
+
+
+# ============================================================================
+# AI MODELS ENDPOINTS
+# ============================================================================
+
+class AIModelRequest(BaseModel):
+    """Request model for creating/updating AI models"""
+    providerId: str
+    modelId: str
+    name: str
+    description: Optional[str] = None
+    contextWindow: int = 128000
+    costPer1kInput: float = 0
+    costPer1kOutput: float = 0
+    features: Optional[List[str]] = None
+    isActive: bool = True
+    isRecommended: bool = False
+
+
+class AIModelResponse(BaseModel):
+    """Response model for AI models"""
+    id: str
+    providerId: str
+    modelId: str
+    name: str
+    description: Optional[str]
+    contextWindow: int
+    costPer1kInput: float
+    costPer1kOutput: float
+    features: Optional[List[str]]
+    isActive: bool
+    isRecommended: bool
+    isBuiltIn: bool
+    displayOrder: int
+
+
+@app.get("/ai-models")
+async def get_ai_models(
+    provider_id: Optional[str] = None,
+    active_only: bool = True,
+    db: Session = Depends(get_db)
+):
+    """Get all AI models, optionally filtered by provider"""
+    query = db.query(AIModelConfig)
+    
+    if provider_id:
+        query = query.filter(AIModelConfig.providerId == provider_id)
+    
+    if active_only:
+        query = query.filter(AIModelConfig.isActive == True)
+    
+    models = query.order_by(AIModelConfig.providerId, AIModelConfig.displayOrder).all()
+    
+    # Group by provider
+    providers = {}
+    for model in models:
+        if model.providerId not in providers:
+            providers[model.providerId] = {
+                "id": model.providerId,
+                "name": {
+                    "openai": "OpenAI",
+                    "anthropic": "Anthropic Claude",
+                    "gemini": "Google Gemini"
+                }.get(model.providerId, model.providerId),
+                "models": []
+            }
+        
+        # Parse features from JSON string
+        features = []
+        if model.features:
+            try:
+                features = json.loads(model.features)
+            except:
+                features = []
+        
+        providers[model.providerId]["models"].append({
+            "id": model.id,
+            "providerId": model.providerId,
+            "modelId": model.modelId,
+            "name": model.name,
+            "description": model.description,
+            "contextWindow": model.contextWindow,
+            "costPer1kInput": float(model.costPer1kInput) if model.costPer1kInput else 0,
+            "costPer1kOutput": float(model.costPer1kOutput) if model.costPer1kOutput else 0,
+            "features": features,
+            "isActive": model.isActive,
+            "isRecommended": model.isRecommended,
+            "isBuiltIn": model.isBuiltIn,
+            "displayOrder": model.displayOrder
+        })
+    
+    return {
+        "providers": list(providers.values()),
+        "total": len(models)
+    }
+
+
+@app.post("/ai-models")
+async def create_ai_model(
+    request: AIModelRequest,
+    db: Session = Depends(get_db)
+):
+    """Add a new AI model"""
+    # Check if model already exists for this provider
+    existing = db.query(AIModelConfig).filter(
+        AIModelConfig.providerId == request.providerId,
+        AIModelConfig.modelId == request.modelId
+    ).first()
+    
+    if existing:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Model {request.modelId} already exists for provider {request.providerId}"
+        )
+    
+    # Get max display order for this provider
+    max_order = db.query(AIModelConfig).filter(
+        AIModelConfig.providerId == request.providerId
+    ).count()
+    
+    model = AIModelConfig(
+        id=str(uuid.uuid4()),
+        providerId=request.providerId,
+        modelId=request.modelId,
+        name=request.name,
+        description=request.description,
+        contextWindow=request.contextWindow,
+        costPer1kInput=request.costPer1kInput,
+        costPer1kOutput=request.costPer1kOutput,
+        features=json.dumps(request.features) if request.features else None,
+        isActive=request.isActive,
+        isRecommended=request.isRecommended,
+        isBuiltIn=False,  # User-added models are not built-in
+        displayOrder=max_order + 1
+    )
+    
+    db.add(model)
+    db.commit()
+    db.refresh(model)
+    
+    return {
+        "success": True,
+        "message": f"Model {request.name} added successfully",
+        "model": {
+            "id": model.id,
+            "providerId": model.providerId,
+            "modelId": model.modelId,
+            "name": model.name
+        }
+    }
+
+
+@app.put("/ai-models/{model_id}")
+async def update_ai_model(
+    model_id: str,
+    request: AIModelRequest,
+    db: Session = Depends(get_db)
+):
+    """Update an AI model"""
+    model = db.query(AIModelConfig).filter(AIModelConfig.id == model_id).first()
+    
+    if not model:
+        raise HTTPException(status_code=404, detail="Model not found")
+    
+    model.name = request.name
+    model.description = request.description
+    model.contextWindow = request.contextWindow
+    model.costPer1kInput = request.costPer1kInput
+    model.costPer1kOutput = request.costPer1kOutput
+    model.features = json.dumps(request.features) if request.features else None
+    model.isActive = request.isActive
+    model.isRecommended = request.isRecommended
+    
+    db.commit()
+    
+    return {"success": True, "message": f"Model {model.name} updated"}
+
+
+@app.delete("/ai-models/{model_id}")
+async def delete_ai_model(
+    model_id: str,
+    db: Session = Depends(get_db)
+):
+    """Delete an AI model (or deactivate if built-in)"""
+    model = db.query(AIModelConfig).filter(AIModelConfig.id == model_id).first()
+    
+    if not model:
+        raise HTTPException(status_code=404, detail="Model not found")
+    
+    if model.isBuiltIn:
+        # Don't delete built-in models, just deactivate
+        model.isActive = False
+        db.commit()
+        return {"success": True, "message": f"Model {model.name} deactivated (built-in models cannot be deleted)"}
+    else:
+        # Delete user-added models
+        db.delete(model)
+        db.commit()
+        return {"success": True, "message": f"Model {model.name} deleted"}
+
+
+@app.post("/ai-models/{model_id}/activate")
+async def activate_ai_model(
+    model_id: str,
+    db: Session = Depends(get_db)
+):
+    """Reactivate a deactivated model"""
+    model = db.query(AIModelConfig).filter(AIModelConfig.id == model_id).first()
+    
+    if not model:
+        raise HTTPException(status_code=404, detail="Model not found")
+    
+    model.isActive = True
+    db.commit()
+    
+    return {"success": True, "message": f"Model {model.name} activated"}
+
+
+@app.put("/ai-models/{model_id}/order")
+async def update_model_order(
+    model_id: str,
+    new_order: int,
+    db: Session = Depends(get_db)
+):
+    """Update display order of a model"""
+    model = db.query(AIModelConfig).filter(AIModelConfig.id == model_id).first()
+    
+    if not model:
+        raise HTTPException(status_code=404, detail="Model not found")
+    
+    model.displayOrder = new_order
+    db.commit()
+    
+    return {"success": True, "message": f"Model {model.name} order updated to {new_order}"}
+
 @app.post("/scans", response_model=ScanResponse, status_code=status.HTTP_201_CREATED)
-async def create_scan(request: ScanRequest, user_id: Optional[str] = None, db: Session = Depends(get_db)):
+async def create_scan(
+    request: ScanRequest,
+    user_id: Optional[str] = None,
+    user_email: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
     """Create and start a new security scan using Celery"""
 
     # Generate scan ID (backend scan ID - UUID format)
     backend_scan_id = str(uuid.uuid4())
 
-    # Get user from database
+    # Get user from database (prefer ID, fallback to email)
+    user: Optional[DBUser] = None
     if user_id:
         user = db.query(DBUser).filter(DBUser.id == user_id).first()
-        if not user:
+
+    if not user and user_email:
+        user = db.query(DBUser).filter(DBUser.email == user_email).first()
+
+    if not user:
+        if user_id or user_email:
             raise HTTPException(status_code=404, detail="User not found")
-    else:
-        # Get or create system user (for backend-initiated scans without user_id)
+        # Get or create system user (for backend-initiated scans without user info)
         user = db.query(DBUser).filter(DBUser.email == "system@backend").first()
         if not user:
-            # Create system user
             from database import UserRole
             user = DBUser(
                 id=str(uuid.uuid4()),
@@ -335,6 +629,18 @@ async def create_scan(request: ScanRequest, user_id: Optional[str] = None, db: S
     if request.ai_provider and request.ai_provider != AIProvider.NONE:
         ai_provider_db = request.ai_provider.value.upper()
 
+    # Limit per-user active scans (QUEUED + RUNNING)
+    active_user_scans = db.query(DBScan).filter(
+        DBScan.userId == user.id,
+        DBScan.status.in_(['RUNNING', 'QUEUED'])
+    ).count()
+
+    if active_user_scans >= USER_MAX_ACTIVE_SCANS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Scan limit reached ({USER_MAX_ACTIVE_SCANS} active per usuario). Cancela o espera a que terminen."
+        )
+
     # Create scan in database
     scan_data = {
         "id": str(uuid.uuid4()),  # Prisma ID
@@ -346,7 +652,8 @@ async def create_scan(request: ScanRequest, user_id: Optional[str] = None, db: S
         "useAI": request.use_ai,
         "aiProvider": ai_provider_db,
         "aiModel": None,  # Will be set by AI analysis if used
-        "createdAt": datetime.now()
+        # Store timestamps as UTC-aware so frontend can shift to display TZ
+        "createdAt": datetime.now(timezone.utc)
     }
 
     # Add scan configuration from options
@@ -360,29 +667,40 @@ async def create_scan(request: ScanRequest, user_id: Optional[str] = None, db: S
             scan_data["database"] = request.options["database_type"]
 
     scan = db_create_scan(db, scan_data)
+    # Decide whether to dispatch immediately or leave queued (1 a la vez por usuario)
+    running_user_scans = db.query(DBScan).filter(
+        DBScan.userId == user.id,
+        DBScan.status == 'RUNNING'
+    ).count()
 
-    # Enqueue scan task in Celery (persistent queue)
-    task = run_scan.apply_async(
-        args=[
-            backend_scan_id,
-            str(request.target),
-            request.use_ai,
-            request.ai_provider.value if request.ai_provider else "none",
-            request.ai_api_key,
-            request.options or {}
-        ],
-        task_id=backend_scan_id,  # Use scan_id as Celery task_id for tracking
-        queue='scans'
-    )
-
-    print(f"[API] Scan {backend_scan_id} enqueued in Celery (task_id: {task.id})")
+    dispatched = False
+    if running_user_scans == 0:
+        task = run_scan.apply_async(
+            args=[
+                backend_scan_id,
+                str(request.target),
+                request.use_ai,
+                request.ai_provider.value if request.ai_provider else "none",
+                ai_api_key,
+                request.options or {}
+            ],
+            task_id=backend_scan_id,
+            queue='scans'
+        )
+        dispatched = True
+        print(f"[API] Scan {backend_scan_id} enqueued in Celery (task_id: {task.id})")
+    else:
+        print(f"[API] Scan {backend_scan_id} remains queued (usuario ya tiene un scan RUNNING)")
 
     return ScanResponse(
         scan_id=backend_scan_id,
         status=ScanStatus.QUEUED,
         target=str(request.target),
         created_at=scan.createdAt,
-        message=f"Scan queued successfully. Track progress at /scans/{backend_scan_id}"
+        message=(
+            f"Scan queued y {'enviado a ejecución' if dispatched else 'esperando turno del usuario'}. "
+            f"Track progress at /scans/{backend_scan_id}"
+        )
     )
 
 # Scheduled scans routes - must be BEFORE /scans/{scan_id} to avoid path parameter collision
@@ -454,15 +772,293 @@ async def cancel_scheduled_scan_endpoint(
     
     return {"message": "Scheduled scan cancelled successfully", "deleted": False}
 
+
+@app.delete("/scans/scheduled")
+async def bulk_delete_scheduled_scans(
+    status: Optional[str] = None,
+    force: bool = False,
+    user_id: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    """Bulk delete scheduled scans by status. Defaults to terminal states if not provided."""
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+
+    allowed_statuses = {s.value for s in ScheduledScanStatus}
+    default_statuses = [
+        ScheduledScanStatus.COMPLETED.value,
+        ScheduledScanStatus.CANCELLED.value,
+        ScheduledScanStatus.FAILED.value,
+    ]
+
+    statuses_list = [s.strip().upper() for s in status.split(",")] if status else default_statuses
+    statuses_list = [s for s in statuses_list if s]
+
+    if not statuses_list:
+        statuses_list = default_statuses
+
+    invalid = [s for s in statuses_list if s not in allowed_statuses]
+    if invalid:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid status values: {', '.join(invalid)}"
+        )
+
+    non_terminal = {
+        ScheduledScanStatus.PENDING.value,
+        ScheduledScanStatus.QUEUED.value,
+        ScheduledScanStatus.RUNNING.value,
+    }
+
+    if not force and any(s in non_terminal for s in statuses_list):
+        raise HTTPException(
+            status_code=400,
+            detail="Force=true is required to delete PENDING/QUEUED/RUNNING items"
+        )
+
+    scheduled_items = get_scheduled_scans_by_status(db, user_id, statuses_list)
+    if not scheduled_items:
+        return {
+            "deleted": 0,
+            "revoked": 0,
+            "cancelled": 0,
+            "force": force,
+            "statuses": statuses_list
+        }
+
+    revoked = 0
+    cancelled = 0
+
+    for ss in scheduled_items:
+        # Revoke pending/queued celery tasks
+        if ss.status in [ScheduledScanStatus.PENDING.value, ScheduledScanStatus.QUEUED.value] and ss.celeryTaskId:
+            try:
+                celery_app.control.revoke(ss.celeryTaskId, terminate=True)
+                revoked += 1
+            except Exception:
+                pass
+
+        # If force and running, attempt to cancel underlying scan
+        if force and ss.status == ScheduledScanStatus.RUNNING.value and ss.scanId:
+            try:
+                cancel_scan.apply_async(args=[ss.scanId])
+                cancelled += 1
+            except Exception:
+                pass
+
+    deleted = delete_scheduled_scans_by_status(db, user_id, statuses_list)
+
+    return {
+        "deleted": deleted,
+        "revoked": revoked,
+        "cancelled": cancelled,
+        "force": force,
+        "statuses": statuses_list
+    }
+
+
+@app.get("/scans/{scan_id}/progress")
+async def get_scan_progress(scan_id: str, db: Session = Depends(get_db)):
+    """Get real-time progress information for a running scan"""
+    import os
+    import glob
+    
+    scan = get_scan_by_id(db, scan_id)
+    if not scan:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    
+    scan_dir = f"scans/{scan_id}"
+    progress_info = {
+        "scan_id": scan_id,
+        "status": scan.status.value if hasattr(scan.status, 'value') else str(scan.status),
+        "progress": scan.progress or 0,
+        "current_phase": scan.currentPhase or "",
+        "technologies": [],
+        "findings_summary": {
+            "generic_web": 0,
+            "laravel": 0,
+            "nodejs": 0,
+            "wordpress": 0,
+            "ssl_tls": 0,
+            "total": 0
+        },
+        "critical_findings": [],
+        "files_generated": [],
+        "subdomains_found": 0,
+        "apis_discovered": [],
+    }
+    
+    if not os.path.exists(scan_dir):
+        return progress_info
+    
+    # List files generated
+    files = glob.glob(f"{scan_dir}/*.json") + glob.glob(f"{scan_dir}/*.txt")
+    progress_info["files_generated"] = [os.path.basename(f) for f in files]
+    
+    # Read technology detection
+    tech_file = f"{scan_dir}/technology_detection.json"
+    if os.path.exists(tech_file):
+        try:
+            with open(tech_file, 'r') as f:
+                tech_data = json.load(f)
+                techs_dict = {}  # Use dict to deduplicate by normalized name
+                for category, items in tech_data.get("technologies", {}).items():
+                    for item in items:
+                        name = item.get("name", "Unknown")
+                        version = item.get("version", "")
+                        
+                        # Normalize: extract version from name if present (e.g., "nginx/1.20.1")
+                        if "/" in name:
+                            parts = name.split("/")
+                            name = parts[0]
+                            if not version and len(parts) > 1:
+                                version = parts[1]
+                        
+                        # Create normalized key for deduplication (lowercase, stripped)
+                        normalized_key = name.lower().strip()
+                        
+                        # Keep the entry with version, or first one if no version
+                        if normalized_key not in techs_dict or (version and version not in techs_dict.get(normalized_key, "")):
+                            if version:
+                                techs_dict[normalized_key] = f"{name.capitalize()} {version}"
+                            else:
+                                techs_dict[normalized_key] = name.capitalize()
+                
+                progress_info["technologies"] = list(techs_dict.values())[:10]  # Limit to 10
+        except:
+            pass
+    
+    # Read generic web scan
+    generic_file = f"{scan_dir}/generic_web_scan.json"
+    if os.path.exists(generic_file):
+        try:
+            with open(generic_file, 'r') as f:
+                data = json.load(f)
+                vulns = data.get("vulnerabilities", [])
+                progress_info["findings_summary"]["generic_web"] = len(vulns)
+                # Get critical/high findings
+                for v in vulns:
+                    sev = v.get("severity", "").lower()
+                    if sev in ["critical", "high"]:
+                        progress_info["critical_findings"].append({
+                            "title": v.get("title", v.get("type", "Unknown")),
+                            "severity": sev,
+                            "url": v.get("url", "")
+                        })
+        except:
+            pass
+    
+    # Read Laravel scan
+    laravel_file = f"{scan_dir}/laravel_scan.json"
+    if os.path.exists(laravel_file):
+        try:
+            with open(laravel_file, 'r') as f:
+                data = json.load(f)
+                vulns = data.get("vulnerabilities", [])
+                progress_info["findings_summary"]["laravel"] = len(vulns)
+                for v in vulns:
+                    sev = v.get("severity", "").lower()
+                    if sev in ["critical", "high"]:
+                        progress_info["critical_findings"].append({
+                            "title": v.get("title", v.get("type", "Unknown")),
+                            "severity": sev,
+                            "url": v.get("url", "")
+                        })
+        except:
+            pass
+    
+    # Read Node.js scan
+    nodejs_file = f"{scan_dir}/nodejs_scan.json"
+    if os.path.exists(nodejs_file):
+        try:
+            with open(nodejs_file, 'r') as f:
+                data = json.load(f)
+                vulns = data.get("vulnerabilities", [])
+                progress_info["findings_summary"]["nodejs"] = len(vulns)
+                for v in vulns:
+                    sev = v.get("severity", "").lower()
+                    if sev in ["critical", "high"]:
+                        progress_info["critical_findings"].append({
+                            "title": v.get("title", v.get("type", "Unknown")),
+                            "severity": sev,
+                            "url": v.get("url", "")
+                        })
+        except:
+            pass
+    
+    # Read subdomains
+    subdomains_file = f"{scan_dir}/subdomains.txt"
+    if os.path.exists(subdomains_file):
+        try:
+            with open(subdomains_file, 'r') as f:
+                lines = [l.strip() for l in f.readlines() if l.strip()]
+                progress_info["subdomains_found"] = len(lines)
+        except:
+            pass
+    
+    # Calculate total
+    progress_info["findings_summary"]["total"] = sum([
+        progress_info["findings_summary"]["generic_web"],
+        progress_info["findings_summary"]["laravel"],
+        progress_info["findings_summary"]["nodejs"],
+        progress_info["findings_summary"]["wordpress"],
+        progress_info["findings_summary"]["ssl_tls"],
+    ])
+    
+    # Read active testing results
+    active_testing_file = f"{scan_dir}/active_testing.json"
+    active_testing_info = None
+    if os.path.exists(active_testing_file):
+        try:
+            with open(active_testing_file, 'r') as f:
+                data = json.load(f)
+                active_testing_info = {
+                    "forms_detected": data.get("summary", {}).get("forms_detected", 0),
+                    "tests_run": data.get("summary", {}).get("tests_run", 0),
+                    "vulnerabilities_found": data.get("summary", {}).get("vulnerabilities_found", 0),
+                    "by_severity": data.get("summary", {}).get("by_severity", {}),
+                }
+                # Add active testing vulns to critical findings
+                for v in data.get("results", {}).get("vulnerabilities", []):
+                    sev = v.get("severity", "").lower()
+                    if sev in ["critical", "high"]:
+                        progress_info["critical_findings"].append({
+                            "title": v.get("title", "Active Test Finding"),
+                            "severity": sev,
+                            "url": v.get("evidence", {}).get("url", "")
+                        })
+        except:
+            pass
+    
+    progress_info["active_testing"] = active_testing_info
+    
+    # Limit critical findings to 10
+    progress_info["critical_findings"] = progress_info["critical_findings"][:10]
+    
+    return progress_info
+
+
 @app.get("/scans/{scan_id}", response_model=ScanStatusResponse)
-async def get_scan_status(scan_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
+async def get_scan_status(
+    scan_id: str,
+    user_id: Optional[str] = None,
+    user_email: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
     """Get status of a specific scan - optionally filter by user_id for authorization"""
+    # Resolve user id from email when needed for authorization
+    resolved_user_id = user_id
+    if not resolved_user_id and user_email:
+        user = db.query(DBUser).filter(DBUser.email == user_email).first()
+        if user:
+            resolved_user_id = user.id
+
     scan = get_scan_by_id(db, scan_id)
     if not scan:
         raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found")
     
     # Authorization check: if user_id provided, verify scan ownership
-    if user_id and scan.userId != user_id:
+    if resolved_user_id and scan.userId != resolved_user_id:
         raise HTTPException(status_code=403, detail="Access denied - you can only view your own scans")
 
     # For completed scans, recalculate severity counts from actual vulnerabilities
@@ -526,19 +1122,37 @@ async def get_scan_status(scan_id: str, user_id: Optional[str] = None, db: Sessi
         progress=scan.progress,
         total_vulnerabilities=total_vulnerabilities,
         severity_counts=severity_counts,
-        error=scan.error
+        error=scan.error,
+        is_archived=bool(scan.isArchived),
+        use_ai=scan.useAI,
+        ai_provider=scan.aiProvider,
+        ai_model=scan.aiModel,
+        ai_tokens_used=scan.aiTokensUsed,
+        ai_cost_usd=scan.aiCostUsd
     )
 
 @app.get("/scans/{scan_id}/results")
-async def get_scan_results(scan_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
-    """Get detailed results of a completed scan - optionally filter by user_id for authorization"""
+async def get_scan_results(
+    scan_id: str,
+    user_id: Optional[str] = None,
+    user_email: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    """Get detailed results of a completed scan - optionally filter by user_id/email for authorization"""
     from vulnerability_enhancer import enhance_vulnerability_list
+
+    # Resolve user id from email when needed for authorization
+    resolved_user_id = user_id
+    if not resolved_user_id and user_email:
+        user = db.query(DBUser).filter(DBUser.email == user_email).first()
+        if user:
+            resolved_user_id = user.id
 
     # Get scan from database or check disk
     scan = get_scan_by_id(db, scan_id)
     
     # Authorization check: if user_id provided and scan exists, verify ownership
-    if scan and user_id and scan.userId != user_id:
+    if scan and resolved_user_id and scan.userId != resolved_user_id:
         raise HTTPException(status_code=403, detail="Access denied - you can only view your own scan results")
 
     # Determine output directory
@@ -572,8 +1186,8 @@ async def get_scan_results(scan_id: str, user_id: Optional[str] = None, db: Sess
         "scan_id": scan_id,
         "status": (scan.status.lower() if hasattr(scan.status, 'lower') else scan.status) if scan else "completed",
         "target": scan.target if scan else "Unknown",
-        "created_at": scan.createdAt.isoformat() if scan and scan.createdAt else None,
-        "completed_at": scan.completedAt.isoformat() if scan and scan.completedAt else None,
+        "created_at": iso_utc(scan.createdAt) if scan else None,
+        "completed_at": iso_utc(scan.completedAt) if scan else None,
         "duration_seconds": scan.duration if scan and scan.duration else None,
         "summary": {
             "total": scan.totalVulnerabilities or 0,
@@ -604,19 +1218,31 @@ async def get_scan_results(scan_id: str, user_id: Optional[str] = None, db: Sess
             except:
                 pass
 
-    # Load vulnerability files
-    json_files = list(output_dir.glob("*.json"))
-    for json_file in json_files:
-        if json_file.name == "ai_vulnerability_analysis.json":
-            continue
-
+    final_report = output_dir / "final_vulnerabilities.json"
+    if final_report.exists():
         try:
-            with open(json_file, 'r') as f:
+            with open(final_report, "r") as f:
                 data = json.load(f)
-                if "vulnerabilities" in data:
-                    results["vulnerabilities"].extend(data["vulnerabilities"])
-        except:
-            continue
+                results["vulnerabilities"].extend(data.get("vulnerabilities", []))
+                # Check for AI error in the report
+                if "ai_error" in data:
+                    results["ai_error"] = data["ai_error"]
+        except Exception:
+            pass
+    else:
+        # Legacy path: load vulnerabilities from individual scanner JSON outputs
+        json_files = list(output_dir.glob("*.json"))
+        for json_file in json_files:
+            if json_file.name == "ai_vulnerability_analysis.json":
+                continue
+
+            try:
+                with open(json_file, 'r') as f:
+                    data = json.load(f)
+                    if "vulnerabilities" in data:
+                        results["vulnerabilities"].extend(data["vulnerabilities"])
+            except:
+                continue
 
     # Enhance all vulnerabilities with recommendations and testing commands
     if results["vulnerabilities"]:
@@ -660,11 +1286,25 @@ async def list_scans(
     limit: int = 50, 
     status: Optional[ScanStatus] = None, 
     user_id: Optional[str] = None,
+    user_email: Optional[str] = None,
+    include_archived: bool = False,
     db: Session = Depends(get_db)
 ):
-    """List scans with optional filtering by status and user_id"""
+    """List scans with optional filtering by status and user info"""
     # Build query
     query = db.query(DBScan)
+
+    # Resolve user by email when id is missing or invalid
+    if user_email:
+        # If user_id was provided but does not exist, fallback to email
+        if user_id:
+            exists = db.query(DBUser.id).filter(DBUser.id == user_id).first()
+            if not exists:
+                user_id = None
+        if not user_id:
+            user = db.query(DBUser).filter(DBUser.email == user_email).first()
+            if user:
+                user_id = user.id
 
     # Filter by user_id if provided (for regular users)
     # SUPER_ADMIN can see all scans by not providing user_id
@@ -674,6 +1314,10 @@ async def list_scans(
     # Filter by status if provided
     if status:
         query = query.filter(DBScan.status == status.value.upper())
+
+    # Hide archived items unless explicitly requested
+    if not include_archived:
+        query = query.filter(DBScan.isArchived == False)
 
     # Get total before limiting
     total = query.count()
@@ -690,9 +1334,9 @@ async def list_scans(
                 "scan_id": s.backendScanId or s.id,
                 "target": s.target,
                 "status": s.status.lower() if hasattr(s.status, 'lower') else s.status,
-                "created_at": s.createdAt.isoformat(),
-                "started_at": s.startedAt.isoformat() if s.startedAt else None,
-                "completed_at": s.completedAt.isoformat() if s.completedAt else None,
+                "created_at": iso_utc(s.createdAt),
+                "started_at": iso_utc(s.startedAt),
+                "completed_at": iso_utc(s.completedAt),
                 "current_phase": s.currentPhase,
                 "progress": s.progress,
                 "total_vulnerabilities": s.totalVulnerabilities,
@@ -708,7 +1352,8 @@ async def list_scans(
                 "output_dir": s.outputDir,
                 "use_ai": s.useAI or False,
                 "ai_provider": s.aiProvider,
-                "ai_model": s.aiModel
+                "ai_model": s.aiModel,
+                "is_archived": bool(s.isArchived),
             }
             for s in scans
         ]
@@ -744,6 +1389,72 @@ async def delete_scan(scan_id: str, db: Session = Depends(get_db)):
 
     return {"message": f"Scan {scan_id} deleted successfully"}
 
+
+@app.post("/scans/{scan_id}/archive")
+async def archive_scan(
+    scan_id: str,
+    user_id: Optional[str] = None,
+    user_email: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    """Soft-archive a scan so it disappears from listings without removing data"""
+    # Resolve user id from email when provided
+    resolved_user_id = user_id
+    if not resolved_user_id and user_email:
+        user = db.query(DBUser).filter(DBUser.email == user_email).first()
+        if user:
+            resolved_user_id = user.id
+
+    scan = get_scan_by_id(db, scan_id)
+    if not scan:
+        raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found")
+
+    # Authorization check
+    if resolved_user_id and scan.userId != resolved_user_id:
+        raise HTTPException(status_code=403, detail="Access denied - you can only archive your own scans")
+
+    current_status = scan.status.upper() if hasattr(scan.status, 'upper') else scan.status
+    if current_status in ["RUNNING", "QUEUED"]:
+        raise HTTPException(status_code=400, detail="Cannot archive an active scan. Cancel it first.")
+
+    if scan.isArchived:
+        return {"message": "Scan already archived", "scan_id": scan.backendScanId or scan.id, "archived": True}
+
+    scan.isArchived = True
+    db.commit()
+
+    return {"message": "Scan archived", "scan_id": scan.backendScanId or scan.id, "archived": True}
+
+
+@app.post("/scans/{scan_id}/restore")
+async def restore_scan(
+    scan_id: str,
+    user_id: Optional[str] = None,
+    user_email: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    """Unarchive a scan so it becomes visible again"""
+    resolved_user_id = user_id
+    if not resolved_user_id and user_email:
+        user = db.query(DBUser).filter(DBUser.email == user_email).first()
+        if user:
+            resolved_user_id = user.id
+
+    scan = get_scan_by_id(db, scan_id)
+    if not scan:
+        raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found")
+
+    if resolved_user_id and scan.userId != resolved_user_id:
+        raise HTTPException(status_code=403, detail="Access denied - you can only restore your own scans")
+
+    if not scan.isArchived:
+        return {"message": "Scan is already active", "scan_id": scan.backendScanId or scan.id, "archived": False}
+
+    scan.isArchived = False
+    db.commit()
+
+    return {"message": "Scan restored", "scan_id": scan.backendScanId or scan.id, "archived": False}
+
 @app.post("/scans/{scan_id}/cancel")
 async def cancel_scan_endpoint(scan_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
     """Cancel a running or queued scan using Celery revoke - optionally filter by user_id for authorization"""
@@ -755,15 +1466,25 @@ async def cancel_scan_endpoint(scan_id: str, user_id: Optional[str] = None, db: 
     if user_id and scan.userId != user_id:
         raise HTTPException(status_code=403, detail="Access denied - you can only cancel your own scans")
 
-    # Can only cancel running or queued scans
+    backend_id = scan.backendScanId or scan.id
+
+    # Can only cancel running or queued scans; make idempotent for terminal states
     current_status = scan.status.upper() if hasattr(scan.status, 'upper') else scan.status
+    if current_status in ["CANCELLED", "FAILED", "COMPLETED"]:
+        return {
+            "message": f"Scan {scan_id} already in terminal status {current_status}",
+            "scan_id": backend_id,
+            "status": current_status,
+        }
+
     if current_status not in ["RUNNING", "QUEUED"]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot cancel a scan with status: {current_status}"
         )
 
-    backend_id = scan.backendScanId or scan.id
+    # Best effort: kill any registered child process groups even if worker died
+    killed = kill_registered_process_groups(backend_id, reason="api_cancel", sig=signal.SIGTERM, force_after=1.5)
 
     # Revoke the Celery task (terminate=True will kill the worker if already running)
     celery_app.control.revoke(
@@ -781,12 +1502,25 @@ async def cancel_scan_endpoint(scan_id: str, user_id: Optional[str] = None, db: 
         "error": "Scan cancelled by user"
     })
 
+    # If this scan was created from a scheduled scan, also mark the scheduled item as cancelled
+    try:
+        scheduled = db.query(ScheduledScan).filter(ScheduledScan.scanId == scan_id).first()
+        if scheduled:
+            update_scheduled_scan(db, scheduled.id, {
+                "status": ScheduledScanStatus.CANCELLED.value,
+                "error": "Scan cancelled by user"
+            })
+    except Exception:
+        # Best-effort: avoid blocking cancellation if scheduled lookup fails
+        pass
+
     print(f"[!] Scan {scan_id} cancelled by user", flush=True)
 
     return {
         "message": f"Scan {scan_id} cancelled successfully",
         "scan_id": backend_id,
-        "status": "CANCELLED"
+        "status": "CANCELLED",
+        "killed_process_groups": killed
     }
 
 @app.get("/scans/{scan_id}/download/{file_type}")
@@ -929,8 +1663,8 @@ async def export_scan_pdf(scan_id: str, user_id: Optional[str] = None, db: Sessi
         'scan_id': scan_id,
         'target': target_url or 'N/A',
         'status': scan.status if scan else 'completed',
-        'created_at': scan.createdAt.isoformat() if scan and scan.createdAt else datetime.now().isoformat(),
-        'completed_at': scan.completedAt.isoformat() if scan and scan.completedAt else None,
+        'created_at': iso_utc(scan.createdAt) if scan and scan.createdAt else iso_utc(datetime.now(timezone.utc)),
+        'completed_at': iso_utc(scan.completedAt) if scan and scan.completedAt else None,
         'vulnerabilities': enhanced_vulnerabilities,
         'metadata': {}
     }
@@ -989,7 +1723,7 @@ async def get_tools_status():
     tools = [
         "nmap", "nikto", "sqlmap", "dirb", "gobuster", "wpscan",
         "testssl.sh", "whatweb", "wafw00f", "sslyze", "nuclei",
-        "ffuf", "subfinder", "httpx", "wapiti"
+        "ffuf", "subfinder", "httpx", "wapiti", "naabu", "katana"
     ]
 
     status = {}
@@ -1024,6 +1758,8 @@ async def get_tools_versions():
         {"name": "Subfinder", "cmd": "subfinder", "version_args": ["-version"], "pattern": r"Version:\s*v?([\d.]+)"},
         {"name": "Gobuster", "cmd": "gobuster", "version_args": ["--version"], "pattern": r"version\s+([\d.]+)"},
         {"name": "Httpx", "cmd": "httpx", "version_args": ["-version"], "pattern": r"Current Version:\s*v?([\d.]+)"},
+        {"name": "Naabu", "cmd": "naabu", "version_args": ["-version"], "pattern": r"naabu v?([\d.]+)"},
+        {"name": "Katana", "cmd": "katana", "version_args": ["-version"], "pattern": r"katana version v?([\d.]+)"},
     ]
 
     results = []
@@ -1366,6 +2102,15 @@ async def schedule_new_scan(
             status_code=400,
             detail="Scheduled time must be in the future"
         )
+
+    # If AI analysis is requested, enforce provider and API key presence
+    if request.useAI:
+        if not request.aiProvider:
+            raise HTTPException(status_code=400, detail="AI provider is required when AI analysis is enabled")
+        if not request.aiModel:
+            raise HTTPException(status_code=400, detail="AI model is required when AI analysis is enabled")
+        if not request.aiApiKey:
+            raise HTTPException(status_code=400, detail="AI API key is required for scheduled AI analysis")
     
     # Create scheduled scan record
     scheduled_data = {
@@ -1389,6 +2134,7 @@ async def schedule_new_scan(
         "target_type": request.targetType or endpoint.targetType or "web",
         "technologies": request.technologies or (json.loads(endpoint.technologies) if endpoint.technologies else []),
         "database": request.database or endpoint.database,
+        "deep_scan": bool(request.deepScan),
     }
     
     # Convert scheduled_at to UTC for Celery eta

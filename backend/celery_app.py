@@ -4,17 +4,206 @@ Celery Application for OPT - OpenPenTest
 Handles background tasks for security scanning with retry logic and monitoring
 """
 
+import json
 import os
+import signal
+import sqlite3
+import time
 from pathlib import Path
 from datetime import datetime
-from celery import Celery, Task
+from contextlib import contextmanager
+from celery import Celery, Task, signals
+from celery.exceptions import Ignore
 from celery.schedules import crontab
 from kombu import Queue
 from dotenv import load_dotenv
 
+from ai.prompt_manager import ensure_prompts_dir
+from ai.self_refine_analyzer import SelfRefineAnalyzer
+
 # Load environment variables from parent directory
-env_path = Path(__file__).parent.parent / '.env'
+BASE_DIR = Path(__file__).parent
+LOGS_DIR = BASE_DIR / 'logs'
+LOGS_DIR.mkdir(parents=True, exist_ok=True)
+
+env_path = BASE_DIR.parent / '.env'
 load_dotenv(dotenv_path=env_path)
+
+# Registry for tracking child process groups per scan so we can kill them from API/cancel flows
+PROCESS_REGISTRY_DIR = LOGS_DIR / 'process_groups'
+PROCESS_REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _registry_file(scan_id: str) -> Path:
+    return PROCESS_REGISTRY_DIR / f"{scan_id}.json"
+
+
+def _load_registered_pgs(scan_id: str) -> set[int]:
+    path = _registry_file(scan_id)
+    if not path.exists():
+        return set()
+    try:
+        data = json.loads(path.read_text())
+        pgids = data.get('pgids', []) if isinstance(data, dict) else data
+        return {int(p) for p in pgids}
+    except Exception:
+        return set()
+
+
+def _persist_registered_pgs(scan_id: str, pgids: set[int]):
+    path = _registry_file(scan_id)
+    if not pgids:
+        try:
+            path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return
+    try:
+        path.write_text(json.dumps({'pgids': sorted(pgids)}))
+    except Exception:
+        pass
+
+
+def register_process_group(scan_id: str, pgid: int):
+    pgids = _load_registered_pgs(scan_id)
+    pgids.add(int(pgid))
+    _persist_registered_pgs(scan_id, pgids)
+
+
+def unregister_process_group(scan_id: str, pgid: int):
+    pgids = _load_registered_pgs(scan_id)
+    pgids.discard(int(pgid))
+    _persist_registered_pgs(scan_id, pgids)
+
+
+def kill_registered_process_groups(scan_id: str, reason: str = "cancel", sig: int = signal.SIGTERM, force_after: float = 5.0) -> list[int]:
+    pgids = _load_registered_pgs(scan_id)
+    if not pgids:
+        return []
+
+    killed: list[int] = []
+    print(f"[SCAN {scan_id}] Killing registered child process groups due to {reason}...")
+
+    for pgid in list(pgids):
+        try:
+            os.killpg(pgid, sig)
+            killed.append(pgid)
+        except ProcessLookupError:
+            unregister_process_group(scan_id, pgid)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[SCAN {scan_id}] Failed to send signal {sig} to pgid {pgid}: {exc}")
+
+    time.sleep(force_after)
+
+    for pgid in list(pgids):
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            unregister_process_group(scan_id, pgid)
+        except Exception:
+            pass
+
+    _persist_registered_pgs(scan_id, set())
+    return killed
+
+
+def merge_ai_validations(vulnerabilities: list[dict], ai_analysis: dict | None) -> list[dict]:
+    """Merge AI validation results into scanner vulnerabilities and return a unified list."""
+
+    merged: list[dict] = []
+
+    if not vulnerabilities:
+        return merged
+
+    if not ai_analysis or not ai_analysis.get("validations"):
+        return [v.copy() for v in vulnerabilities]
+
+    remaining_validations = [val.copy() for val in ai_analysis.get("validations", [])]
+
+    def normalize_url(raw: str | None) -> str:
+        if not raw:
+            return ""
+        clean = str(raw).split("?")[0].split("#")[0].strip()
+        return clean.lower()
+
+    for vuln in vulnerabilities:
+        candidate = vuln.copy()
+        match = None
+        vuln_url = normalize_url(candidate.get("url") or candidate.get("location"))
+        vuln_type = (candidate.get("type") or "").lower().strip()
+
+        for val in list(remaining_validations):
+            val_type = (val.get("vulnerability_type") or "").lower().strip()
+            if val_type and val_type != vuln_type:
+                continue
+
+            ai_url = normalize_url(val.get("original_vulnerability", {}).get("url"))
+            if ai_url and vuln_url and ai_url != vuln_url:
+                continue
+
+            match = val
+            remaining_validations.remove(val)
+            break
+
+        if match:
+            ai_block = {
+                "validated": match.get("validated", False),
+                "is_false_positive": match.get("is_false_positive", False),
+                "confidence": match.get("confidence"),
+                "validation_reasoning": match.get("validation_reasoning") or match.get("ai_notes"),
+                "exploit_code": match.get("exploit_code"),
+                "poc_command": match.get("poc_command"),
+                "remediation_code": match.get("remediation_code"),
+                "ai_notes": match.get("ai_notes"),
+                "provider": ai_analysis.get("provider"),
+                "model": ai_analysis.get("model"),
+            }
+
+            candidate["ai_validation"] = ai_block
+
+            if match.get("is_false_positive"):
+                candidate["ai_disposition"] = "false_positive"
+                candidate["severity"] = "INFO"
+            elif match.get("severity_adjustment"):
+                candidate["severity"] = str(match.get("severity_adjustment")).upper()
+
+        merged.append(candidate)
+
+    for leftover in remaining_validations:
+        if leftover.get("is_false_positive"):
+            continue
+
+        # Skip AI-invented vulnerabilities with example.com URLs
+        leftover_url = leftover.get("original_vulnerability", {}).get("url", "")
+        if "example.com" in str(leftover_url).lower():
+            continue
+        
+        # Skip if the URL doesn't match the target domain at all
+        if leftover_url and not any(domain in str(leftover_url).lower() for domain in ["example.com"]):
+            # This is fine, it's a real URL
+            pass
+
+        merged.append({
+            "type": leftover.get("vulnerability_type", "AI-detected issue"),
+            "severity": str(leftover.get("severity_adjustment") or "MEDIUM").upper(),
+            "description": leftover.get("validation_reasoning") or "AI detected potential risk",
+            "source": "ai_analysis",
+            "url": leftover.get("original_vulnerability", {}).get("url"),
+            "ai_validation": {
+                "validated": leftover.get("validated", True),
+                "is_false_positive": leftover.get("is_false_positive", False),
+                "confidence": leftover.get("confidence"),
+                "validation_reasoning": leftover.get("validation_reasoning"),
+                "exploit_code": leftover.get("exploit_code"),
+                "poc_command": leftover.get("poc_command"),
+                "remediation_code": leftover.get("remediation_code"),
+                "ai_notes": leftover.get("ai_notes"),
+                "provider": ai_analysis.get("provider"),
+                "model": ai_analysis.get("model"),
+            }
+        })
+
+    return merged
 
 # Redis configuration
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379")
@@ -22,6 +211,31 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379")
 REDIS_BASE = REDIS_URL.rstrip('/0123456789')
 BROKER_URL = f"{REDIS_BASE}/0"  # Database 0 for broker
 BACKEND_URL = f"{REDIS_BASE}/1"  # Database 1 for results
+
+AI_SELF_REFINE_ENABLED = os.getenv("AI_SELF_REFINE_ENABLED", "false").lower() in {"1", "true", "yes"}
+AI_SELF_REFINE_MAX_FINDINGS = int(os.getenv("AI_SELF_REFINE_MAX_FINDINGS", "30"))
+AI_SELF_REFINE_MAX_ITER = int(os.getenv("AI_SELF_REFINE_MAX_ITER", "2"))
+AI_TOKEN_BUDGET_PER_FINDING = int(os.getenv("AI_TOKEN_BUDGET_PER_FINDING", "4000"))
+
+ensure_prompts_dir()
+
+
+def _ensure_beat_schedule_file():
+    """Ensure Celery Beat schedule file is healthy; delete if corrupted."""
+    schedule_path = LOGS_DIR / "celerybeat-schedule.db"
+    try:
+        conn = sqlite3.connect(schedule_path)
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.close()
+    except Exception:
+        try:
+            schedule_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+    return schedule_path
+
+
+BEAT_SCHEDULE_FILE = _ensure_beat_schedule_file()
 
 # Create Celery app
 celery_app = Celery(
@@ -32,6 +246,13 @@ celery_app = Celery(
 )
 
 # Celery Configuration
+# Worker/queue safety limits
+VISIBILITY_TIMEOUT = int(os.getenv("CELERY_VISIBILITY_TIMEOUT", "3600"))
+STALE_SCAN_MINUTES = int(os.getenv("STALE_SCAN_CANCEL_MINUTES", "90"))
+PURGE_ON_WORKER_START = os.getenv("CELERY_PURGE_ON_START", "false").lower() not in {"0", "false", "no"}
+USER_MAX_ACTIVE_SCANS = int(os.getenv("USER_MAX_ACTIVE_SCANS", "5"))
+DISPATCH_INTERVAL_SECONDS = int(os.getenv("DISPATCH_INTERVAL_SECONDS", "30"))
+
 celery_app.conf.update(
     # Task execution settings
     task_serializer='json',
@@ -51,6 +272,11 @@ celery_app.conf.update(
     result_expires=3600,  # Results expire after 1 hour
     result_backend_transport_options={'master_name': 'mymaster'},
 
+    # Broker settings
+    broker_transport_options={
+        'visibility_timeout': VISIBILITY_TIMEOUT,  # Re-queue if not acked within this window
+    },
+
     # Worker settings
     worker_prefetch_multiplier=1,  # One task at a time (for heavy scans)
     worker_max_tasks_per_child=50,  # Restart worker after 50 tasks (prevent memory leaks)
@@ -67,18 +293,243 @@ celery_app.conf.update(
     worker_send_task_events=True,
     task_send_sent_event=True,
 
+    # Beat schedule storage
+    beat_scheduler='celery.beat:PersistentScheduler',
+    beat_schedule_filename=str(BEAT_SCHEDULE_FILE),
+
     # Beat schedule (periodic tasks)
     beat_schedule={
         'cleanup-zombie-scans': {
             'task': 'celery_app.cleanup_zombie_scans',
             'schedule': crontab(minute='*/30'),  # Every 30 minutes
+            'options': {'queue': 'cleanup'},
         },
         'cleanup-old-results': {
             'task': 'celery_app.cleanup_old_results',
             'schedule': crontab(hour='3', minute='0'),  # Daily at 3 AM
+            'options': {'queue': 'cleanup'},
+        },
+        'dispatch-queued-scans': {
+            'task': 'celery_app.dispatch_queued_scans',
+            'schedule': DISPATCH_INTERVAL_SECONDS,
+            'options': {'queue': 'cleanup'},
         },
     },
 )
+
+
+def _cancel_stale_scans_on_startup():
+    """Cancel scans stuck in QUEUED/RUNNING for too long to avoid ghost tasks."""
+    from sqlalchemy import text
+    cancelled = 0
+    with db_session() as db:
+        try:
+            sql = text(f"""
+                UPDATE Scan
+                SET status = 'CANCELLED',
+                    error = 'Cancelled on worker start: stale queued/running scan',
+                    completedAt = NOW()
+                WHERE status IN ('QUEUED','RUNNING')
+                  AND createdAt < NOW() - INTERVAL {STALE_SCAN_MINUTES} MINUTE
+            """)
+            result = db.execute(sql)
+            db.commit()
+            cancelled = result.rowcount
+            if cancelled:
+                print(f"[BOOT] Cancelled {cancelled} stale scan(s) on worker start")
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            print(f"[BOOT] Failed to cancel stale scans: {exc}")
+    return cancelled
+
+
+@signals.celeryd_init.connect
+def bootstrap_worker(**kwargs):
+    """Purge broker queue and cancel stale DB scans when the worker starts."""
+    if PURGE_ON_WORKER_START:
+        try:
+            purged = celery_app.control.purge()
+            print(f"[BOOT] Purged {purged} pending task(s) from broker on worker start")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[BOOT] Queue purge failed: {exc}")
+
+    _cancel_stale_scans_on_startup()
+
+
+@celery_app.task(name='celery_app.dispatch_queued_scans')
+def dispatch_queued_scans():
+    """Dispatch one queued scan per user if they have no RUNNING scans."""
+    from sqlalchemy import text
+    from encryption import decrypt_api_key
+    dispatched = 0
+    scheduled_dispatched = 0
+
+    with db_session() as db:
+        try:
+            # Find users with queued scans
+            queued_users = db.execute(text("""
+                SELECT DISTINCT userId FROM Scan WHERE status = 'QUEUED'
+            """)).fetchall()
+
+            for row in queued_users:
+                user_id = row.userId
+
+                running = db.execute(text("""
+                    SELECT COUNT(*) AS c FROM Scan
+                    WHERE userId = :uid AND status = 'RUNNING'
+                """), {'uid': user_id}).scalar()
+
+                if running > 0:
+                    continue  # Respect 1-running-per-user
+
+                # Oldest queued for this user
+                scan = db.execute(text("""
+                    SELECT id, backendScanId, target, useAI, aiProvider, userId
+                    FROM Scan
+                    WHERE userId = :uid AND status = 'QUEUED'
+                    ORDER BY createdAt ASC
+                    LIMIT 1
+                """), {'uid': user_id}).first()
+
+                if not scan:
+                    continue
+
+                # Fetch user and optional AI key
+                user_row = db.execute(text("""
+                    SELECT id, openaiApiKey, anthropicApiKey, googleApiKey
+                    FROM User WHERE id = :uid
+                """), {'uid': user_id}).first()
+
+                ai_api_key = None
+                if scan.useAI and scan.aiProvider:
+                    provider = scan.aiProvider.lower()
+                    encrypted_key = None
+                    if provider == 'openai':
+                        encrypted_key = user_row.openaiApiKey if user_row else None
+                    elif provider == 'anthropic':
+                        encrypted_key = user_row.anthropicApiKey if user_row else None
+                    elif provider in {'gemini', 'google'}:
+                        encrypted_key = user_row.googleApiKey if user_row else None
+                    if encrypted_key:
+                        ai_api_key = decrypt_api_key(encrypted_key)
+
+                # Mark as RUNNING before dispatch to avoid double-enqueue when multiple dispatchers run
+                updated = db.execute(text(
+                    """
+                    UPDATE Scan
+                    SET status = 'RUNNING', startedAt = COALESCE(startedAt, NOW()), progress = 0
+                    WHERE backendScanId = :bid AND status = 'QUEUED'
+                    """
+                ), {'bid': scan.backendScanId}).rowcount
+                db.commit()
+
+                if updated != 1:
+                    # Another dispatcher already took it; skip to prevent duplicate run_scan tasks
+                    continue
+
+                celery_app.send_task(
+                    'celery_app.run_scan',
+                    args=[
+                        scan.backendScanId,
+                        scan.target,
+                        bool(scan.useAI),
+                        scan.aiProvider.lower() if scan.aiProvider else 'none',
+                        ai_api_key,
+                        {}
+                    ],
+                    task_id=scan.backendScanId,
+                    queue='scans'
+                )
+
+                dispatched += 1
+
+            # Resurrect scheduled scans that are due now (handles lost ETA tasks)
+            scheduled_due = db.execute(text("""
+                SELECT ss.id, ss.userId, ss.endpointId, ss.useAI, ss.aiProvider, ss.aiModel,
+                       ss.targetType, ss.technologies, ss.database, ss.scheduledAt, e.url
+                FROM ScheduledScan ss
+                JOIN Endpoint e ON e.id = ss.endpointId
+                WHERE ss.status = 'QUEUED'
+                  AND ss.scheduledAt <= NOW()
+                ORDER BY ss.scheduledAt ASC
+            """)).fetchall()
+
+            for ss in scheduled_due:
+                # Skip if user already has a running scan
+                running = db.execute(text("""
+                    SELECT COUNT(*) FROM Scan
+                    WHERE userId = :uid AND status = 'RUNNING'
+                """), {'uid': ss.userId}).scalar()
+                if running > 0:
+                    continue
+
+                # Fetch user keys once per scheduled scan
+                user_row = db.execute(text("""
+                    SELECT id, openaiApiKey, anthropicApiKey, googleApiKey
+                    FROM User WHERE id = :uid
+                """), {'uid': ss.userId}).first()
+
+                ai_api_key = None
+                if ss.useAI and ss.aiProvider:
+                    provider = ss.aiProvider.lower()
+                    encrypted_key = None
+                    if provider == 'openai':
+                        encrypted_key = user_row.openaiApiKey if user_row else None
+                    elif provider == 'anthropic':
+                        encrypted_key = user_row.anthropicApiKey if user_row else None
+                    elif provider in {'gemini', 'google'}:
+                        encrypted_key = user_row.googleApiKey if user_row else None
+                    if encrypted_key:
+                        ai_api_key = decrypt_api_key(encrypted_key)
+
+                options = {
+                    'target_type': ss.targetType or 'web',
+                    'technologies': json.loads(ss.technologies) if ss.technologies else [],
+                    'database': ss.database,
+                }
+
+                result = celery_app.send_task(
+                    'celery_app.run_scan',
+                    args=[
+                        ss.id,
+                        ss.url,
+                        bool(ss.useAI),
+                        ss.aiProvider.lower() if ss.aiProvider else 'none',
+                        ai_api_key,
+                        options
+                    ],
+                    task_id=f"scheduled-{ss.id}",
+                    queue='scans'
+                )
+
+                db.execute(text("""
+                    UPDATE ScheduledScan
+                    SET celeryTaskId = :tid
+                    WHERE id = :sid
+                """), {'tid': result.id, 'sid': ss.id})
+
+                scheduled_dispatched += 1
+
+            if scheduled_dispatched:
+                db.commit()
+
+            return {'dispatched': dispatched, 'scheduled_dispatched': scheduled_dispatched}
+
+        except Exception as exc:  # noqa: BLE001
+            print(f"[DISPATCH] Error dispatching queued scans: {exc}")
+            raise
+
+
+@contextmanager
+def db_session():
+    """Provide a transactional scope around a series of operations."""
+    from database import SessionLocal  # Local import to avoid circulars at module import time
+
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
 
 
 class ScanTask(Task):
@@ -129,364 +580,645 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
         options: Additional scan options
     """
     from database import (
-        get_db, update_scan, get_scan_by_id, create_scan,
+        update_scan, get_scan_by_id, create_scan,
         get_scheduled_scan_by_id, update_scheduled_scan, ScheduledScanStatus
     )
     from owasp_auditor import OWASPAuditor
     from enhanced_ai_analyzer import AIVulnerabilityAnalyzer  # Uses real AI APIs
     from pathlib import Path
     import uuid
+    import requests
+    import json
+    import urllib3
 
-    db = next(get_db())
-    
-    # Check if this is a scheduled scan (scan_id is a ScheduledScan ID)
-    scheduled_scan = get_scheduled_scan_by_id(db, scan_id)
+    scheduled_scan_id = None
     actual_scan_id = scan_id
-    
-    if scheduled_scan:
-        # This is a scheduled scan - create a new Scan record
-        print(f"\n{'='*70}")
-        print(f"[SCHEDULED SCAN] Executing scheduled scan: {scan_id}")
-        print(f"[SCHEDULED SCAN] Creating new Scan record...")
-        print(f"{'='*70}\n")
-        
-        # Generate new scan ID
-        new_scan_id = str(uuid.uuid4())
-        
-        # Create the actual Scan record (Scan model does NOT have endpointId)
-        scan_data = {
-            'id': new_scan_id,
-            'backendScanId': new_scan_id,
-            'userId': scheduled_scan.userId,
-            'target': target,
-            'status': 'RUNNING',
-            'useAI': use_ai,
-            'aiProvider': ai_provider if use_ai else None,
-            'targetType': scheduled_scan.targetType or options.get('target_type', 'web'),
-            'technologies': scheduled_scan.technologies,
-            'database': scheduled_scan.database,
-            'progress': 0,
-            'startedAt': datetime.utcnow(),
-        }
-        
-        new_scan = create_scan(db, scan_data)
-        actual_scan_id = new_scan.id
-        
-        # Update the ScheduledScan with the new scan ID and status
-        update_scheduled_scan(db, scan_id, {
-            'scanId': actual_scan_id,
-            'status': ScheduledScanStatus.RUNNING.value,
-            'executedAt': datetime.utcnow()
-        })
-        
-        print(f"[SCHEDULED SCAN] Created Scan: {actual_scan_id}")
-    else:
-        # Regular scan - update existing scan
-        update_scan(db, actual_scan_id, {
-            'status': 'RUNNING',
-            'startedAt': datetime.utcnow(),
-            'progress': 0
-        })
 
-    # Keep track of scheduled scan ID for final update
-    scheduled_scan_id = scan_id if scheduled_scan else None
-    
-    # Debug: Print AI configuration
-    print(f"\n{'='*70}")
-    print(f"[AI CONFIG] Scan: {actual_scan_id}")
-    print(f"[AI CONFIG] use_ai: {use_ai}")
-    print(f"[AI CONFIG] ai_provider: {ai_provider}")
-    print(f"[AI CONFIG] ai_api_key: {'***' + ai_api_key[-4:] if ai_api_key and len(ai_api_key) > 4 else 'None'}")
-    if scheduled_scan_id:
-        print(f"[AI CONFIG] Scheduled Scan ID: {scheduled_scan_id}")
-    print(f"{'='*70}\n")
-    
-    # Use actual_scan_id for the rest of the scan
-    scan_id = actual_scan_id
+    verify_ssl = options.get('verify_ssl', os.getenv("SCANNER_VERIFY_SSL", "true").lower() not in {"0", "false", "no"})
+    if not verify_ssl:
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-    try:
+    command_timeout = int(options.get('command_timeout', 300))
+    command_retries = int(options.get('command_retries', 0))
 
-        # Create output directory
-        output_dir = Path('./scans') / scan_id
-        output_dir.mkdir(parents=True, exist_ok=True)
+    process_groups: set[int] = set()
 
-        update_scan(db, scan_id, {'outputDir': str(output_dir)})
-
-        # ================================================================
-        # PRE-SCAN: Host Connectivity Check
-        # ================================================================
-        print(f"[SCAN {scan_id}] Pre-scan: Checking host connectivity...")
-        update_scan(db, scan_id, {
-            'currentPhase': 'connectivity_check',
-            'progress': 1
-        })
-        
-        import requests
-        from urllib.parse import urlparse
-        
+    def register_process(pid: int):
         try:
-            # Parse URL and extract hostname
-            parsed = urlparse(target)
-            test_url = target if target.startswith(('http://', 'https://')) else f'https://{target}'
-            
-            # Try to connect with a short timeout
-            response = requests.head(
-                test_url, 
-                timeout=15, 
-                allow_redirects=True,
-                verify=False,  # Don't fail on self-signed certs
-                headers={'User-Agent': 'Mozilla/5.0 (compatible; SecurityScanner/1.0)'}
-            )
-            
-            print(f"[SCAN {scan_id}] ✓ Host is reachable (HTTP {response.status_code})")
-            
-        except requests.exceptions.ConnectTimeout:
-            error_msg = f"Host unreachable: Connection to {target} timed out after 15 seconds. The server is not responding."
-            print(f"[SCAN {scan_id}] ✗ {error_msg}")
-            
-            update_scan(db, scan_id, {
-                'status': 'FAILED',
-                'error': error_msg,
-                'completedAt': datetime.utcnow(),
-                'currentPhase': 'connectivity_check_failed'
-            })
-            
-            # Update scheduled scan if applicable
-            if scheduled_scan_id:
-                update_scheduled_scan(db, scheduled_scan_id, {
-                    'status': ScheduledScanStatus.FAILED.value,
-                    'executedAt': datetime.utcnow()
-                })
-            
-            return {'status': 'FAILED', 'error': error_msg}
-            
-        except requests.exceptions.ConnectionError as e:
-            error_msg = f"Host unreachable: Cannot connect to {target}. The server may be down or blocking connections."
-            print(f"[SCAN {scan_id}] ✗ {error_msg}")
-            
-            update_scan(db, scan_id, {
-                'status': 'FAILED',
-                'error': error_msg,
-                'completedAt': datetime.utcnow(),
-                'currentPhase': 'connectivity_check_failed'
-            })
-            
-            if scheduled_scan_id:
-                update_scheduled_scan(db, scheduled_scan_id, {
-                    'status': ScheduledScanStatus.FAILED.value,
-                    'executedAt': datetime.utcnow()
-                })
-            
-            return {'status': 'FAILED', 'error': error_msg}
-            
-        except requests.exceptions.TooManyRedirects:
-            error_msg = f"Host unreachable: Too many redirects when accessing {target}. Check the URL."
-            print(f"[SCAN {scan_id}] ✗ {error_msg}")
-            
-            update_scan(db, scan_id, {
-                'status': 'FAILED',
-                'error': error_msg,
-                'completedAt': datetime.utcnow(),
-                'currentPhase': 'connectivity_check_failed'
-            })
-            
-            if scheduled_scan_id:
-                update_scheduled_scan(db, scheduled_scan_id, {
-                    'status': ScheduledScanStatus.FAILED.value,
-                    'executedAt': datetime.utcnow()
-                })
-            
-            return {'status': 'FAILED', 'error': error_msg}
-            
-        except Exception as e:
-            # Other errors - try to continue (might be a valid but unusual response)
-            print(f"[SCAN {scan_id}] ⚠ Warning during connectivity check: {str(e)[:100]}")
-            print(f"[SCAN {scan_id}] Proceeding with scan anyway...")
+            process_groups.add(pid)
+            register_process_group(scan_id, pid)
+        except Exception:
+            pass
 
-        # Initialize auditor
-        auditor = OWASPAuditor(target, str(output_dir), options)
-
-        # Update progress function with heartbeat timestamp
-        def update_progress(phase: str, progress: int):
-            update_scan(db, scan_id, {
-                'currentPhase': phase,
-                'progress': progress,
-                'updatedAt': datetime.utcnow()
-            })
-            # Update Celery task state for monitoring
-            self.update_state(
-                state='PROGRESS',
-                meta={'progress': progress, 'phase': phase}
-            )
-
-        # Phase 0: Intelligent Detection (5%)
-        print(f"[SCAN {scan_id}] Phase 0: Intelligent Detection")
-        update_progress('phase_00_intelligent_detection', 5)
-        auditor.phase_00_intelligent_detection()
-
-        # Phase 1: Reconnaissance (15%)
-        print(f"[SCAN {scan_id}] Phase 1: Reconnaissance")
-        update_progress('phase_01_reconnaissance', 15)
-        auditor.phase_01_reconnaissance()
-
-        # Phase 2: Vulnerability Scanning (25%)
-        print(f"[SCAN {scan_id}] Phase 2: Vulnerability Scanning")
-        update_progress('phase_02_vulnerability_scanning', 25)
-        auditor.phase_02_vulnerability_scanning()
-
-        # Phase 3: Injection Testing (35%)
-        print(f"[SCAN {scan_id}] Phase 3: Injection Testing")
-        update_progress('phase_03_injection_testing', 35)
-        auditor.phase_03_injection_testing()
-
-        # Phase 4: Authentication Testing (45%)
-        print(f"[SCAN {scan_id}] Phase 4: Authentication Testing")
-        update_progress('phase_04_authentication_testing', 45)
-        auditor.phase_04_authentication_testing()
-
-        # Phase 5: Directory Enumeration (55%)
-        print(f"[SCAN {scan_id}] Phase 5: Directory Enumeration")
-        update_progress('phase_05_directory_enumeration', 55)
-        auditor.phase_05_directory_enumeration()
-
-        # Phase 6: CMS Detection (65%)
-        print(f"[SCAN {scan_id}] Phase 6: CMS Detection")
-        update_progress('phase_06_cms_detection', 65)
-        auditor.phase_06_cms_detection()
-
-        # Phase 7: API Testing (70%)
-        print(f"[SCAN {scan_id}] Phase 7: API Testing")
-        update_progress('phase_07_api_testing', 70)
-        auditor.phase_07_api_testing()
-
-        # Phase 8: Advanced Tools (80%)
-        print(f"[SCAN {scan_id}] Phase 8: Advanced Tools")
-        update_progress('phase_08_advanced_tools', 80)
-        auditor.phase_08_advanced_tools()
-
-        # Phase 9: Nuclei Scanning (90%)
-        print(f"[SCAN {scan_id}] Phase 9: Nuclei Scanning")
-        update_progress('phase_09_nuclei_scanning', 90)
-        auditor.phase_09_nuclei_scanning()
-
-        # Extract and deduplicate vulnerabilities
-        print(f"[SCAN {scan_id}] Extracting vulnerabilities...")
-        raw_vulnerabilities = auditor.extract_vulnerabilities()
-
-        # Try to import and use deduplicator
+    def unregister_process(pid: int):
         try:
-            from vulnerability_deduplicator import deduplicate_vulnerabilities
-            print(f"[SCAN {scan_id}] Deduplicating vulnerabilities...")
-            auditor.vulnerabilities, dedup_stats = deduplicate_vulnerabilities(raw_vulnerabilities)
-            print(f"[SCAN {scan_id}] Removed {dedup_stats['duplicates_removed']} duplicates")
-        except ImportError:
-            print(f"[SCAN {scan_id}] Deduplicator not available, using raw vulnerabilities")
-            auditor.vulnerabilities = raw_vulnerabilities
+            process_groups.discard(pid)
+            unregister_process_group(scan_id, pid)
+        except Exception:
+            pass
 
-        # Generate final report
-        print(f"[SCAN {scan_id}] Generating report...")
-        update_progress('generating_report', 95)
+    def kill_process_groups(reason: str = "cancel", sig: int = signal.SIGTERM, force_after: float = 5.0):
+        pgids = set(process_groups) | _load_registered_pgs(scan_id)
+        if not pgids:
+            return
+        print(f"[SCAN {scan_id}] Killing child process groups due to {reason}...")
+        for pid in list(pgids):
+            try:
+                os.killpg(pid, sig)
+            except ProcessLookupError:
+                unregister_process(pid)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[SCAN {scan_id}] Failed to send signal {sig} to pgid {pid}: {exc}")
+        time.sleep(force_after)
+        for pid in list(pgids):
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                unregister_process(pid)
+            except Exception:
+                pass
+        for pid in list(pgids):
+            unregister_process(pid)
 
-        # Analyze results for findings
-        findings = auditor.analyze_results()
-        auditor.generate_report(findings, auditor.vulnerabilities)
+    original_sigterm = signal.getsignal(signal.SIGTERM)
+    original_sigint = signal.getsignal(signal.SIGINT)
 
-        # Count vulnerabilities
-        vulnerabilities = auditor.vulnerabilities
-        severity_counts = {
-            'critical': len([v for v in vulnerabilities if v.get('severity') == 'CRITICAL']),
-            'high': len([v for v in vulnerabilities if v.get('severity') == 'HIGH']),
-            'medium': len([v for v in vulnerabilities if v.get('severity') == 'MEDIUM']),
-            'low': len([v for v in vulnerabilities if v.get('severity') == 'LOW']),
-            'info': len([v for v in vulnerabilities if v.get('severity') == 'INFO'])
-        }
+    def _signal_handler(signum, frame):  # noqa: ANN001, ARG001
+        kill_process_groups("signal", sig=signal.SIGTERM, force_after=2.0)
+        if signum == signal.SIGTERM and original_sigterm:
+            signal.signal(signal.SIGTERM, original_sigterm)
+        if signum == signal.SIGINT and original_sigint:
+            signal.signal(signal.SIGINT, original_sigint)
+        raise Ignore()
 
-        # Phase 10: AI Analysis (if enabled)
-        if use_ai and ai_provider != 'none':
-            print(f"[SCAN {scan_id}] Phase 10: AI Analysis")
-            update_progress('phase_10_ai_analysis', 98)
+    signal.signal(signal.SIGTERM, _signal_handler)
+    signal.signal(signal.SIGINT, _signal_handler)
+
+    with db_session() as db:
+        try:
+            def abort_if_revoked(phase: str = "revoked"):
+                """Stop gracefully if task was revoked, updating DB state."""
+                # When called directly (tests/scripts), Celery request may not exist
+                if getattr(self, "request", None) is None:
+                    return
+                if getattr(self.request, "called_directly", False):
+                    return
+                if getattr(self.request, "is_revoked", None) and self.request.is_revoked():
+                    update_scan(db, scan_id, {
+                        'status': 'CANCELLED',
+                        'completedAt': datetime.utcnow(),
+                        'currentPhase': phase,
+                        'error': 'Scan cancelled by user'
+                    })
+                    if scheduled_scan_id:
+                        update_scheduled_scan(db, scheduled_scan_id, {
+                            'status': ScheduledScanStatus.CANCELLED.value,
+                            'error': 'Scan cancelled by user'
+                        })
+                    print(f"[SCAN {scan_id}] Cancelled (revoked) at phase: {phase}")
+                    kill_process_groups("revoked", sig=signal.SIGTERM, force_after=2.0)
+                    raise Ignore()
+
+            def _compact_phase_results(phases: dict) -> dict:
+                keys = {"success", "vulnerabilities", "findings", "critical", "high", "medium", "low", "error", "reason", "notes"}
+                summary: dict = {}
+                for phase_name, data in (phases or {}).items():
+                    if not data:
+                        continue
+                    if isinstance(data, dict):
+                        entry: dict = {}
+                        for key, val in data.items():
+                            if isinstance(val, dict):
+                                filtered = {k: val.get(k) for k in keys if val.get(k) is not None}
+                                if filtered:
+                                    entry[key] = filtered
+                            elif key in keys and val is not None:
+                                entry[key] = val
+                        summary[phase_name] = entry
+                    else:
+                        summary[phase_name] = data
+                return summary
+
+            def _load_tech_detection(path: Path) -> dict | None:
+                if not path.exists():
+                    return None
+                try:
+                    return json.loads(path.read_text())
+                except Exception:
+                    return None
+
+            def _infer_tech_stack(provided: list | None, detected: dict | None) -> str:
+                names: list[str] = []
+                for item in provided or []:
+                    try:
+                        names.append(str(item).lower())
+                    except Exception:
+                        continue
+
+                tech_map = detected or {}
+                for cat in ("frameworks", "languages", "cms", "user_specified"):
+                    for tech in tech_map.get(cat, []) or []:
+                        name = str(tech.get("name", "")).lower()
+                        if name:
+                            names.append(name)
+
+                for cand in names:
+                    if "laravel" in cand:
+                        return "laravel"
+                    if "wordpress" in cand:
+                        return "wordpress"
+                    if "node" in cand or "express" in cand or "next" in cand:
+                        return "nodejs"
+                    if "spring" in cand:
+                        return "springboot"
+                    if "django" in cand:
+                        return "django"
+                    if "flask" in cand:
+                        return "flask"
+                    if "graphql" in cand:
+                        return "graphql"
+                    if "php" in cand:
+                        return "laravel"
+
+                return "general"
+            # Check if this is a scheduled scan (scan_id is a ScheduledScan ID)
+            scheduled_scan = get_scheduled_scan_by_id(db, scan_id)
+
+            if scheduled_scan:
+                print(f"\n{'='*70}")
+                print(f"[SCHEDULED SCAN] Executing scheduled scan: {scan_id}")
+                print(f"[SCHEDULED SCAN] Creating new Scan record...")
+                print(f"{'='*70}\n")
+
+                new_scan_id = str(uuid.uuid4())
+                scan_data = {
+                    'id': new_scan_id,
+                    'backendScanId': new_scan_id,
+                    'userId': scheduled_scan.userId,
+                    'target': target,
+                    'status': 'RUNNING',
+                    'useAI': use_ai,
+                    'aiProvider': ai_provider if use_ai else None,
+                    'targetType': scheduled_scan.targetType or options.get('target_type', 'web'),
+                    'technologies': scheduled_scan.technologies,
+                    'database': scheduled_scan.database,
+                    'progress': 0,
+                    'startedAt': datetime.utcnow(),
+                }
+
+                new_scan = create_scan(db, scan_data)
+                actual_scan_id = new_scan.id
+
+                update_scheduled_scan(db, scan_id, {
+                    'scanId': actual_scan_id,
+                    'status': ScheduledScanStatus.RUNNING.value,
+                    'executedAt': datetime.utcnow()
+                })
+
+                print(f"[SCHEDULED SCAN] Created Scan: {actual_scan_id}")
+            else:
+                update_scan(db, actual_scan_id, {
+                    'status': 'RUNNING',
+                    'startedAt': datetime.utcnow(),
+                    'progress': 0
+                })
+
+            scheduled_scan_id = scan_id if scheduled_scan else None
+
+            print(f"\n{'='*70}")
+            print(f"[AI CONFIG] Scan: {actual_scan_id}")
+            print(f"[AI CONFIG] use_ai: {use_ai}")
+            print(f"[AI CONFIG] ai_provider: {ai_provider}")
+            print(f"[AI CONFIG] ai_api_key: {'***' + ai_api_key[-4:] if ai_api_key and len(ai_api_key) > 4 else 'None'}")
+            if scheduled_scan_id:
+                print(f"[AI CONFIG] Scheduled Scan ID: {scheduled_scan_id}")
+            print(f"{'='*70}\n")
+
+            scan_id = actual_scan_id
+
+            abort_if_revoked("initializing")
+
+            # Create output directory
+            output_dir = Path('./scans') / scan_id
+            output_dir.mkdir(parents=True, exist_ok=True)
+
+            update_scan(db, scan_id, {'outputDir': str(output_dir)})
+
+            # ================================================================
+            # PRE-SCAN: Host Connectivity Check
+            # ================================================================
+            print(f"[SCAN {scan_id}] Pre-scan: Checking host connectivity...")
+            update_scan(db, scan_id, {
+                'currentPhase': 'connectivity_check',
+                'progress': 1
+            })
+            abort_if_revoked("connectivity_check")
 
             try:
-                analyzer = AIVulnerabilityAnalyzer(
-                    provider=ai_provider,
-                    api_key=ai_api_key
+                test_url = target if target.startswith(('http://', 'https://')) else f'https://{target}'
+                response = requests.head(
+                    test_url,
+                    timeout=15,
+                    allow_redirects=True,
+                    verify=verify_ssl,
+                    headers={'User-Agent': 'Mozilla/5.0 (compatible; SecurityScanner/1.0)'}
                 )
 
-                ai_analysis = analyzer.analyze_vulnerabilities(
-                    vulnerabilities=vulnerabilities,
-                    target=target,
-                    scan_metadata={
-                        'scan_id': scan_id,
-                        'target': target,
-                        'total_vulnerabilities': len(vulnerabilities)
-                    }
-                )
+                print(f"[SCAN {scan_id}] ✓ Host is reachable (HTTP {response.status_code}) | verify_ssl={verify_ssl}")
 
-                # Save AI analysis
-                ai_report_file = output_dir / 'ai_analysis.json'
-                import json
-                with open(ai_report_file, 'w') as f:
-                    json.dump(ai_analysis, f, indent=2)
+            except requests.exceptions.ConnectTimeout:
+                error_msg = f"Host unreachable: Connection to {target} timed out after 15 seconds. The server is not responding."
+                print(f"[SCAN {scan_id}] ✗ {error_msg}")
 
-            except Exception as e:
-                print(f"[SCAN {scan_id}] AI analysis failed: {e}")
+                update_scan(db, scan_id, {
+                    'status': 'FAILED',
+                    'error': error_msg,
+                    'completedAt': datetime.utcnow(),
+                    'currentPhase': 'connectivity_check_failed'
+                })
 
-        # Calculate duration
-        scan = get_scan_by_id(db, scan_id)
-        duration = None
-        if scan and scan.startedAt:
-            duration = int((datetime.utcnow() - scan.startedAt).total_seconds())
+                if scheduled_scan_id:
+                    update_scheduled_scan(db, scheduled_scan_id, {
+                        'status': ScheduledScanStatus.FAILED.value,
+                        'executedAt': datetime.utcnow()
+                    })
 
-        # Update final status
-        update_scan(db, scan_id, {
-            'status': 'COMPLETED',
-            'progress': 100,
-            'completedAt': datetime.utcnow(),
-            'totalVulnerabilities': len(vulnerabilities),
-            'criticalCount': severity_counts['critical'],
-            'highCount': severity_counts['high'],
-            'mediumCount': severity_counts['medium'],
-            'lowCount': severity_counts['low'],
-            'infoCount': severity_counts['info'],
-            'duration': duration
-        })
-        
-        # Update ScheduledScan status if this was a scheduled scan
-        if scheduled_scan_id:
-            update_scheduled_scan(db, scheduled_scan_id, {
-                'status': ScheduledScanStatus.COMPLETED.value
+                return {'status': 'FAILED', 'error': error_msg}
+
+            except requests.exceptions.ConnectionError:
+                error_msg = f"Host unreachable: Cannot connect to {target}. The server may be down or blocking connections."
+                print(f"[SCAN {scan_id}] ✗ {error_msg}")
+
+                update_scan(db, scan_id, {
+                    'status': 'FAILED',
+                    'error': error_msg,
+                    'completedAt': datetime.utcnow(),
+                    'currentPhase': 'connectivity_check_failed'
+                })
+
+                if scheduled_scan_id:
+                    update_scheduled_scan(db, scheduled_scan_id, {
+                        'status': ScheduledScanStatus.FAILED.value,
+                        'executedAt': datetime.utcnow()
+                    })
+
+                return {'status': 'FAILED', 'error': error_msg}
+
+            except requests.exceptions.TooManyRedirects:
+                error_msg = f"Host unreachable: Too many redirects when accessing {target}. Check the URL."
+                print(f"[SCAN {scan_id}] ✗ {error_msg}")
+
+                update_scan(db, scan_id, {
+                    'status': 'FAILED',
+                    'error': error_msg,
+                    'completedAt': datetime.utcnow(),
+                    'currentPhase': 'connectivity_check_failed'
+                })
+
+                if scheduled_scan_id:
+                    update_scheduled_scan(db, scheduled_scan_id, {
+                        'status': ScheduledScanStatus.FAILED.value,
+                        'executedAt': datetime.utcnow()
+                    })
+
+                return {'status': 'FAILED', 'error': error_msg}
+
+            except Exception as e:  # noqa: BLE001
+                print(f"[SCAN {scan_id}] ⚠ Warning during connectivity check: {str(e)[:100]}")
+                print(f"[SCAN {scan_id}] Proceeding with scan anyway...")
+
+            auditor = OWASPAuditor(
+                target,
+                str(output_dir),
+                options,
+                verify_ssl=verify_ssl,
+                command_timeout=command_timeout,
+                command_retries=command_retries,
+                process_tracker={"register": register_process, "unregister": unregister_process},
+            )
+
+            def update_progress(phase: str, progress: int):
+                abort_if_revoked(phase)
+                update_scan(db, scan_id, {
+                    'currentPhase': phase,
+                    'progress': progress,
+                    'updatedAt': datetime.utcnow()
+                })
+                self.update_state(state='PROGRESS', meta={'progress': progress, 'phase': phase})
+
+            print(f"[SCAN {scan_id}] Phase 0: Intelligent Detection")
+            update_progress('phase_00_intelligent_detection', 5)
+            auditor.phase_00_intelligent_detection()
+
+            print(f"[SCAN {scan_id}] Phase 1: Reconnaissance")
+            update_progress('phase_01_reconnaissance', 15)
+            auditor.phase_01_reconnaissance()
+
+            print(f"[SCAN {scan_id}] Phase 2: Vulnerability Scanning")
+            update_progress('phase_02_vulnerability_scanning', 25)
+            auditor.phase_02_vulnerability_scanning()
+
+            print(f"[SCAN {scan_id}] Phase 3: Injection Testing")
+            update_progress('phase_03_injection_testing', 35)
+            auditor.phase_03_injection_testing()
+
+            print(f"[SCAN {scan_id}] Phase 4: Authentication Testing")
+            update_progress('phase_04_authentication_testing', 45)
+            auditor.phase_04_authentication_testing()
+
+            print(f"[SCAN {scan_id}] Phase 5: Directory Enumeration")
+            update_progress('phase_05_directory_enumeration', 55)
+            auditor.phase_05_directory_enumeration()
+
+            print(f"[SCAN {scan_id}] Phase 6: CMS Detection")
+            update_progress('phase_06_cms_detection', 65)
+            auditor.phase_06_cms_detection()
+
+            print(f"[SCAN {scan_id}] Phase 7: API Testing")
+            update_progress('phase_07_api_testing', 70)
+            auditor.phase_07_api_testing()
+
+            print(f"[SCAN {scan_id}] Phase 8: Advanced Tools")
+            update_progress('phase_08_advanced_tools', 80)
+            auditor.phase_08_advanced_tools()
+
+            print(f"[SCAN {scan_id}] Phase 9: Nuclei Scanning")
+            update_progress('phase_09_nuclei_scanning', 85)
+            auditor.phase_09_nuclei_scanning()
+
+            # ================================================================
+            # Phase 10: Active Intelligence Testing (AI-guided active tests)
+            # ================================================================
+            active_testing_results = None
+            active_testing_enabled = options.get('active_testing', True)  # Enable by default
+            
+            if active_testing_enabled:
+                print(f"[SCAN {scan_id}] Phase 10: Active Intelligence Testing")
+                update_progress('phase_10_active_testing', 90)
+                
+                try:
+                    from scanners.ai_active_analyzer import run_active_scan_sync
+                    
+                    # Get detected technologies for context
+                    tech_detection = (auditor.results.get('intelligent_detection', {})
+                                     .get('tech_detection', {})
+                                     .get('technologies', {}))
+                    tech_list = []
+                    for cat in ['frameworks', 'cms', 'languages', 'servers']:
+                        for t in tech_detection.get(cat, []):
+                            tech_list.append(t.get('name', ''))
+                    
+                    # Run active testing (AI-optional)
+                    active_testing_results = run_active_scan_sync(
+                        url=target,
+                        ai_provider=ai_provider if use_ai else None,
+                        ai_model=options.get('ai_model'),
+                        api_key=ai_api_key if use_ai else None,
+                        technologies=tech_list
+                    )
+                    
+                    # Save active testing results
+                    active_report_file = output_dir / 'active_testing.json'
+                    with open(active_report_file, 'w') as f:
+                        json.dump(active_testing_results, f, indent=2, ensure_ascii=False)
+                    
+                    # Log summary
+                    summary = active_testing_results.get('summary', {})
+                    print(f"[SCAN {scan_id}] Active Testing: {summary.get('forms_detected', 0)} forms, "
+                          f"{summary.get('tests_run', 0)} tests, "
+                          f"{summary.get('vulnerabilities_found', 0)} vulnerabilities")
+                    
+                except Exception as active_exc:
+                    print(f"[SCAN {scan_id}] Active testing failed (non-critical): {active_exc}")
+                    active_testing_results = {'error': str(active_exc)}
+
+            print(f"[SCAN {scan_id}] Extracting vulnerabilities...")
+            raw_vulnerabilities = auditor.extract_vulnerabilities()
+            
+            # Merge active testing vulnerabilities if any
+            if active_testing_results and not active_testing_results.get('error'):
+                active_vulns = active_testing_results.get('results', {}).get('vulnerabilities', [])
+                for av in active_vulns:
+                    raw_vulnerabilities.append({
+                        'title': av.get('title', 'Active Test Finding'),
+                        'severity': av.get('severity', 'medium').upper(),
+                        'description': av.get('description', ''),
+                        'evidence': json.dumps(av.get('evidence', {})),
+                        'remediation': av.get('recommendation', ''),
+                        'source': 'active_testing',
+                        'category': 'authentication' if 'auth' in av.get('test_name', '').lower() else 'configuration'
+                    })
+                print(f"[SCAN {scan_id}] Added {len(active_vulns)} findings from active testing")
+
+            try:
+                from vulnerability_deduplicator import deduplicate_vulnerabilities
+                print(f"[SCAN {scan_id}] Deduplicating vulnerabilities...")
+                auditor.vulnerabilities, dedup_stats = deduplicate_vulnerabilities(raw_vulnerabilities)
+                print(f"[SCAN {scan_id}] Removed {dedup_stats['duplicates_removed']} duplicates")
+            except ImportError:
+                print(f"[SCAN {scan_id}] Deduplicator not available, using raw vulnerabilities")
+                auditor.vulnerabilities = raw_vulnerabilities
+
+            print(f"[SCAN {scan_id}] Generating report...")
+            update_progress('generating_report', 93)
+
+            findings = auditor.analyze_results()
+            auditor.generate_report(findings, auditor.vulnerabilities)
+            vulnerabilities = auditor.vulnerabilities
+            provided_techs = options.get('technologies') or []
+            tech_detection_report = _load_tech_detection(output_dir / 'technology_detection.json')
+            detected_techs = None
+            if tech_detection_report:
+                detected_techs = tech_detection_report.get('technologies') or tech_detection_report
+            else:
+                detected_techs = (auditor.results.get('intelligent_detection', {}).get('tech_detection', {}) or {}).get('technologies')
+
+            tech_stack = _infer_tech_stack(provided_techs, detected_techs)
+            phase_summaries = _compact_phase_results(auditor.results)
+            ai_context = {
+                'target': target,
+                'scan_id': scan_id,
+                'tech_stack': tech_stack,
+                'detected_technologies': detected_techs,
+                'phase_summaries': phase_summaries,
+                'security_findings': findings,
+                'total_vulnerabilities': len(vulnerabilities),
+            }
+            ai_analysis = None
+            ai_error = None  # Track AI errors for the report
+
+            if use_ai and ai_provider != 'none':
+                print(f"[SCAN {scan_id}] Phase 11: AI Analysis")
+                update_progress('phase_11_ai_analysis', 95)
+
+                try:
+                    ai_model = options.get('ai_model')
+
+                    if AI_SELF_REFINE_ENABLED:
+                        try:
+                            refine_analyzer = SelfRefineAnalyzer(
+                                provider=ai_provider,
+                                api_key=ai_api_key,
+                                tech_stack=tech_stack or 'general',
+                                model=ai_model,
+                                max_iterations=AI_SELF_REFINE_MAX_ITER,
+                                max_findings=AI_SELF_REFINE_MAX_FINDINGS,
+                                token_budget=AI_TOKEN_BUDGET_PER_FINDING,
+                            )
+                            ai_analysis = refine_analyzer.analyze_bulk(
+                                vulnerabilities=vulnerabilities,
+                                target=target,
+                                scan_id=scan_id,
+                                ai_context=ai_context,
+                            )
+                        except Exception as refine_exc:  # noqa: BLE001
+                            print(f"[SCAN {scan_id}] Self-refine path failed, falling back to default AI analyzer: {refine_exc}")
+                            ai_analysis = None
+                            # Check for quota/billing errors
+                            error_str = str(refine_exc).lower()
+                            if any(x in error_str for x in ['quota', 'billing', '429', 'rate_limit', 'insufficient']):
+                                ai_error = {
+                                    'type': 'quota_exceeded',
+                                    'provider': ai_provider,
+                                    'message': f'⚠️ AI analysis failed: {ai_provider.upper()} API quota exceeded or billing issue. Please check your API plan and add credits.',
+                                    'raw_error': str(refine_exc)
+                                }
+
+                    if ai_analysis is None and ai_error is None:
+                        analyzer = AIVulnerabilityAnalyzer(provider=ai_provider, api_key=ai_api_key, model=ai_model)
+
+                        ai_analysis = analyzer.analyze_vulnerabilities(
+                            vulnerabilities=vulnerabilities,
+                            target=target,
+                            scan_metadata={
+                                'scan_id': scan_id,
+                                'target': target,
+                                'total_vulnerabilities': len(vulnerabilities),
+                                'ai_context': ai_context,
+                            }
+                        )
+
+                    if ai_analysis:
+                        ai_report_file = output_dir / 'ai_analysis.json'
+                        with open(ai_report_file, 'w') as f:
+                            json.dump(ai_analysis, f, indent=2)
+
+                except Exception as e:  # noqa: BLE001
+                    print(f"[SCAN {scan_id}] AI analysis failed: {e}")
+                    # Check for quota/billing errors in final exception
+                    error_str = str(e).lower()
+                    if any(x in error_str for x in ['quota', 'billing', '429', 'rate_limit', 'insufficient']):
+                        ai_error = {
+                            'type': 'quota_exceeded',
+                            'provider': ai_provider,
+                            'message': f'⚠️ AI analysis failed: {ai_provider.upper()} API quota exceeded or billing issue. Please check your API plan and add credits.',
+                            'raw_error': str(e)
+                        }
+                    else:
+                        ai_error = {
+                            'type': 'api_error',
+                            'provider': ai_provider,
+                            'message': f'⚠️ AI analysis failed: {str(e)[:200]}',
+                            'raw_error': str(e)
+                        }
+
+            merged_vulnerabilities = merge_ai_validations(vulnerabilities, ai_analysis)
+            if merged_vulnerabilities:
+                vulnerabilities = merged_vulnerabilities
+
+            try:
+                final_report_path = output_dir / "final_vulnerabilities.json"
+                final_report = {
+                    "generated_at": datetime.utcnow().isoformat() + "Z",
+                    "source": "scanners_ai" if ai_analysis else "scanners",
+                    "vulnerabilities": vulnerabilities
+                }
+                # Add AI error to report if it occurred
+                if ai_error:
+                    final_report["ai_error"] = ai_error
+                    print(f"[SCAN {scan_id}] ⚠️ AI Error added to report: {ai_error['message']}")
+                
+                final_report_path.write_text(json.dumps(final_report, indent=2))
+                print(f"[SCAN {scan_id}] Final unified report saved to {final_report_path}")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[SCAN {scan_id}] Failed to write final_vulnerabilities.json: {exc}")
+
+            severity_counts = {
+                'critical': len([v for v in vulnerabilities if v.get('severity', '').upper() == 'CRITICAL']),
+                'high': len([v for v in vulnerabilities if v.get('severity', '').upper() == 'HIGH']),
+                'medium': len([v for v in vulnerabilities if v.get('severity', '').upper() == 'MEDIUM']),
+                'low': len([v for v in vulnerabilities if v.get('severity', '').upper() == 'LOW']),
+                'info': len([v for v in vulnerabilities if v.get('severity', '').upper() == 'INFO'])
+            }
+
+            scan = get_scan_by_id(db, scan_id)
+            duration = None
+            if scan and scan.startedAt:
+                duration = int((datetime.utcnow() - scan.startedAt).total_seconds())
+
+            # Extract AI tokens and cost from ai_analysis
+            ai_tokens_used = None
+            ai_cost_usd = None
+            ai_model_used = None
+            if ai_analysis:
+                ai_tokens_used = ai_analysis.get('tokens_used')
+                ai_model_used = ai_analysis.get('model')
+                budget_info = ai_analysis.get('budget', {})
+                ai_cost_usd = budget_info.get('cost_estimate_usd')
+
+            update_scan(db, scan_id, {
+                'status': 'COMPLETED',
+                'progress': 100,
+                'completedAt': datetime.utcnow(),
+                'totalVulnerabilities': len(vulnerabilities),
+                'criticalCount': severity_counts['critical'],
+                'highCount': severity_counts['high'],
+                'mediumCount': severity_counts['medium'],
+                'lowCount': severity_counts['low'],
+                'infoCount': severity_counts['info'],
+                'duration': duration,
+                'aiTokensUsed': ai_tokens_used,
+                'aiCostUsd': ai_cost_usd,
+                'aiModel': ai_model_used
             })
-            print(f"[SCHEDULED SCAN] Updated scheduled scan {scheduled_scan_id} to COMPLETED")
 
-        print(f"[SCAN {scan_id}] Completed successfully! Found {len(vulnerabilities)} vulnerabilities")
+            if scheduled_scan_id:
+                update_scheduled_scan(db, scheduled_scan_id, {
+                    'status': ScheduledScanStatus.COMPLETED.value
+                })
+                print(f"[SCHEDULED SCAN] Updated scheduled scan {scheduled_scan_id} to COMPLETED")
 
-        return {
-            'scan_id': scan_id,
-            'status': 'COMPLETED',
-            'vulnerabilities': len(vulnerabilities),
-            'severity_counts': severity_counts
-        }
+            print(f"[SCAN {scan_id}] Completed successfully! Found {len(vulnerabilities)} vulnerabilities")
 
-    except Exception as e:
-        print(f"[SCAN {scan_id}] Error: {e}")
+            return {
+                'scan_id': scan_id,
+                'status': 'COMPLETED',
+                'vulnerabilities': len(vulnerabilities),
+                'severity_counts': severity_counts
+            }
 
-        # Update scan with error
-        update_scan(db, scan_id, {
-            'status': 'FAILED',
-            'error': str(e)[:500],
-            'completedAt': datetime.utcnow()
-        })
-        
-        # Update ScheduledScan status if this was a scheduled scan
-        if scheduled_scan_id:
-            update_scheduled_scan(db, scheduled_scan_id, {
-                'status': ScheduledScanStatus.FAILED.value,
-                'error': str(e)[:500]
+        except Exception as e:  # noqa: BLE001
+            print(f"[SCAN {scan_id}] Error: {e}")
+
+            update_scan(db, scan_id, {
+                'status': 'FAILED',
+                'error': str(e)[:500],
+                'completedAt': datetime.utcnow()
             })
-            print(f"[SCHEDULED SCAN] Updated scheduled scan {scheduled_scan_id} to FAILED")
 
-        # Re-raise to trigger Celery retry
-        raise
+            if scheduled_scan_id:
+                update_scheduled_scan(db, scheduled_scan_id, {
+                    'status': ScheduledScanStatus.FAILED.value,
+                    'error': str(e)[:500]
+                })
+                print(f"[SCHEDULED SCAN] Updated scheduled scan {scheduled_scan_id} to FAILED")
+
+            raise
+
+        finally:
+            kill_process_groups("teardown", sig=signal.SIGTERM, force_after=0.5)
+            signal.signal(signal.SIGTERM, original_sigterm)
+            signal.signal(signal.SIGINT, original_sigint)
 
 
 @celery_app.task(name='celery_app.cleanup_zombie_scans')
@@ -495,35 +1227,32 @@ def cleanup_zombie_scans():
     Periodic task to cleanup zombie scans
     Runs every 30 minutes via Celery Beat
     """
-    from database import get_db
     from sqlalchemy import text
+    with db_session() as db:
+        try:
+            # Mark scans stuck in RUNNING as failed after long inactivity
+            result = db.execute(text("""
+                UPDATE Scan
+                SET status = 'FAILED',
+                    error = 'Worker lost - scan appears to be orphaned',
+                    completedAt = NOW()
+                WHERE status = 'RUNNING'
+                AND (updatedAt < NOW() - INTERVAL 2 HOUR OR startedAt < NOW() - INTERVAL 4 HOUR)
+            """))
 
-    db = next(get_db())
+            db.commit()
 
-    try:
-        # Find scans that have been RUNNING for more than 2 hours without updates
-        result = db.execute(text("""
-            UPDATE Scan
-            SET status = 'FAILED',
-                error = 'Worker lost - scan appears to be orphaned',
-                completedAt = NOW()
-            WHERE status = 'RUNNING'
-            AND (updatedAt < NOW() - INTERVAL 2 HOUR OR startedAt < NOW() - INTERVAL 4 HOUR)
-        """))
+            zombie_count = result.rowcount
 
-        db.commit()
+            if zombie_count > 0:
+                print(f"[CLEANUP] Cleaned up {zombie_count} zombie scan(s)")
 
-        zombie_count = result.rowcount
+            return {'cleaned': zombie_count}
 
-        if zombie_count > 0:
-            print(f"[CLEANUP] Cleaned up {zombie_count} zombie scan(s)")
-
-        return {'cleaned': zombie_count}
-
-    except Exception as e:
-        print(f"[CLEANUP] Error cleaning zombie scans: {e}")
-        db.rollback()
-        raise
+        except Exception as e:  # noqa: BLE001
+            print(f"[CLEANUP] Error cleaning zombie scans: {e}")
+            db.rollback()
+            raise
 
 
 @celery_app.task(name='celery_app.cleanup_old_results')
@@ -532,53 +1261,47 @@ def cleanup_old_results():
     Periodic task to cleanup old scan results
     Runs daily at 3 AM via Celery Beat
     """
-    from database import get_db
     from sqlalchemy import text
     from pathlib import Path
     import shutil
+    with db_session() as db:
+        try:
+            scans = db.execute(text("""
+                SELECT id, backendScanId, outputDir
+                FROM Scan
+                WHERE completedAt < NOW() - INTERVAL 30 DAY
+                AND outputDir IS NOT NULL
+            """)).fetchall()
 
-    db = next(get_db())
+            cleaned_count = 0
 
-    try:
-        # Find scans older than 30 days
-        scans = db.execute(text("""
-            SELECT id, backendScanId, outputDir
-            FROM Scan
-            WHERE completedAt < NOW() - INTERVAL 30 DAY
-            AND outputDir IS NOT NULL
-        """)).fetchall()
+            for scan in scans:
+                output_dir = Path(scan.outputDir) if scan.outputDir else None
 
-        cleaned_count = 0
+                if output_dir and output_dir.exists():
+                    try:
+                        shutil.rmtree(output_dir)
+                        print(f"[CLEANUP] Deleted scan directory: {output_dir}")
+                        cleaned_count += 1
+                    except Exception as e:  # noqa: BLE001
+                        print(f"[CLEANUP] Error deleting {output_dir}: {e}")
 
-        for scan in scans:
-            output_dir = Path(scan.outputDir) if scan.outputDir else None
+                db.execute(text("""
+                    UPDATE Scan
+                    SET outputDir = NULL
+                    WHERE id = :scan_id
+                """), {'scan_id': scan.id})
 
-            # Delete scan directory
-            if output_dir and output_dir.exists():
-                try:
-                    shutil.rmtree(output_dir)
-                    print(f"[CLEANUP] Deleted scan directory: {output_dir}")
-                    cleaned_count += 1
-                except Exception as e:
-                    print(f"[CLEANUP] Error deleting {output_dir}: {e}")
+            db.commit()
 
-            # Update database to clear outputDir
-            db.execute(text("""
-                UPDATE Scan
-                SET outputDir = NULL
-                WHERE id = :scan_id
-            """), {'scan_id': scan.id})
+            print(f"[CLEANUP] Cleaned up {cleaned_count} old scan result(s)")
 
-        db.commit()
+            return {'cleaned': cleaned_count}
 
-        print(f"[CLEANUP] Cleaned up {cleaned_count} old scan result(s)")
-
-        return {'cleaned': cleaned_count}
-
-    except Exception as e:
-        print(f"[CLEANUP] Error cleaning old results: {e}")
-        db.rollback()
-        raise
+        except Exception as e:  # noqa: BLE001
+            print(f"[CLEANUP] Error cleaning old results: {e}")
+            db.rollback()
+            raise
 
 
 @celery_app.task(name='celery_app.cancel_scan')
@@ -589,25 +1312,31 @@ def cancel_scan(scan_id: str):
     Args:
         scan_id: The scan ID to cancel
     """
-    from database import get_db, update_scan
+    from database import update_scan
 
-    db = next(get_db())
-
+    # Best-effort revoke: if task is still queued/running with same task_id
     try:
-        # Update scan status
-        update_scan(db, scan_id, {
-            'status': 'CANCELLED',
-            'completedAt': datetime.utcnow(),
-            'error': 'Scan cancelled by user'
-        })
+        celery_app.control.revoke(scan_id, terminate=True, signal='SIGTERM')
+        print(f"[SCAN {scan_id}] Revoke signal sent")
+    except Exception as e:  # noqa: BLE001
+        print(f"[SCAN {scan_id}] Revoke failed (continuing to mark cancelled): {e}")
 
-        print(f"[SCAN {scan_id}] Cancelled by user")
+    with db_session() as db:
+        try:
+            kill_registered_process_groups(scan_id, reason="task_cancel", sig=signal.SIGTERM, force_after=1.5)
+            update_scan(db, scan_id, {
+                'status': 'CANCELLED',
+                'completedAt': datetime.utcnow(),
+                'error': 'Scan cancelled by user'
+            })
 
-        return {'scan_id': scan_id, 'status': 'CANCELLED'}
+            print(f"[SCAN {scan_id}] Cancelled by user")
 
-    except Exception as e:
-        print(f"[SCAN {scan_id}] Error cancelling: {e}")
-        raise
+            return {'scan_id': scan_id, 'status': 'CANCELLED'}
+
+        except Exception as e:  # noqa: BLE001
+            print(f"[SCAN {scan_id}] Error cancelling: {e}")
+            raise
 
 
 if __name__ == '__main__':

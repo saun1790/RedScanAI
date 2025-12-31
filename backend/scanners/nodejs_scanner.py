@@ -14,7 +14,8 @@ class NodeJSScanner:
     """Node.js and JavaScript framework vulnerability scanner"""
 
     def __init__(self, url, output_dir):
-        self.url = url
+        # Ensure trailing slash for proper urljoin behavior
+        self.url = url if url.endswith('/') else url + '/'
         self.output_dir = output_dir
         self.session = requests.Session()
         self.session.headers.update({
@@ -24,6 +25,21 @@ class NodeJSScanner:
         self.frameworks = []
         self.node_version = None
         self.npm_packages = []
+
+    def _add_vuln(self, vuln_type: str, severity: str, description: str, 
+                  evidence: str = None, confidence: str = 'medium', 
+                  source: str = 'nodejs_scanner', **extra):
+        """Add vulnerability with evidence and confidence fields"""
+        vuln = {
+            'type': vuln_type,
+            'severity': severity,
+            'description': description,
+            'evidence': evidence or description,
+            'confidence': confidence,
+            'source': source,
+            **extra
+        }
+        self.vulnerabilities.append(vuln)
 
     def scan(self):
         """Main Node.js/JavaScript scanning function"""
@@ -182,14 +198,17 @@ class NodeJSScanner:
 
                         print(f"    Found {len(self.npm_packages)} dependencies")
 
-                        self.vulnerabilities.append({
-                            'type': 'Exposed Package Configuration',
-                            'severity': 'MEDIUM',
-                            'description': f'{path} is publicly accessible, exposing {len(all_deps)} dependencies',
-                            'url': url,
-                            'recommendation': 'Restrict access to package files',
-                            'verification': f"curl {url}"
-                        })
+                        self._add_vuln(
+                            vuln_type='Exposed Package Configuration',
+                            severity='MEDIUM',
+                            description=f'{path} is publicly accessible, exposing {len(all_deps)} dependencies',
+                            evidence=f'HTTP 200 on {url} with {len(all_deps)} packages: {list(all_deps.keys())[:5]}...',
+                            confidence='high',
+                            source='package.json detection',
+                            url=url,
+                            recommendation='Restrict access to package files',
+                            verification=f"curl {url}"
+                        )
 
                         # Check for vulnerable packages
                         self.check_npm_vulnerabilities(all_deps)
@@ -197,13 +216,16 @@ class NodeJSScanner:
                     except:
                         # Not JSON, but still exposed
                         if 'dependencies' in resp.text or 'devDependencies' in resp.text:
-                            self.vulnerabilities.append({
-                                'type': 'Exposed Package Configuration',
-                                'severity': 'MEDIUM',
-                                'description': f'{path} is publicly accessible',
-                                'url': url,
-                                'recommendation': 'Restrict access to package files'
-                            })
+                            self._add_vuln(
+                                vuln_type='Exposed Package Configuration',
+                                severity='MEDIUM',
+                                description=f'{path} is publicly accessible',
+                                evidence=f'HTTP {resp.status_code} on {url} contains package keywords',
+                                confidence='high',
+                                source='package.json detection',
+                                url=url,
+                                recommendation='Restrict access to package files'
+                            )
 
             except:
                 pass
@@ -255,13 +277,16 @@ class NodeJSScanner:
             if package in vulnerable_packages:
                 vuln_info = vulnerable_packages[package]
 
-                self.vulnerabilities.append({
-                    'type': 'Vulnerable NPM Package',
-                    'severity': vuln_info['severity'],
-                    'description': f'Potentially vulnerable package: {package}@{version}',
-                    'recommendation': f'Update {package} to latest version',
-                    'cve': vuln_info['cve']
-                })
+                self._add_vuln(
+                    vuln_type='Vulnerable NPM Package',
+                    severity=vuln_info['severity'],
+                    description=f'Potentially vulnerable package: {package}@{version}',
+                    evidence=f'Found in package.json: {package}@{version}',
+                    confidence='medium',
+                    source='npm vulnerability check',
+                    recommendation=f'Update {package} to latest version',
+                    cve=vuln_info['cve']
+                )
 
     def check_source_maps(self):
         """Check for exposed source maps"""
@@ -286,14 +311,17 @@ class NodeJSScanner:
                     if resp.status_code == 200:
                         print(f"[+] Found source map: {map_url}")
 
-                        self.vulnerabilities.append({
-                            'type': 'Exposed Source Map',
-                            'severity': 'LOW',
-                            'description': f'Source map exposed for {script_src}',
-                            'url': map_url,
-                            'recommendation': 'Disable source maps in production builds',
-                            'verification': f"curl -I {map_url}"
-                        })
+                        self._add_vuln(
+                            vuln_type='Exposed Source Map',
+                            severity='LOW',
+                            description=f'Source map exposed for {script_src}',
+                            evidence=f'HTTP 200 HEAD {map_url}',
+                            confidence='high',
+                            source='source map detection',
+                            url=map_url,
+                            recommendation='Disable source maps in production builds',
+                            verification=f"curl -I {map_url}"
+                        )
                 except:
                     pass
 
@@ -301,12 +329,15 @@ class NodeJSScanner:
             if 'sourceMappingURL' in html:
                 print("[+] Inline source maps detected")
 
-                self.vulnerabilities.append({
-                    'type': 'Exposed Source Map',
-                    'severity': 'LOW',
-                    'description': 'Inline source maps present in production',
-                    'recommendation': 'Disable source maps in production webpack/vite config'
-                })
+                self._add_vuln(
+                    vuln_type='Exposed Source Map',
+                    severity='LOW',
+                    description='Inline source maps present in production',
+                    evidence='Found sourceMappingURL in HTML response',
+                    confidence='high',
+                    source='source map detection',
+                    recommendation='Disable source maps in production webpack/vite config'
+                )
 
         except Exception as e:
             print(f"[!] Error checking source maps: {e}")
@@ -324,25 +355,31 @@ class NodeJSScanner:
             if jquery_match:
                 version = jquery_match.group(1)
                 if version.startswith('1.') or version.startswith('2.'):
-                    self.vulnerabilities.append({
-                        'type': 'Outdated JavaScript Library',
-                        'severity': 'MEDIUM',
-                        'description': f'jQuery {version} has known XSS vulnerabilities',
-                        'recommendation': 'Update to jQuery 3.5.0 or higher',
-                        'cve': 'CVE-2020-11022, CVE-2020-11023'
-                    })
+                    self._add_vuln(
+                        vuln_type='Outdated JavaScript Library',
+                        severity='MEDIUM',
+                        description=f'jQuery {version} has known XSS vulnerabilities',
+                        evidence=f'Regex match: jquery/{version} in page source',
+                        confidence='high',
+                        source='library version detection',
+                        recommendation='Update to jQuery 3.5.0 or higher',
+                        cve='CVE-2020-11022, CVE-2020-11023'
+                    )
 
             # Check for old Bootstrap versions
             bootstrap_match = re.search(r'bootstrap[/-]([0-9.]+)', html, re.IGNORECASE)
             if bootstrap_match:
                 version = bootstrap_match.group(1)
                 if version.startswith('3.') or version.startswith('2.'):
-                    self.vulnerabilities.append({
-                        'type': 'Outdated JavaScript Library',
-                        'severity': 'LOW',
-                        'description': f'Bootstrap {version} is outdated',
-                        'recommendation': 'Update to Bootstrap 5.x'
-                    })
+                    self._add_vuln(
+                        vuln_type='Outdated JavaScript Library',
+                        severity='LOW',
+                        description=f'Bootstrap {version} is outdated',
+                        evidence=f'Regex match: bootstrap/{version} in page source',
+                        confidence='high',
+                        source='library version detection',
+                        recommendation='Update to Bootstrap 5.x'
+                    )
 
         except Exception as e:
             print(f"[!] Error checking vulnerable libraries: {e}")
@@ -373,14 +410,17 @@ class NodeJSScanner:
 
                         # Check if it returns sensitive data
                         if any(keyword in resp.text.lower() for keyword in ['password', 'secret', 'key', 'token']):
-                            self.vulnerabilities.append({
-                                'type': 'Exposed Next.js API Route',
-                                'severity': 'HIGH',
-                                'description': f'API route {route} may expose sensitive data',
-                                'url': url,
-                                'recommendation': 'Add authentication to API routes',
-                                'verification': f"curl {url}"
-                            })
+                            self._add_vuln(
+                                vuln_type='Exposed Next.js API Route',
+                                severity='HIGH',
+                                description=f'API route {route} may expose sensitive data',
+                                evidence=f'HTTP 200 on {url} with sensitive keywords in response',
+                                confidence='medium',
+                                source='nextjs api detection',
+                                url=url,
+                                recommendation='Add authentication to API routes',
+                                verification=f"curl {url}"
+                            )
 
                 except:
                     pass
@@ -389,13 +429,16 @@ class NodeJSScanner:
             next_url = urljoin(self.url, '/.next/')
             resp = self.session.get(next_url, timeout=5, verify=False)
             if resp.status_code == 200:
-                self.vulnerabilities.append({
-                    'type': 'Exposed Build Directory',
-                    'severity': 'MEDIUM',
-                    'description': '.next build directory is publicly accessible',
-                    'url': next_url,
-                    'recommendation': 'Restrict access to .next directory'
-                })
+                self._add_vuln(
+                    vuln_type='Exposed Build Directory',
+                    severity='MEDIUM',
+                    description='.next build directory is publicly accessible',
+                    evidence=f'HTTP 200 on {next_url}',
+                    confidence='high',
+                    source='nextjs build directory detection',
+                    url=next_url,
+                    recommendation='Restrict access to .next directory'
+                )
 
         except Exception as e:
             print(f"[!] Error checking Next.js issues: {e}")
@@ -415,21 +458,27 @@ class NodeJSScanner:
             if '__REACT_DEVTOOLS_GLOBAL_HOOK__' in html:
                 print("[+] React DevTools detected (development mode)")
 
-                self.vulnerabilities.append({
-                    'type': 'React Development Mode',
-                    'severity': 'LOW',
-                    'description': 'React DevTools hook present - app may be in development mode',
-                    'recommendation': 'Build app in production mode'
-                })
+                self._add_vuln(
+                    vuln_type='React Development Mode',
+                    severity='LOW',
+                    description='React DevTools hook present - app may be in development mode',
+                    evidence='Found __REACT_DEVTOOLS_GLOBAL_HOOK__ in page source',
+                    confidence='medium',
+                    source='react devtools detection',
+                    recommendation='Build app in production mode'
+                )
 
             # Check for dangerouslySetInnerHTML usage
             if 'dangerouslySetInnerHTML' in html:
-                self.vulnerabilities.append({
-                    'type': 'Potential XSS',
-                    'severity': 'MEDIUM',
-                    'description': 'dangerouslySetInnerHTML detected - potential XSS risk',
-                    'recommendation': 'Ensure all content is properly sanitized'
-                })
+                self._add_vuln(
+                    vuln_type='Potential XSS',
+                    severity='MEDIUM',
+                    description='dangerouslySetInnerHTML detected - potential XSS risk',
+                    evidence='Found dangerouslySetInnerHTML in page source',
+                    confidence='low',
+                    source='react xss pattern detection',
+                    recommendation='Ensure all content is properly sanitized'
+                )
 
         except Exception as e:
             print(f"[!] Error checking React issues: {e}")
@@ -481,14 +530,17 @@ class NodeJSScanner:
                     if 'data' in data and '__schema' in data['data']:
                         print("[!] GraphQL introspection is enabled")
 
-                        self.vulnerabilities.append({
-                            'type': 'GraphQL Introspection Enabled',
-                            'severity': 'MEDIUM',
-                            'description': 'GraphQL introspection is enabled, exposing schema',
-                            'url': url,
-                            'recommendation': 'Disable introspection in production',
-                            'verification': f"curl -X POST {url} -H 'Content-Type: application/json' -d '{{\"query\":\"{{ __schema {{ types {{ name }} }} }}\"}}')"
-                        })
+                        self._add_vuln(
+                            vuln_type='GraphQL Introspection Enabled',
+                            severity='MEDIUM',
+                            description='GraphQL introspection is enabled, exposing schema',
+                            evidence=f'POST {url} returned __schema data',
+                            confidence='high',
+                            source='graphql introspection check',
+                            url=url,
+                            recommendation='Disable introspection in production',
+                            verification=f"curl -X POST {url} -H 'Content-Type: application/json' -d '{{\"query\":\"{{ __schema {{ types {{ name }} }} }}\"}}')"
+                        )
                 except:
                     pass
 
@@ -513,14 +565,17 @@ class NodeJSScanner:
                 if resp.status_code == 200:
                     print(f"[!] CRITICAL: Found exposed .git file: {git_file}")
 
-                    self.vulnerabilities.append({
-                        'type': 'Exposed Git Repository',
-                        'severity': 'CRITICAL',
-                        'description': f'.git directory is exposed - source code can be downloaded',
-                        'url': url,
-                        'recommendation': 'Remove .git directory or restrict access immediately',
-                        'verification': f"curl {url}"
-                    })
+                    self._add_vuln(
+                        vuln_type='Exposed Git Repository',
+                        severity='CRITICAL',
+                        description=f'.git directory is exposed - source code can be downloaded',
+                        evidence=f'HTTP 200 on {url}, content length: {len(resp.content)} bytes',
+                        confidence='high',
+                        source='git exposure detection',
+                        url=url,
+                        recommendation='Remove .git directory or restrict access immediately',
+                        verification=f"curl {url}"
+                    )
                     break  # No need to check others
 
             except:

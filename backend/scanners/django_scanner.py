@@ -12,7 +12,8 @@ class DjangoScanner:
     """Scanner for Django vulnerabilities"""
 
     def __init__(self, url, output_dir):
-        self.url = url
+        # Ensure trailing slash for proper urljoin behavior
+        self.url = url if url.endswith('/') else url + '/'
         self.output_dir = output_dir
         self.session = requests.Session()
         self.session.headers.update({

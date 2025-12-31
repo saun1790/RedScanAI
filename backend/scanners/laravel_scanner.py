@@ -13,7 +13,8 @@ class LaravelScanner:
     """Laravel and PHP vulnerability scanner"""
 
     def __init__(self, url, output_dir, php_version=None):
-        self.url = url
+        # Ensure trailing slash for proper urljoin behavior
+        self.url = url if url.endswith('/') else url + '/'
         self.output_dir = output_dir
         self.php_version = php_version
         self.session = requests.Session()
@@ -188,7 +189,7 @@ class LaravelScanner:
 
         for env_file in env_paths:
             try:
-                url = urljoin(self.url, f'/{env_file}')
+                url = urljoin(self.url, env_file)
                 resp = self.session.get(url, timeout=5, verify=False)
 
                 if resp.status_code == 200:
@@ -239,21 +240,52 @@ class LaravelScanner:
         for path, description in sensitive_paths.items():
             try:
                 url = urljoin(self.url, path)
-                resp = self.session.head(url, timeout=5, verify=False)
+                resp = self.session.get(url, timeout=5, verify=False, allow_redirects=True)
 
-                if resp.status_code == 200:
-                    print(f"[+] Found exposed path: {path}")
+                if resp.status_code != 200:
+                    continue
 
-                    severity = 'HIGH' if any(x in path for x in ['.git', '.env', 'log']) else 'MEDIUM'
+                # Descarta HTML genérico
+                ctype = resp.headers.get('Content-Type', '').lower()
+                body = resp.text[:200].lower()
+                if 'text/html' in ctype or body.startswith('<!doctype html') or body.startswith('<html'):
+                    continue
 
-                    self.vulnerabilities.append({
-                        'type': 'Exposed Sensitive Path',
-                        'severity': severity,
-                        'description': f'{description}: {path}',
-                        'url': url,
-                        'recommendation': 'Restrict access to sensitive files',
-                        'verification': f"curl -I {url}"
-                    })
+                content_ok = False
+                text = resp.text
+
+                if 'git' in path:
+                    content_ok = '[core]' in text or 'ref:' in text
+                elif 'laravel.log' in path:
+                    content_ok = any(w in text.lower() for w in ['exception', 'stack trace', '[error]'])
+                elif 'composer.json' in path:
+                    try:
+                        json.loads(text)
+                        content_ok = True
+                    except Exception:
+                        content_ok = False
+                elif 'composer.lock' in path:
+                    content_ok = 'packages' in text
+                elif 'package.json' in path:
+                    content_ok = 'name' in text and 'version' in text
+                else:
+                    content_ok = len(text) > 50
+
+                if not content_ok:
+                    continue
+
+                print(f"[+] Found exposed path: {path}")
+
+                severity = 'HIGH' if any(x in path for x in ['.git', '.env', 'log']) else 'MEDIUM'
+
+                self.vulnerabilities.append({
+                    'type': 'Exposed Sensitive Path',
+                    'severity': severity,
+                    'description': f'{description}: {path}',
+                    'url': url,
+                    'recommendation': 'Restrict access to sensitive files',
+                    'verification': f"curl -i {url}"
+                })
 
             except:
                 pass
@@ -340,7 +372,9 @@ class LaravelScanner:
             # PHP < 7.4 is EOL
             if major < 7 or (major == 7 and minor < 4):
                 self.vulnerabilities.append({
-                    'type': 'Outdated PHP',
+                    'type': 'Outdated Software',
+                    'software': 'php',
+                    'version': self.php_version,
                     'severity': 'CRITICAL',
                     'description': f'PHP {self.php_version} is End-of-Life and has critical vulnerabilities',
                     'recommendation': 'Upgrade to PHP 8.2 or 8.3',
@@ -350,7 +384,9 @@ class LaravelScanner:
             # PHP 7.4.x - 8.0.x
             elif major == 7 or (major == 8 and minor == 0):
                 self.vulnerabilities.append({
-                    'type': 'Outdated PHP',
+                    'type': 'Outdated Software',
+                    'software': 'php',
+                    'version': self.php_version,
                     'severity': 'HIGH',
                     'description': f'PHP {self.php_version} is no longer actively supported',
                     'recommendation': 'Upgrade to PHP 8.2 or 8.3',

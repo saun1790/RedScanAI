@@ -14,7 +14,8 @@ class WordPressScanner:
     """Advanced WordPress vulnerability scanner"""
 
     def __init__(self, url, output_dir):
-        self.url = url
+        # Ensure trailing slash for proper urljoin behavior
+        self.url = url if url.endswith('/') else url + '/'
         self.output_dir = output_dir
         self.session = requests.Session()
         self.session.headers.update({
@@ -136,7 +137,7 @@ class WordPressScanner:
         """Try to detect plugin version"""
         try:
             # Try readme.txt
-            readme_url = urljoin(self.url, f'/wp-content/plugins/{plugin_name}/readme.txt')
+            readme_url = urljoin(self.url, f'wp-content/plugins/{plugin_name}/readme.txt')
             resp = self.session.get(readme_url, timeout=5, verify=False)
             if resp.status_code == 200:
                 version_match = re.search(r'Stable tag:\s*([0-9.]+)', resp.text)
@@ -162,7 +163,7 @@ class WordPressScanner:
         ]
 
         for plugin in vulnerable_plugins:
-            plugin_url = urljoin(self.url, f'/wp-content/plugins/{plugin}/')
+            plugin_url = urljoin(self.url, f'wp-content/plugins/{plugin}/')
             try:
                 resp = self.session.head(plugin_url, timeout=5, verify=False)
                 if resp.status_code in [200, 403]:
@@ -294,7 +295,7 @@ class WordPressScanner:
 
         for backup in backup_files:
             try:
-                url = urljoin(self.url, f'/{backup}')
+                url = urljoin(self.url, backup)
                 resp = self.session.get(url, timeout=5, verify=False)
 
                 if resp.status_code == 200 and ('DB_NAME' in resp.text or 'DB_PASSWORD' in resp.text):

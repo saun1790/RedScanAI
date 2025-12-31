@@ -34,7 +34,7 @@ const navItems = [
 ]
 
 const adminItems = [
-  { href: '/admin/users', icon: Users, label: 'Users' },
+  { href: '/dashboard/users', icon: Users, label: 'Users' },
 ]
 
 const infoItems = [

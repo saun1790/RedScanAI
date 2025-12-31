@@ -125,6 +125,7 @@ CREATE TABLE `Scan` (
   `error` text COLLATE utf8mb4_unicode_ci,
   `outputDir` varchar(191) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `tags` text COLLATE utf8mb4_unicode_ci,
+  `isArchived` tinyint(1) NOT NULL DEFAULT '0',
   `createdAt` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   `updatedAt` datetime(3) NOT NULL,
   PRIMARY KEY (`id`),
@@ -133,6 +134,7 @@ CREATE TABLE `Scan` (
   KEY `Scan_status_idx` (`status`),
   KEY `Scan_createdAt_idx` (`createdAt`),
   KEY `Scan_backendScanId_idx` (`backendScanId`),
+  KEY `Scan_isArchived_idx` (`isArchived`),
   CONSTRAINT `Scan_userId_fkey` FOREIGN KEY (`userId`) REFERENCES `User` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;

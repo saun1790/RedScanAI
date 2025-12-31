@@ -1,0 +1,12 @@
+{
+  "cwe": null,
+  "vuln_type": "xss",
+  "finding_summary": "example",
+  "analysis": {
+    "is_false_positive": false,
+    "confidence": 0.75,
+    "explanation": "",
+    "poc": "p1"
+  },
+  "timestamp": "2025-12-31T04:31:19.073773+00:00"
+}

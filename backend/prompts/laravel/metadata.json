@@ -1,0 +1,20 @@
+{
+  "by_cwe": {
+    "unknown": [
+      "Web Security: Exposed Sensitive File",
+      "Web Security: Git Repository Fully Exposed",
+      "Web Server Vulnerability",
+      "Web Security: Missing Security Headers",
+      "Web Security: Sensitive File Exposed via Git",
+      "Web Security: Server Version Disclosure",
+      "Laravel/PHP: Exposed Storage Directory",
+      "Node.js/JS: Exposed Git Repository",
+      "Sensitive Path Exposure",
+      "Web Security: Exposed Backup File",
+      "Laravel/PHP: Information Disclosure",
+      "Web Security: Clickjacking Vulnerability",
+      "Node.js/JS: Exposed Source Map"
+    ]
+  },
+  "total": 40
+}

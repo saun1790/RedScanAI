@@ -275,7 +275,7 @@ export default function UsersAdminPage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => router.push(`/admin/users/${user.id}`)}
+                        onClick={() => router.push(`/dashboard/users/${user.id}`)}
                       >
                         <Edit className="h-3 w-3" />
                       </Button>

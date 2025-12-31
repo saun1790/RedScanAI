@@ -83,7 +83,6 @@ const CustomLegend = ({ payload, theme }: any) => {
             className="w-4 h-4 rounded-full ring-2 ring-offset-2"
             style={{ 
               backgroundColor: entry.color,
-              ringColor: entry.color,
               boxShadow: `0 0 12px ${entry.color}40`
             }}
           />

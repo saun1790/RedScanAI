@@ -122,7 +122,7 @@ export default function EditUserPage() {
       if (response.ok) {
         setSuccess(true)
         setTimeout(() => {
-          router.push('/admin/users')
+          router.push('/dashboard/users')
         }, 1500)
       } else {
         const data = await response.json()
@@ -158,7 +158,7 @@ export default function EditUserPage() {
             </div>
             <Button
               className="mt-4"
-              onClick={() => router.push('/admin/users')}
+              onClick={() => router.push('/dashboard/users')}
             >
               Back to Users
             </Button>
@@ -173,7 +173,7 @@ export default function EditUserPage() {
       {/* Header */}
       <div className="mb-6">
         <Link
-          href="/admin/users"
+          href="/dashboard/users"
           className="inline-flex items-center text-sm text-slate-600 hover:text-slate-900 mb-4"
         >
           <ArrowLeft className="h-4 w-4 mr-1" />
@@ -375,7 +375,7 @@ export default function EditUserPage() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => router.push('/admin/users')}
+                onClick={() => router.push('/dashboard/users')}
                 disabled={saving}
               >
                 Cancel

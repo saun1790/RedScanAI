@@ -1,0 +1,12 @@
+{
+  "cwe": null,
+  "vuln_type": "Node.js/JS: Exposed Source Map",
+  "finding_summary": "Source map exposed for https://testproveedores.cajamag.com.co/build/assets/js/app-CLYlzLLZ.js",
+  "analysis": {
+    "is_false_positive": false,
+    "confidence": 0.9,
+    "explanation": "",
+    "poc": "Access the URL https://testproveedores.cajamag.com.co/build/assets/js/app-CLYlzLLZ.js.map in a web browser or using a tool like curl to verify the exposure of the source map file."
+  },
+  "timestamp": "2025-12-31T21:16:28.546969+00:00"
+}

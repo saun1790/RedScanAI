@@ -1,0 +1,12 @@
+{
+  "cwe": null,
+  "vuln_type": "sql",
+  "finding_summary": "example",
+  "analysis": {
+    "is_false_positive": false,
+    "confidence": 0.85,
+    "explanation": "",
+    "poc": "p2"
+  },
+  "timestamp": "2025-12-31T04:31:19.072012+00:00"
+}

@@ -6,13 +6,18 @@ export interface AIProvider {
 }
 
 export interface AIModel {
-  id: string;
+  id: string;           // Model ID used for API calls (e.g., 'gpt-5.2')
+  dbId?: string;        // Database ID for CRUD operations
   name: string;
   description: string;
   contextWindow: number;
   costPer1kInput: number;
   costPer1kOutput: number;
   features: string[];
+  recommended?: boolean;
+  isCustom?: boolean;   // Legacy: For user-added custom models
+  isBuiltIn?: boolean;  // True if model came with system
+  isActive?: boolean;   // True if model is available for use
 }
 
 export interface ScanConfig {

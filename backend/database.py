@@ -7,9 +7,9 @@ Uses SQLAlchemy to connect to shared MySQL database with frontend
 import os
 from datetime import datetime
 from enum import Enum
-from typing import Optional
+from typing import Optional, List
 from pathlib import Path
-from sqlalchemy import create_engine, Column, String, Integer, Boolean, DateTime, Text, ForeignKey, Index
+from sqlalchemy import create_engine, Column, String, Integer, Boolean, DateTime, Text, ForeignKey, Index, Float
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship
 from dotenv import load_dotenv
@@ -122,6 +122,8 @@ class Scan(Base):
     useAI = Column(Boolean, nullable=False, default=False)
     aiProvider = Column(String(20), nullable=True)
     aiModel = Column(String(100), nullable=True)
+    aiTokensUsed = Column(Integer, nullable=True)
+    aiCostUsd = Column(Float, nullable=True)
 
     # Results
     totalVulnerabilities = Column(Integer, nullable=True)
@@ -146,6 +148,7 @@ class Scan(Base):
     error = Column(Text, nullable=True)
     outputDir = Column(String(500), nullable=True)
     tags = Column(Text, nullable=True)
+    isArchived = Column(Boolean, nullable=False, default=False)
 
     # Timestamps
     createdAt = Column(DateTime, nullable=False, default=datetime.utcnow)
@@ -159,6 +162,34 @@ class Scan(Base):
         Index('Scan_status_idx', 'status'),
         Index('Scan_createdAt_idx', 'createdAt'),
         Index('Scan_backendScanId_idx', 'backendScanId'),
+        Index('Scan_isArchived_idx', 'isArchived'),
+    )
+
+
+class AIModelConfig(Base):
+    """AI Model configuration - stores available AI models"""
+    __tablename__ = "AIModel"
+    
+    id = Column(String(191), primary_key=True)
+    providerId = Column(String(50), nullable=False)  # 'openai', 'anthropic', 'gemini'
+    modelId = Column(String(100), nullable=False)    # API model ID
+    name = Column(String(100), nullable=False)       # Display name
+    description = Column(Text, nullable=True)
+    contextWindow = Column(Integer, default=128000)
+    costPer1kInput = Column(Float, default=0)
+    costPer1kOutput = Column(Float, default=0)
+    features = Column(Text, nullable=True)           # JSON array
+    isActive = Column(Boolean, default=True)
+    isRecommended = Column(Boolean, default=False)
+    isBuiltIn = Column(Boolean, default=True)
+    displayOrder = Column(Integer, default=100)
+    createdAt = Column(DateTime, default=datetime.utcnow)
+    updatedAt = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    createdBy = Column(String(191), nullable=True)
+    
+    __table_args__ = (
+        Index('AIModel_providerId_idx', 'providerId'),
+        Index('AIModel_isActive_idx', 'isActive'),
     )
 
 
@@ -427,3 +458,21 @@ def delete_scheduled_scan(db, scheduled_id: str) -> bool:
         db.commit()
         return True
     return False
+
+
+def get_scheduled_scans_by_status(db, user_id: str, statuses: List[str]):
+    """Fetch scheduled scans for a user filtered by status list"""
+    return db.query(ScheduledScan).filter(
+        ScheduledScan.userId == user_id,
+        ScheduledScan.status.in_(statuses)
+    ).all()
+
+
+def delete_scheduled_scans_by_status(db, user_id: str, statuses: List[str]) -> int:
+    """Bulk delete scheduled scans for a user by status"""
+    result = db.query(ScheduledScan).filter(
+        ScheduledScan.userId == user_id,
+        ScheduledScan.status.in_(statuses)
+    ).delete(synchronize_session=False)
+    db.commit()
+    return result

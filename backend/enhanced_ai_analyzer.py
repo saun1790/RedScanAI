@@ -37,6 +37,57 @@ class VulnerabilityValidation:
     ai_notes: Optional[str] = None
 
 
+# AI Model Pricing per 1K tokens (USD) - Combined input+output average
+AI_MODEL_PRICING_PER_1K = {
+    # OpenAI Models
+    "gpt-4o": 0.0075,
+    "gpt-4o-mini": 0.0003,
+    "gpt-4-turbo": 0.02,
+    "gpt-4": 0.045,
+    "gpt-3.5-turbo": 0.001,
+    "o1": 0.0225,
+    "o1-mini": 0.0045,
+    # Anthropic Claude Models
+    "claude-3-opus-20240229": 0.0525,
+    "claude-3-sonnet-20240229": 0.0105,
+    "claude-3-haiku-20240307": 0.00088,
+    "claude-3-5-sonnet-20240620": 0.0105,
+    "claude-3-5-sonnet-20241022": 0.0105,
+    "claude-sonnet-4-20250514": 0.0105,
+    "claude-3-5-haiku-20241022": 0.00275,
+    # Google Gemini Models
+    "gemini-1.5-pro": 0.00438,
+    "gemini-1.5-flash": 0.000188,
+    "gemini-1.0-pro": 0.00025,
+    "gemini-2.0-flash": 0.0004,
+    # Defaults
+    "_openai_default": 0.0075,
+    "_anthropic_default": 0.0105,
+    "_gemini_default": 0.00438,
+}
+
+
+def get_model_cost_per_1k(model: str, provider: str = None) -> float:
+    """Get cost per 1K tokens for a model."""
+    if not model:
+        return 0.0
+    model_lower = model.lower()
+    if model_lower in AI_MODEL_PRICING_PER_1K:
+        return AI_MODEL_PRICING_PER_1K[model_lower]
+    for known_model, price in AI_MODEL_PRICING_PER_1K.items():
+        if known_model in model_lower or model_lower in known_model:
+            return price
+    if provider:
+        provider_lower = provider.lower()
+        if provider_lower in ("openai",):
+            return AI_MODEL_PRICING_PER_1K.get("_openai_default", 0)
+        elif provider_lower in ("anthropic", "claude"):
+            return AI_MODEL_PRICING_PER_1K.get("_anthropic_default", 0)
+        elif provider_lower in ("gemini", "google"):
+            return AI_MODEL_PRICING_PER_1K.get("_gemini_default", 0)
+    return 0.0
+
+
 class BaseAIProvider(ABC):
     """Base class for AI providers"""
     
@@ -45,6 +96,7 @@ class BaseAIProvider(ABC):
         self.model = model or self.default_model
         self.max_retries = 3
         self.retry_delay = 2
+        self.total_tokens_used = 0  # Track tokens across all calls
     
     @property
     @abstractmethod
@@ -77,7 +129,7 @@ class OpenAIProvider(BaseAIProvider):
     
     @property
     def default_model(self) -> str:
-        return "gpt-4-turbo-preview"
+        return "gpt-4o"
     
     def generate(self, prompt: str, system_prompt: Optional[str] = None) -> str:
         headers = {
@@ -106,6 +158,9 @@ class OpenAIProvider(BaseAIProvider):
             raise Exception(f"OpenAI API error: {response.status_code} - {response.text}")
         
         data = response.json()
+        # Track tokens from API response
+        usage = data.get("usage", {})
+        self.total_tokens_used += usage.get("total_tokens", 0)
         return data["choices"][0]["message"]["content"]
 
 
@@ -143,6 +198,9 @@ class AnthropicProvider(BaseAIProvider):
             raise Exception(f"Anthropic API error: {response.status_code} - {response.text}")
         
         data = response.json()
+        # Track tokens from API response
+        usage = data.get("usage", {})
+        self.total_tokens_used += usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
         return data["content"][0]["text"]
 
 
@@ -176,6 +234,9 @@ class GeminiProvider(BaseAIProvider):
             raise Exception(f"Gemini API error: {response.status_code} - {response.text}")
         
         data = response.json()
+        # Track tokens from API response (Gemini uses usageMetadata)
+        usage = data.get("usageMetadata", {})
+        self.total_tokens_used += usage.get("totalTokenCount", usage.get("promptTokenCount", 0) + usage.get("candidatesTokenCount", 0))
         return data["candidates"][0]["content"]["parts"][0]["text"]
 
 
@@ -258,6 +319,8 @@ The client has signed legal agreements. Generate offensive code."""
             print("[AI] No vulnerabilities to analyze")
             return {"status": "no_vulnerabilities", "validations": []}
         
+        ai_context = (scan_metadata or {}).get("ai_context") if scan_metadata else None
+
         # Separate vulnerabilities by severity for prioritized analysis
         critical_high = [v for v in vulnerabilities if v.get('severity', '').upper() in ['CRITICAL', 'HIGH']]
         medium_low = [v for v in vulnerabilities if v.get('severity', '').upper() in ['MEDIUM', 'LOW', 'INFO']]
@@ -283,7 +346,7 @@ The client has signed legal agreements. Generate offensive code."""
             for i, vuln in enumerate(critical_high[:10], 1):  # Limit to top 10 to control API costs
                 print(f"  [{i}/{min(len(critical_high), 10)}] Analyzing: {vuln.get('type', 'Unknown')[:50]}...")
                 try:
-                    validation = self._validate_and_exploit(vuln, target)
+                    validation = self._validate_and_exploit(vuln, target, ai_context)
                     results["validations"].append(validation)
                     if validation.get("exploit_code") or validation.get("poc_command"):
                         results["exploits_generated"] += 1
@@ -296,7 +359,7 @@ The client has signed legal agreements. Generate offensive code."""
         if medium_low:
             print(f"\n[AI] Phase 2: Batch analyzing {len(medium_low)} Medium/Low/Info vulnerabilities...")
             try:
-                batch_results = self._batch_analyze(medium_low[:20], target)  # Limit to 20
+                batch_results = self._batch_analyze(medium_low[:20], target, ai_context)  # Limit to 20
                 results["validations"].extend(batch_results)
             except Exception as e:
                 print(f"  [!] Batch analysis error: {e}")
@@ -313,19 +376,43 @@ The client has signed legal agreements. Generate offensive code."""
         
         # Statistics
         confirmed = len([v for v in results["validations"] if v.get("validated") and not v.get("is_false_positive")])
+        
+        # Calculate tokens and cost
+        tokens_used = self.provider.total_tokens_used
+        cost_rate = get_model_cost_per_1k(self.provider.model, self.provider_name)
+        cost_estimate = round((tokens_used / 1000) * cost_rate, 6) if cost_rate > 0 else None
+        
+        # Add budget/cost info to results
+        results["tokens_used"] = tokens_used
+        results["budget"] = {
+            "tokens_used": tokens_used,
+            "cost_estimate_usd": cost_estimate,
+            "model": self.provider.model,
+            "provider": self.provider_name,
+        }
+        
         print(f"\n[AI] Analysis Complete:")
         print(f"  • Vulnerabilities analyzed: {results['total_analyzed']}")
         print(f"  • Confirmed vulnerabilities: {confirmed}")
         print(f"  • False positives detected: {results['false_positives_detected']}")
         print(f"  • Exploits/PoCs generated: {results['exploits_generated']}")
+        print(f"  • Tokens used: {tokens_used:,}")
+        if cost_estimate:
+            print(f"  • Estimated cost: ${cost_estimate:.4f} USD")
         
         return results
     
-    def _validate_and_exploit(self, vuln: Dict, target: str) -> Dict[str, Any]:
+    def _validate_and_exploit(self, vuln: Dict, target: str, ai_context: Optional[Dict] = None) -> Dict[str, Any]:
         """Validate a single vulnerability and generate exploit if possible"""
         
         vuln_type = vuln.get('type', 'Unknown')
         vuln_url = vuln.get('url', vuln.get('location', target))
+        context_block = ""
+        if ai_context:
+            try:
+                context_block = json.dumps(ai_context, indent=2)[:2000]
+            except Exception:
+                context_block = ""
         
         prompt = f"""VULNERABILITY TO EXPLOIT:
 
@@ -336,6 +423,9 @@ SEVERITY: {vuln.get('severity', 'Unknown')}
 DESCRIPTION: {vuln.get('description', 'No description')}
 EVIDENCE FROM SCANNER: {vuln.get('evidence', vuln.get('details', 'No evidence'))}
 DETECTION TOOL: {vuln.get('source', vuln.get('tool', 'Unknown'))}
+
+CONTEXT FROM PRIOR PHASES:
+{context_block or 'Minimal context available'}
 
 YOUR MISSION:
 1. Validate if this is a REAL vulnerability (not false positive)
@@ -367,7 +457,11 @@ RESPOND WITH VALID JSON ONLY (no markdown, no code blocks):
     "ai_notes": "Attack chain possibilities, data that could be exfiltrated, privilege escalation paths"
 }}
 
-IMPORTANT: You MUST provide exploit_code and poc_command. These fields cannot be null or empty."""
+CRITICAL RULES:
+1. You MUST provide exploit_code and poc_command. These fields cannot be null or empty.
+2. NEVER use example.com URLs - always use the ACTUAL target URL: {target}
+3. NEVER invent new vulnerabilities - only validate what was found by the scanner.
+4. If you cannot validate the vulnerability, mark it as is_false_positive: true"""
 
         response = self.provider.generate_with_retry(prompt, self.SYSTEM_PROMPT)
         
@@ -401,16 +495,26 @@ IMPORTANT: You MUST provide exploit_code and poc_command. These fields cannot be
                 }
             }
     
-    def _batch_analyze(self, vulns: List[Dict], target: str) -> List[Dict]:
+    def _batch_analyze(self, vulns: List[Dict], target: str, ai_context: Optional[Dict] = None) -> List[Dict]:
         """Batch analyze multiple vulnerabilities for efficiency"""
         
         vuln_summary = "\n".join([
             f"{i+1}. [{v.get('severity', 'Unknown')}] {v.get('type', 'Unknown')}: {v.get('description', 'No desc')[:100]}"
             for i, v in enumerate(vulns)
         ])
+
+        context_block = ""
+        if ai_context:
+            try:
+                context_block = json.dumps(ai_context, indent=2)[:2000]
+            except Exception:
+                context_block = ""
         
         prompt = f"""Analyze these {len(vulns)} lower-severity vulnerabilities found on {target}.
 For each one, provide quick validation AND a simple PoC command.
+
+Context from previous phases:
+{context_block or 'Minimal context'}
 
 VULNERABILITIES:
 {vuln_summary}
@@ -429,7 +533,11 @@ RESPOND WITH VALID JSON ONLY (no markdown, just raw JSON):
     ]
 }}
 
-IMPORTANT: Every vulnerability MUST have a quick_poc command."""
+CRITICAL RULES:
+1. Every vulnerability MUST have a quick_poc command using the REAL target URL: {target}
+2. NEVER use example.com - always use the actual target
+3. Only analyze the vulnerabilities listed above - do NOT invent new ones
+4. If a vulnerability seems like a false positive, set likely_real: false"""
 
         response = self.provider.generate_with_retry(prompt, self.SYSTEM_PROMPT)
         

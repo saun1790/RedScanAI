@@ -27,6 +27,21 @@ class SSLCertificateScanner:
         # Remove port if present
         self.hostname = self.hostname.split(':')[0]
         self.port = parsed.port or 443
+
+    def _add_vuln(self, vuln_type: str, severity: str, description: str,
+                  evidence: str = None, confidence: str = 'high',
+                  source: str = 'ssl_scanner', **extra):
+        """Add vulnerability with evidence and confidence fields"""
+        vuln = {
+            'type': vuln_type,
+            'severity': severity,
+            'description': description,
+            'evidence': evidence or description,
+            'confidence': confidence,
+            'source': source,
+            **extra
+        }
+        self.vulnerabilities.append(vuln)
         
     def scan(self) -> List[Dict]:
         """Perform SSL/TLS certificate validation"""
@@ -58,34 +73,43 @@ class SSLCertificateScanner:
             if 'certificate verify failed' in error_msg.lower():
                 # Try to get more details about why it failed
                 if 'expired' in error_msg.lower():
-                    self.vulnerabilities.append({
-                        'type': 'Expired SSL Certificate',
-                        'severity': 'CRITICAL',
-                        'description': f'SSL certificate has expired: {error_msg}',
-                        'url': self.target,
-                        'recommendation': 'Renew SSL certificate immediately',
-                        'impact': 'Browsers will show security warnings, users cannot access site securely',
-                        'owasp_category': 'A02:2021 - Cryptographic Failures',
-                        'cwe_id': 'CWE-295'
-                    })
+                    self._add_vuln(
+                        vuln_type='Expired SSL Certificate',
+                        severity='CRITICAL',
+                        description=f'SSL certificate has expired: {error_msg}',
+                        evidence=f'SSLError: {error_msg}',
+                        confidence='high',
+                        source='ssl connection error',
+                        url=self.target,
+                        recommendation='Renew SSL certificate immediately',
+                        impact='Browsers will show security warnings, users cannot access site securely',
+                        owasp_category='A02:2021 - Cryptographic Failures',
+                        cwe_id='CWE-295'
+                    )
                 else:
-                    self.vulnerabilities.append({
-                        'type': 'SSL Certificate Verification Failed',
-                        'severity': 'HIGH',
-                        'description': f'SSL certificate verification failed: {error_msg}',
-                        'url': self.target,
-                        'recommendation': 'Verify SSL/TLS configuration and certificate chain',
-                        'owasp_category': 'A02:2021 - Cryptographic Failures'
-                    })
+                    self._add_vuln(
+                        vuln_type='SSL Certificate Verification Failed',
+                        severity='HIGH',
+                        description=f'SSL certificate verification failed: {error_msg}',
+                        evidence=f'SSLError: {error_msg}',
+                        confidence='high',
+                        source='ssl connection error',
+                        url=self.target,
+                        recommendation='Verify SSL/TLS configuration and certificate chain',
+                        owasp_category='A02:2021 - Cryptographic Failures'
+                    )
             else:
-                self.vulnerabilities.append({
-                    'type': 'SSL/TLS Connection Error',
-                    'severity': 'HIGH',
-                    'description': f'SSL/TLS connection failed: {error_msg}',
-                    'url': self.target,
-                    'recommendation': 'Verify SSL/TLS configuration and ensure valid certificate is installed',
-                    'owasp_category': 'A02:2021 - Cryptographic Failures'
-                })
+                self._add_vuln(
+                    vuln_type='SSL/TLS Connection Error',
+                    severity='HIGH',
+                    description=f'SSL/TLS connection failed: {error_msg}',
+                    evidence=f'SSLError: {error_msg}',
+                    confidence='high',
+                    source='ssl connection error',
+                    url=self.target,
+                    recommendation='Verify SSL/TLS configuration and ensure valid certificate is installed',
+                    owasp_category='A02:2021 - Cryptographic Failures'
+                )
         except socket.gaierror as e:
             print(f"[!] DNS resolution failed for {self.hostname}: {e}")
         except socket.timeout:
@@ -110,44 +134,53 @@ class SSLCertificateScanner:
         days_until_expiry = (not_after - datetime.utcnow()).days
         
         if days_until_expiry < 0:
-            self.vulnerabilities.append({
-                'type': 'Expired SSL Certificate',
-                'severity': 'CRITICAL',
-                'description': f'SSL certificate expired {abs(days_until_expiry)} days ago on {not_after.strftime("%Y-%m-%d")}',
-                'url': self.target,
-                'recommendation': 'Renew SSL certificate immediately to maintain secure HTTPS connections',
-                'impact': 'Browsers will show security warnings, users cannot access site securely',
-                'owasp_category': 'A02:2021 - Cryptographic Failures',
-                'cwe_id': 'CWE-295',
-                'testing_command': f'echo | openssl s_client -connect {self.hostname}:{self.port} 2>/dev/null | openssl x509 -noout -dates',
-                'references': 'https://cwe.mitre.org/data/definitions/295.html'
-            })
+            self._add_vuln(
+                vuln_type='Expired SSL Certificate',
+                severity='CRITICAL',
+                description=f'SSL certificate expired {abs(days_until_expiry)} days ago on {not_after.strftime("%Y-%m-%d")}',
+                evidence=f'Certificate not_after: {not_after.isoformat()}, current: {datetime.utcnow().isoformat()}',
+                confidence='high',
+                source='x509 certificate analysis',
+                url=self.target,
+                recommendation='Renew SSL certificate immediately to maintain secure HTTPS connections',
+                impact='Browsers will show security warnings, users cannot access site securely',
+                owasp_category='A02:2021 - Cryptographic Failures',
+                cwe_id='CWE-295',
+                testing_command=f'echo | openssl s_client -connect {self.hostname}:{self.port} 2>/dev/null | openssl x509 -noout -dates',
+                references='https://cwe.mitre.org/data/definitions/295.html'
+            )
             print(f"[!] CRITICAL: Certificate expired {abs(days_until_expiry)} days ago!")
             
         elif days_until_expiry < 7:
             # Less than 7 days - HIGH (urgent action needed)
-            self.vulnerabilities.append({
-                'type': 'SSL Certificate Expiring Imminent',
-                'severity': 'HIGH',
-                'description': f'SSL certificate will expire in {days_until_expiry} days on {not_after.strftime("%Y-%m-%d")}',
-                'url': self.target,
-                'recommendation': 'Renew SSL certificate IMMEDIATELY to avoid service disruption',
-                'impact': 'Certificate will expire within a week, causing security warnings',
-                'owasp_category': 'A02:2021 - Cryptographic Failures',
-                'testing_command': f'echo | openssl s_client -connect {self.hostname}:{self.port} 2>/dev/null | openssl x509 -noout -dates'
-            })
+            self._add_vuln(
+                vuln_type='SSL Certificate Expiring Imminent',
+                severity='HIGH',
+                description=f'SSL certificate will expire in {days_until_expiry} days on {not_after.strftime("%Y-%m-%d")}',
+                evidence=f'Certificate not_after: {not_after.isoformat()}, {days_until_expiry} days remaining',
+                confidence='high',
+                source='x509 certificate analysis',
+                url=self.target,
+                recommendation='Renew SSL certificate IMMEDIATELY to avoid service disruption',
+                impact='Certificate will expire within a week, causing security warnings',
+                owasp_category='A02:2021 - Cryptographic Failures',
+                testing_command=f'echo | openssl s_client -connect {self.hostname}:{self.port} 2>/dev/null | openssl x509 -noout -dates'
+            )
             print(f"[!] HIGH: Certificate expires in {days_until_expiry} days!")
             
         elif days_until_expiry < 30:
             # Less than 30 days - INFO (informational, plan renewal)
-            self.vulnerabilities.append({
-                'type': 'SSL Certificate Expiring Soon',
-                'severity': 'INFO',
-                'description': f'SSL certificate will expire in {days_until_expiry} days on {not_after.strftime("%Y-%m-%d")}',
-                'url': self.target,
-                'recommendation': 'Plan SSL certificate renewal to avoid future disruption',
-                'testing_command': f'echo | openssl s_client -connect {self.hostname}:{self.port} 2>/dev/null | openssl x509 -noout -dates'
-            })
+            self._add_vuln(
+                vuln_type='SSL Certificate Expiring Soon',
+                severity='INFO',
+                description=f'SSL certificate will expire in {days_until_expiry} days on {not_after.strftime("%Y-%m-%d")}',
+                evidence=f'Certificate not_after: {not_after.isoformat()}, {days_until_expiry} days remaining',
+                confidence='high',
+                source='x509 certificate analysis',
+                url=self.target,
+                recommendation='Plan SSL certificate renewal to avoid future disruption',
+                testing_command=f'echo | openssl s_client -connect {self.hostname}:{self.port} 2>/dev/null | openssl x509 -noout -dates'
+            )
             print(f"[*] INFO: Certificate expires in {days_until_expiry} days")
         
         # Certificates with > 30 days are considered valid and not reported
@@ -156,30 +189,36 @@ class SSLCertificateScanner:
         
         # 2. Check certificate validity start date
         if not_before > datetime.utcnow():
-            self.vulnerabilities.append({
-                'type': 'SSL Certificate Not Yet Valid',
-                'severity': 'HIGH',
-                'description': f'SSL certificate is not valid until {not_before.strftime("%Y-%m-%d")}',
-                'url': self.target,
-                'recommendation': 'Verify system time or replace certificate with currently valid one',
-                'owasp_category': 'A02:2021 - Cryptographic Failures',
-                'cwe_id': 'CWE-295'
-            })
+            self._add_vuln(
+                vuln_type='SSL Certificate Not Yet Valid',
+                severity='HIGH',
+                description=f'SSL certificate is not valid until {not_before.strftime("%Y-%m-%d")}',
+                evidence=f'Certificate not_before: {not_before.isoformat()}, current: {datetime.utcnow().isoformat()}',
+                confidence='high',
+                source='x509 certificate analysis',
+                url=self.target,
+                recommendation='Verify system time or replace certificate with currently valid one',
+                owasp_category='A02:2021 - Cryptographic Failures',
+                cwe_id='CWE-295'
+            )
         
         # 3. Check SSL/TLS version
         if ssl_version:
             if 'TLSv1.0' in ssl_version or 'TLSv1.1' in ssl_version or 'SSLv' in ssl_version:
-                self.vulnerabilities.append({
-                    'type': 'Weak SSL/TLS Version',
-                    'severity': 'HIGH',
-                    'description': f'Server supports weak SSL/TLS version: {ssl_version}',
-                    'url': self.target,
-                    'recommendation': 'Disable TLS 1.0, TLS 1.1, and all SSL versions. Use TLS 1.2 or TLS 1.3 only',
-                    'impact': 'Vulnerable to protocol downgrade attacks',
-                    'owasp_category': 'A02:2021 - Cryptographic Failures',
-                    'cwe_id': 'CWE-327',
-                    'testing_command': f'nmap --script ssl-enum-ciphers -p {self.port} {self.hostname}'
-                })
+                self._add_vuln(
+                    vuln_type='Weak SSL/TLS Version',
+                    severity='HIGH',
+                    description=f'Server supports weak SSL/TLS version: {ssl_version}',
+                    evidence=f'Negotiated protocol: {ssl_version}',
+                    confidence='high',
+                    source='tls version detection',
+                    url=self.target,
+                    recommendation='Disable TLS 1.0, TLS 1.1, and all SSL versions. Use TLS 1.2 or TLS 1.3 only',
+                    impact='Vulnerable to protocol downgrade attacks',
+                    owasp_category='A02:2021 - Cryptographic Failures',
+                    cwe_id='CWE-327',
+                    testing_command=f'nmap --script ssl-enum-ciphers -p {self.port} {self.hostname}'
+                )
             else:
                 print(f"[✓] Using secure TLS version: {ssl_version}")
         
@@ -191,64 +230,79 @@ class SSLCertificateScanner:
             # Check for weak ciphers
             weak_ciphers = ['RC4', 'DES', '3DES', 'MD5', 'NULL', 'EXPORT', 'anon']
             if any(weak in cipher_name for weak in weak_ciphers):
-                self.vulnerabilities.append({
-                    'type': 'Weak Cipher Suite',
-                    'severity': 'HIGH',
-                    'description': f'Server uses weak cipher suite: {cipher_name}',
-                    'url': self.target,
-                    'recommendation': 'Configure server to use only strong cipher suites (AES-GCM, ChaCha20)',
-                    'owasp_category': 'A02:2021 - Cryptographic Failures',
-                    'cwe_id': 'CWE-327'
-                })
+                self._add_vuln(
+                    vuln_type='Weak Cipher Suite',
+                    severity='HIGH',
+                    description=f'Server uses weak cipher suite: {cipher_name}',
+                    evidence=f'Negotiated cipher: {cipher_name} ({cipher_bits} bits)',
+                    confidence='high',
+                    source='cipher suite analysis',
+                    url=self.target,
+                    recommendation='Configure server to use only strong cipher suites (AES-GCM, ChaCha20)',
+                    owasp_category='A02:2021 - Cryptographic Failures',
+                    cwe_id='CWE-327'
+                )
             
             # Check key length
             if cipher_bits and cipher_bits < 128:
-                self.vulnerabilities.append({
-                    'type': 'Weak Encryption Key Length',
-                    'severity': 'MEDIUM',
-                    'description': f'Cipher uses weak key length: {cipher_bits} bits',
-                    'url': self.target,
-                    'recommendation': 'Use ciphers with at least 128-bit keys (preferably 256-bit)',
-                    'owasp_category': 'A02:2021 - Cryptographic Failures'
-                })
+                self._add_vuln(
+                    vuln_type='Weak Encryption Key Length',
+                    severity='MEDIUM',
+                    description=f'Cipher uses weak key length: {cipher_bits} bits',
+                    evidence=f'Cipher {cipher_name} uses {cipher_bits}-bit key',
+                    confidence='high',
+                    source='cipher key length analysis',
+                    url=self.target,
+                    recommendation='Use ciphers with at least 128-bit keys (preferably 256-bit)',
+                    owasp_category='A02:2021 - Cryptographic Failures'
+                )
         
         # 5. Check subject alternative names
         try:
             san_ext = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
             san_names = san_ext.value.get_values_for_type(x509.DNSName)
             if not san_names:
-                self.vulnerabilities.append({
-                    'type': 'Missing Subject Alternative Name',
-                    'severity': 'LOW',
-                    'description': 'SSL certificate does not contain Subject Alternative Name (SAN)',
-                    'url': self.target,
-                    'recommendation': 'Modern certificates should include SAN for better compatibility',
-                    'owasp_category': 'A02:2021 - Cryptographic Failures'
-                })
+                self._add_vuln(
+                    vuln_type='Missing Subject Alternative Name',
+                    severity='LOW',
+                    description='SSL certificate does not contain Subject Alternative Name (SAN)',
+                    evidence='Certificate SAN extension present but empty',
+                    confidence='high',
+                    source='certificate extension analysis',
+                    url=self.target,
+                    recommendation='Modern certificates should include SAN for better compatibility',
+                    owasp_category='A02:2021 - Cryptographic Failures'
+                )
         except x509.ExtensionNotFound:
-            self.vulnerabilities.append({
-                'type': 'Missing Subject Alternative Name',
-                'severity': 'LOW',
-                'description': 'SSL certificate does not contain Subject Alternative Name (SAN)',
-                'url': self.target,
-                'recommendation': 'Modern certificates should include SAN for better compatibility',
-                'owasp_category': 'A02:2021 - Cryptographic Failures'
-            })
+            self._add_vuln(
+                vuln_type='Missing Subject Alternative Name',
+                severity='LOW',
+                description='SSL certificate does not contain Subject Alternative Name (SAN)',
+                evidence='Certificate SAN extension not found',
+                confidence='high',
+                source='certificate extension analysis',
+                url=self.target,
+                recommendation='Modern certificates should include SAN for better compatibility',
+                owasp_category='A02:2021 - Cryptographic Failures'
+            )
         
         # 6. Check certificate issuer (self-signed check)
         is_self_signed = cert.issuer == cert.subject
         
         if is_self_signed:
-            self.vulnerabilities.append({
-                'type': 'Self-Signed Certificate',
-                'severity': 'MEDIUM',
-                'description': 'Server uses a self-signed SSL certificate',
-                'url': self.target,
-                'recommendation': 'Use a certificate from a trusted Certificate Authority (CA) for production',
-                'impact': 'Browsers will show security warnings to users',
-                'owasp_category': 'A02:2021 - Cryptographic Failures',
-                'cwe_id': 'CWE-295'
-            })
+            self._add_vuln(
+                vuln_type='Self-Signed Certificate',
+                severity='MEDIUM',
+                description='Server uses a self-signed SSL certificate',
+                evidence=f'Issuer == Subject: {cert.issuer.rfc4514_string()[:100]}',
+                confidence='high',
+                source='certificate issuer analysis',
+                url=self.target,
+                recommendation='Use a certificate from a trusted Certificate Authority (CA) for production',
+                impact='Browsers will show security warnings to users',
+                owasp_category='A02:2021 - Cryptographic Failures',
+                cwe_id='CWE-295'
+            )
         
         # 7. Check certificate name matches hostname (CRITICAL SECURITY CHECK)
         cert_cn = None
@@ -292,18 +346,21 @@ class SSLCertificateScanner:
         
         if not hostname_matches:
             cert_names = ', '.join(valid_hostnames) if valid_hostnames else 'None'
-            self.vulnerabilities.append({
-                'type': 'Certificate Name Mismatch',
-                'severity': 'CRITICAL',
-                'description': f'SSL certificate is issued for "{cert_names}" but site is accessed via "{self.hostname}". This is a critical security issue.',
-                'url': self.target,
-                'recommendation': 'Obtain a valid SSL certificate for this domain or access the site using the correct domain name',
-                'impact': 'Browsers will show "Your connection is not private" warning. Users cannot access site securely. Possible man-in-the-middle attack.',
-                'owasp_category': 'A02:2021 - Cryptographic Failures',
-                'cwe_id': 'CWE-295',
-                'testing_command': f'echo | openssl s_client -connect {self.hostname}:{self.port} -servername {self.hostname} 2>&1 | grep -E "subject=|issuer="',
-                'references': 'https://owasp.org/www-community/vulnerabilities/Improper_Certificate_Validation'
-            })
+            self._add_vuln(
+                vuln_type='Certificate Name Mismatch',
+                severity='CRITICAL',
+                description=f'SSL certificate is issued for "{cert_names}" but site is accessed via "{self.hostname}". This is a critical security issue.',
+                evidence=f'Certificate valid for: {cert_names}. Requested hostname: {self.hostname}',
+                confidence='high',
+                source='hostname verification',
+                url=self.target,
+                recommendation='Obtain a valid SSL certificate for this domain or access the site using the correct domain name',
+                impact='Browsers will show "Your connection is not private" warning. Users cannot access site securely. Possible man-in-the-middle attack.',
+                owasp_category='A02:2021 - Cryptographic Failures',
+                cwe_id='CWE-295',
+                testing_command=f'echo | openssl s_client -connect {self.hostname}:{self.port} -servername {self.hostname} 2>&1 | grep -E "subject=|issuer="',
+                references='https://owasp.org/www-community/vulnerabilities/Improper_Certificate_Validation'
+            )
             print(f"[!] CRITICAL: Certificate name mismatch! Certificate is for '{cert_names}' but accessed via '{self.hostname}'")
         else:
             print(f"[✓] Certificate hostname matches: {matched_name}")

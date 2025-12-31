@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
@@ -37,7 +38,7 @@ import {
   Play,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { AI_PROVIDERS, getProviderModels } from '@/lib/ai-models'
+import { getAIProviders, getProviderModels } from '@/lib/ai-models'
 
 interface Endpoint {
   id: string
@@ -71,12 +72,16 @@ export default function SchedulePage() {
   const [isLoading, setIsLoading] = useState(true)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
+  const [isClearing, setIsClearing] = useState(false)
+  const [isClearDialogOpen, setIsClearDialogOpen] = useState(false)
+  const [clearStatuses, setClearStatuses] = useState<string[]>(['COMPLETED', 'CANCELLED', 'FAILED'])
   
   const [formData, setFormData] = useState({
     endpointId: preselectedEndpoint || '',
     scheduledDate: '',
     scheduledTime: '',
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    deepScan: false,
     useAI: false,
     aiProvider: '',
     aiModel: '',
@@ -91,11 +96,22 @@ export default function SchedulePage() {
   }, [])
 
   useEffect(() => {
+    const interval = setInterval(fetchData, 15000)
+    return () => clearInterval(interval)
+  }, [])
+
+  useEffect(() => {
     if (preselectedEndpoint) {
       setFormData(prev => ({ ...prev, endpointId: preselectedEndpoint }))
       setIsDialogOpen(true)
     }
   }, [preselectedEndpoint])
+
+  const toggleClearStatus = (status: string) => {
+    setClearStatuses((prev) =>
+      prev.includes(status) ? prev.filter((s) => s !== status) : [...prev, status]
+    )
+  }
 
   const fetchData = async () => {
     try {
@@ -140,6 +156,11 @@ export default function SchedulePage() {
       toast.error('Please fill all required fields')
       return
     }
+
+    if (formData.useAI && (!formData.aiProvider || !formData.aiModel)) {
+      toast.error('Select an AI provider and model')
+      return
+    }
     
     setIsSaving(true)
     
@@ -173,6 +194,7 @@ export default function SchedulePage() {
           endpointId: formData.endpointId,
           scheduledAt: `${formData.scheduledDate}T${formData.scheduledTime}:00`,
           timezone: formData.timezone,
+          deepScan: formData.deepScan,
           useAI: formData.useAI,
           aiProvider: formData.aiProvider || null,
           aiModel: formData.aiModel || null,
@@ -224,12 +246,49 @@ export default function SchedulePage() {
     }
   }
 
+  const handleBulkClear = async () => {
+    if (clearStatuses.length === 0) {
+      toast.error('Select at least one status to clear')
+      return
+    }
+
+    setIsClearing(true)
+    try {
+      const params = new URLSearchParams()
+      params.set('status', clearStatuses.join(','))
+
+      const needsForce = clearStatuses.some((s) => ['RUNNING', 'PENDING', 'QUEUED'].includes(s))
+      if (needsForce) {
+        params.set('force', 'true')
+      }
+
+      const res = await fetch(`/api/scans/scheduled?${params.toString()}`, {
+        method: 'DELETE',
+      })
+
+      if (!res.ok) {
+        const data = await res.json()
+        throw new Error(data.error || 'Failed to clear history')
+      }
+
+      const result = await res.json()
+      toast.success(`Cleared ${result.deleted} item(s) from history`)
+      setIsClearDialogOpen(false)
+      fetchData()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Error clearing history')
+    } finally {
+      setIsClearing(false)
+    }
+  }
+
   const resetForm = () => {
     setFormData({
       endpointId: '',
       scheduledDate: '',
       scheduledTime: '',
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      deepScan: false,
       useAI: false,
       aiProvider: '',
       aiModel: '',
@@ -404,6 +463,23 @@ export default function SchedulePage() {
                   />
                 </div>
               </div>
+
+              {/* Deep scan toggle */}
+              <div className="flex items-start justify-between p-4 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800/40">
+                <div className="space-y-1 flex-1">
+                  <Label htmlFor="deepScan" className="text-base font-semibold dark:text-slate-100">
+                    Enable Deep Scan
+                  </Label>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
+                    Uses broader wordlists, more ports, and longer timeouts. Slower but more exhaustive.
+                  </p>
+                </div>
+                <Switch
+                  id="deepScan"
+                  checked={formData.deepScan}
+                  onCheckedChange={(checked) => setFormData({ ...formData, deepScan: checked })}
+                />
+              </div>
               
               {/* Timezone hidden - system uses UTC-5 Colombia */}
               <input type="hidden" value={formData.timezone} />
@@ -442,7 +518,7 @@ export default function SchedulePage() {
                           <SelectValue placeholder="Select provider" />
                         </SelectTrigger>
                         <SelectContent>
-                          {AI_PROVIDERS.map((p) => (
+                          {getAIProviders().map((p) => (
                             <SelectItem key={p.id} value={p.id}>
                               {p.name}
                             </SelectItem>
@@ -480,7 +556,7 @@ export default function SchedulePage() {
                 <Button 
                   type="submit" 
                   className="bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700"
-                  disabled={isSaving}
+                  disabled={isSaving || (formData.useAI && (!formData.aiProvider || !formData.aiModel))}
                 >
                   {isSaving ? (
                     <>
@@ -574,12 +650,70 @@ export default function SchedulePage() {
 
           {/* History - RUNNING, COMPLETED, CANCELLED, FAILED */}
           {scheduledScans.filter(s => !['PENDING', 'QUEUED'].includes(s.status)).length > 0 && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 dark:text-white">
+            <Card className="w-full">
+              <CardHeader className="p-6 pb-4">
+                <div className="flex items-center gap-2">
                   <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400" />
-                  History
-                </CardTitle>
+                  <CardTitle className="dark:text-white">History</CardTitle>
+                  <div className="ml-auto">
+                    <Dialog open={isClearDialogOpen} onOpenChange={setIsClearDialogOpen}>
+                      <DialogTrigger asChild>
+                        <Button variant="outline" size="sm" className="gap-2">
+                          <Trash2 className="h-4 w-4" />
+                          Clear history
+                        </Button>
+                      </DialogTrigger>
+                      <DialogContent className="sm:max-w-md">
+                        <DialogHeader>
+                          <DialogTitle>Clear history</DialogTitle>
+                          <DialogDescription>
+                            Select which statuses to remove. Running items will be cancelled before removal.
+                          </DialogDescription>
+                        </DialogHeader>
+
+                        <div className="space-y-3 pt-2">
+                          {[{ id: 'RUNNING', label: 'Running', helper: 'Cancels the active scan before removing' },
+                            { id: 'COMPLETED', label: 'Completed' },
+                            { id: 'CANCELLED', label: 'Cancelled' },
+                            { id: 'FAILED', label: 'Failed' }].map((opt) => (
+                            <label key={opt.id} className="flex items-start gap-3 p-2 rounded-md border border-slate-200 dark:border-slate-700">
+                              <Checkbox
+                                checked={clearStatuses.includes(opt.id)}
+                                onCheckedChange={() => toggleClearStatus(opt.id)}
+                                aria-label={opt.label}
+                              />
+                              <div className="space-y-0.5">
+                                <p className="text-sm font-medium text-slate-900 dark:text-white">{opt.label}</p>
+                                {opt.helper && (
+                                  <p className="text-xs text-slate-500 dark:text-slate-400">{opt.helper}</p>
+                                )}
+                              </div>
+                            </label>
+                          ))}
+                        </div>
+
+                        <DialogFooter className="mt-4">
+                          <Button variant="outline" type="button" onClick={() => setIsClearDialogOpen(false)}>
+                            Cancel
+                          </Button>
+                          <Button onClick={handleBulkClear} disabled={isClearing} className="bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700">
+                            {isClearing ? (
+                              <>
+                                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                Clearing...
+                              </>
+                            ) : (
+                              <>
+                                <Trash2 className="h-4 w-4 mr-2" />
+                                Clear selected
+                              </>
+                            )}
+                          </Button>
+                        </DialogFooter>
+                      </DialogContent>
+                    </Dialog>
+                  </div>
+                </div>
               </CardHeader>
               <CardContent>
                 <div className="divide-y dark:divide-slate-700">

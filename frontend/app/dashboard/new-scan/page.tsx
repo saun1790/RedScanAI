@@ -8,7 +8,8 @@ import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ArrowLeft, Sparkles, Shield, Database, Globe, Code, Zap, CheckCircle2, Clock, Bookmark, ChevronDown, Plus, X, Loader2 } from 'lucide-react'
 import Link from 'next/link'
-import { AI_PROVIDERS, getProviderModels } from '@/lib/ai-models'
+import { getAIProviders, getProviderModels, fetchAIModels } from '@/lib/ai-models'
+import { AIProvider } from '@/types'
 import { Switch } from '@/components/ui/switch'
 import {
   Dialog,
@@ -60,6 +61,10 @@ export default function NewScanPage() {
   const [addingEndpoint, setAddingEndpoint] = useState(false)
   const [newEndpoint, setNewEndpoint] = useState({ name: '', url: '' })
 
+  // AI Providers from API
+  const [aiProviders, setAiProviders] = useState<AIProvider[]>(getAIProviders())
+  const [loadingProviders, setLoadingProviders] = useState(true)
+
   // Tags input
   const [tagInput, setTagInput] = useState('')
   const [tags, setTags] = useState<string[]>([])
@@ -70,6 +75,7 @@ export default function NewScanPage() {
     useAI: false,
     aiProvider: '',
     aiModel: '',
+    deepScan: false,
   })
 
   // Load saved endpoints
@@ -90,6 +96,21 @@ export default function NewScanPage() {
     loadEndpoints()
   }, [])
 
+  // Load AI providers from API
+  useEffect(() => {
+    const loadProviders = async () => {
+      try {
+        const providers = await fetchAIModels(true) // true = active only
+        setAiProviders(providers)
+      } catch (err) {
+        console.error('Error loading AI providers:', err)
+      } finally {
+        setLoadingProviders(false)
+      }
+    }
+    loadProviders()
+  }, [])
+
   // Check for endpoint_id in URL params (from Endpoints page)
   useEffect(() => {
     const endpointId = searchParams.get('endpoint_id')
@@ -106,8 +127,9 @@ export default function NewScanPage() {
     }
   }, [searchParams, endpoints])
 
+  // Get models for selected provider from loaded providers
   const selectedProviderModels = formData.aiProvider
-    ? getProviderModels(formData.aiProvider)
+    ? aiProviders.find(p => p.id === formData.aiProvider)?.models || []
     : []
 
   // Get API key from localStorage based on selected provider
@@ -582,7 +604,39 @@ export default function NewScanPage() {
                         {db.name}
                       </button>
                     )
-                  })}>
+                  })}
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Scan Depth */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Code className="h-5 w-5 text-purple-600 dark:text-green-500" />
+                  Scan Depth
+                </CardTitle>
+                <CardDescription>
+                  Enable deep scan to use aggressive wordlists, more ports, and longer timeouts.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="flex items-start justify-between p-4 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800/50">
+                  <div className="space-y-1 flex-1">
+                    <Label htmlFor="deepScan" className="text-base font-semibold">
+                      Enable Deep Scan
+                    </Label>
+                    <p className="text-sm text-slate-600 dark:text-slate-400">
+                      Slower but broader coverage: higher SQLMap level/risk, broader ffuf wordlist, wider ports for httpx/naabu.
+                    </p>
+                  </div>
+                  <Switch
+                    id="deepScan"
+                    checked={formData.deepScan}
+                    onCheckedChange={(checked) => setFormData({ ...formData, deepScan: checked })}
+                    disabled={isLoading}
+                    className="ml-4"
+                  />
                 </div>
               </CardContent>
             </Card>
@@ -633,9 +687,12 @@ export default function NewScanPage() {
               {formData.useAI && (
                 <div className="space-y-6 p-6 bg-white dark:bg-slate-800 border-2 border-purple-200 dark:border-green-700 rounded-lg">
                   <div className="space-y-4">
-                    <Label className="text-base font-semibold">AI Provider</Label>
+                    <Label className="text-base font-semibold flex items-center gap-2">
+                      AI Provider
+                      {loadingProviders && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
+                    </Label>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                      {AI_PROVIDERS.map((provider) => {
+                      {aiProviders.map((provider) => {
                         const isSelected = formData.aiProvider === provider.id
                         return (
                           <button
@@ -655,7 +712,9 @@ export default function NewScanPage() {
                             }`}
                           >
                             <h4 className="font-semibold text-slate-900 dark:text-white">{provider.name}</h4>
-                            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{provider.description}</p>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                              {provider.models.length} models available
+                            </p>
                           </button>
                         )
                       })}
@@ -665,7 +724,9 @@ export default function NewScanPage() {
                   {/* AI Model Selection */}
                   {formData.aiProvider && selectedProviderModels.length > 0 && (
                     <div className="space-y-4">
-                      <Label className="text-base font-semibold">AI Model</Label>
+                      <Label className="text-base font-semibold">
+                        AI Model ({selectedProviderModels.length} available)
+                      </Label>
                       <div className="grid grid-cols-1 gap-3">
                         {selectedProviderModels.map((model) => {
                           const isSelected = formData.aiModel === model.id

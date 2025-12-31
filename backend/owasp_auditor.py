@@ -10,6 +10,7 @@ import os
 import subprocess
 import json
 import time
+import signal
 from datetime import datetime
 from urllib.parse import urlparse
 import shutil
@@ -61,7 +62,16 @@ class Colors:
 class OWASPAuditor:
     """OWASP Top 10 Security Auditor"""
 
-    def __init__(self, target: str, output_dir: str = None, options: dict = None):
+    def __init__(
+        self,
+        target: str,
+        output_dir: str = None,
+        options: dict = None,
+        verify_ssl: bool = True,
+        command_timeout: int = 300,
+        command_retries: int = 0,
+        process_tracker: dict | None = None,
+    ):
         self.target = target
         self.domain = urlparse(target).netloc or target
         self.output_dir = output_dir or f"audit_{self.domain}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
@@ -69,11 +79,42 @@ class OWASPAuditor:
         self.tools_available = {}
         self.vulnerabilities = []  # Store vulnerabilities as instance attribute
 
+        self.verify_ssl = verify_ssl
+        self.command_timeout = int(command_timeout)
+        self.command_retries = int(command_retries)
+        self.process_tracker = process_tracker or {}
+
         # Parse scan options
         self.options = options or {}
         self.target_type = self.options.get('target_type', 'web')
         self.technologies = self.options.get('technologies', [])
         self.database_type = self.options.get('database', None)
+
+        # Tuning flags
+        self.deep_scan = bool(self.options.get('deep_scan', False))
+        self.sqlmap_level = int(self.options.get('sqlmap_level', 3 if self.deep_scan else 1))
+        self.sqlmap_risk = int(self.options.get('sqlmap_risk', 2 if self.deep_scan else 1))
+        self.sqlmap_crawl = int(self.options.get('sqlmap_crawl', 3 if self.deep_scan else 2))
+        self.sqlmap_timeout = int(self.options.get('sqlmap_timeout', self.command_timeout))
+        self.sqlmap_techniques = self.options.get('sqlmap_techniques')
+
+        self.nuclei_rate_limit = int(self.options.get('nuclei_rate_limit', 50 if self.deep_scan else 30))
+        self.nuclei_concurrency = int(self.options.get('nuclei_concurrency', 10 if self.deep_scan else 5))
+        self.nuclei_tags = self.options.get('nuclei_tags', 'cve,misconfig,exposure,default-logins')
+
+        self.httpx_rate = int(self.options.get('httpx_rate', 50 if self.deep_scan else 30))
+        self.httpx_ports = self.options.get('httpx_ports', '80,443,8080,8443,8000,9000')
+
+        self.ffuf_rate = int(self.options.get('ffuf_rate', 50 if self.deep_scan else 30))
+
+        self.katana_depth = int(self.options.get('katana_depth', 3 if self.deep_scan else 2))
+        self.katana_concurrency = int(self.options.get('katana_concurrency', 10 if self.deep_scan else 5))
+
+        self.naabu_rate = int(self.options.get('naabu_rate', 1000 if self.deep_scan else 500))
+        self.naabu_top_ports = int(self.options.get('naabu_top_ports', 200 if self.deep_scan else 100))
+        self.naabu_port_list = self.options.get('naabu_ports')  # Optional comma-separated ports
+
+        self.wpscan_api_token = self.options.get('wpscan_api_token') or os.getenv('WPSCAN_API_TOKEN')
 
         # Print configuration
         print(f"{Colors.CYAN}[*] Scan Configuration:{Colors.RESET}")
@@ -92,7 +133,7 @@ class OWASPAuditor:
         tools = [
             'nmap', 'nikto', 'sqlmap', 'dirb', 'gobuster', 'wpscan',
             'testssl.sh', 'whatweb', 'wafw00f', 'sslyze', 'nuclei',
-            'ffuf', 'subfinder', 'httpx', 'wapiti', 'commix'
+            'ffuf', 'subfinder', 'httpx', 'wapiti', 'commix', 'naabu', 'katana'
         ]
 
         print(f"{Colors.CYAN}[*] Checking available tools...{Colors.RESET}")
@@ -120,51 +161,96 @@ class OWASPAuditor:
 """
         print(banner)
 
-    def run_command(self, cmd: list, output_file: str, description: str, timeout: int = 300) -> dict:
-        """Run a command and save output"""
+    def run_command(self, cmd: list, output_file: str, description: str, timeout: int | None = None) -> dict:
+        """Run a command with retries, process-group isolation, and saved output."""
         print(f"{Colors.MAGENTA}[*] {description}{Colors.RESET}")
         print(f"    Command: {' '.join(cmd)}")
 
         output_path = os.path.join(self.output_dir, output_file)
+        effective_timeout = timeout or self.command_timeout
+        attempts = max(1, self.command_retries + 1)
 
-        try:
-            start = time.time()
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout
-            )
-            elapsed = time.time() - start
+        for attempt in range(1, attempts + 1):
+            try:
+                start = time.time()
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    start_new_session=True,
+                )
 
-            # Save output
-            with open(output_path, 'w') as f:
-                f.write(f"Command: {' '.join(cmd)}\n")
-                f.write(f"Exit Code: {result.returncode}\n")
-                f.write(f"Duration: {elapsed:.2f}s\n")
-                f.write(f"\n{'='*70}\nSTDOUT:\n{'='*70}\n")
-                f.write(result.stdout)
-                f.write(f"\n{'='*70}\nSTDERR:\n{'='*70}\n")
-                f.write(result.stderr)
+                if self.process_tracker.get("register"):
+                    try:
+                        self.process_tracker["register"](proc.pid)
+                    except Exception:
+                        pass
 
-            status = f"{Colors.GREEN}✓{Colors.RESET}" if result.returncode == 0 else f"{Colors.YELLOW}⚠{Colors.RESET}"
-            print(f"  {status} Completed in {elapsed:.2f}s")
-            print()
+                try:
+                    stdout, stderr = proc.communicate(timeout=effective_timeout)
+                except subprocess.TimeoutExpired:
+                    print(f"  {Colors.RED}✗ Timeout after {effective_timeout}s (intento {attempt}/{attempts}){Colors.RESET}")
+                    try:
+                        os.killpg(proc.pid, signal.SIGTERM)
+                    except Exception:
+                        pass
+                    time.sleep(1)
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except Exception:
+                        pass
+                    if self.process_tracker.get("unregister"):
+                        try:
+                            self.process_tracker["unregister"](proc.pid)
+                        except Exception:
+                            pass
+                    if attempt == attempts:
+                        return {'success': False, 'error': 'timeout'}
+                    continue
+                finally:
+                    if self.process_tracker.get("unregister"):
+                        try:
+                            self.process_tracker["unregister"](proc.pid)
+                        except Exception:
+                            pass
 
-            return {
-                'success': result.returncode == 0,
-                'elapsed': elapsed,
-                'output_file': output_path,
-                'stdout': result.stdout,
-                'stderr': result.stderr
-            }
+                elapsed = time.time() - start
 
-        except subprocess.TimeoutExpired:
-            print(f"  {Colors.RED}✗ Timeout after {timeout}s{Colors.RESET}\n")
-            return {'success': False, 'error': 'timeout'}
-        except Exception as e:
-            print(f"  {Colors.RED}✗ Error: {e}{Colors.RESET}\n")
-            return {'success': False, 'error': str(e)}
+                with open(output_path, 'w') as f:
+                    f.write(f"Command: {' '.join(cmd)}\n")
+                    f.write(f"Exit Code: {proc.returncode}\n")
+                    f.write(f"Duration: {elapsed:.2f}s\n")
+                    f.write(f"Attempt: {attempt}/{attempts}\n")
+                    f.write(f"\n{'='*70}\nSTDOUT:\n{'='*70}\n")
+                    f.write(stdout or "")
+                    f.write(f"\n{'='*70}\nSTDERR:\n{'='*70}\n")
+                    f.write(stderr or "")
+
+                status_ok = proc.returncode == 0
+                status = f"{Colors.GREEN}✓{Colors.RESET}" if status_ok else f"{Colors.YELLOW}⚠{Colors.RESET}"
+                print(f"  {status} Completado en {elapsed:.2f}s (intento {attempt}/{attempts})")
+                print()
+
+                if status_ok or attempt == attempts:
+                    return {
+                        'success': status_ok,
+                        'elapsed': elapsed,
+                        'output_file': output_path,
+                        'stdout': stdout,
+                        'stderr': stderr
+                    }
+
+                # Retry on non-zero exit if attempts remain
+                time.sleep(1)
+
+            except Exception as e:  # noqa: BLE001
+                print(f"  {Colors.RED}✗ Error: {e}{Colors.RESET}")
+                if attempt == attempts:
+                    return {'success': False, 'error': str(e)}
+                time.sleep(1)
+
+        return {'success': False, 'error': 'unknown'}
 
     def phase_00_intelligent_detection(self):
         """Phase 0: Intelligent Technology Detection & Targeted Scanning"""
@@ -325,7 +411,7 @@ class OWASPAuditor:
     def phase_01_reconnaissance(self):
         """Phase 1: Reconnaissance & Information Gathering"""
         print(f"\n{Colors.BOLD}{Colors.CYAN}{'='*70}")
-        print(f"PHASE 1: RECONNAISSANCE (nmap, subfinder, whatweb, wafw00f)")
+        print(f"PHASE 1: RECONNAISSANCE (subfinder, httpx, naabu, katana, nmap)")
         print(f"{'='*70}{Colors.RESET}\n")
 
         phase_results = {}
@@ -366,7 +452,62 @@ class OWASPAuditor:
                 60
             )
 
-        # 1.5 Port Scanning - Comprehensive scan of top 1000 ports
+        # 1.5 HTTP probing (tech, TLS, titles) across common web ports
+        if self.tools_available.get('httpx'):
+            phase_results['httpx'] = self.run_command(
+                [
+                    'httpx',
+                    '-u', self.target,
+                    '-ports', self.httpx_ports,
+                    '-status-code', '-title', '-tech-detect', '-tls-probe', '-csp-probe',
+                    '-rate-limit', str(self.httpx_rate),
+                    '-threads', '50',
+                    '-follow-redirects'
+                ],
+                'httpx_scan.txt',
+                'HTTP probing (httpx)',
+                180
+            )
+
+        # 1.6 Fast TCP port discovery (naabu)
+        if self.tools_available.get('naabu'):
+            naabu_cmd = [
+                'naabu',
+                '-host', self.domain,
+                '-rate', str(self.naabu_rate),
+                '-silent'
+            ]
+
+            if self.naabu_port_list:
+                naabu_cmd.extend(['-p', self.naabu_port_list])
+            else:
+                naabu_cmd.extend(['-top-ports', str(self.naabu_top_ports)])
+
+            phase_results['naabu'] = self.run_command(
+                naabu_cmd,
+                'naabu_scan.txt',
+                'Naabu Fast Port Scan',
+                240
+            )
+
+        # 1.7 Web crawling for endpoints (katana)
+        if self.tools_available.get('katana'):
+            katana_cmd = [
+                'katana',
+                '-u', self.target,
+                '-d', str(self.katana_depth),
+                '-c', str(self.katana_concurrency),
+                '-silent'
+            ]
+
+            phase_results['katana'] = self.run_command(
+                katana_cmd,
+                'katana_scan.txt',
+                'Katana Web Crawler',
+                300 if self.deep_scan else 210
+            )
+
+        # 1.8 Port Scanning - Comprehensive scan of top 1000 ports
         if self.tools_available.get('nmap'):
             # Scan top 1000 most common ports (nmap default) - comprehensive but still reasonable time
             # Use -sV for service detection and --open to only show open ports
@@ -377,7 +518,7 @@ class OWASPAuditor:
                 300  # 5 minutes max for comprehensive scan
             )
 
-        # 1.6 SSL/TLS Certificate Validation
+        # 1.9 SSL/TLS Certificate Validation
         if self.target.startswith('https://') or ':443' in self.target:
             print(f"{Colors.CYAN}[*] Validating SSL/TLS certificate...{Colors.RESET}")
             try:
@@ -408,12 +549,31 @@ class OWASPAuditor:
         # 2.1 Nikto Web Server Scanner
         if self.tools_available.get('nikto'):
             try:
-                # Remove JSON output format to avoid Perl JSON module dependency
+                # Optimized Nikto command based on best practices:
+                # -ssl: Force SSL/TLS mode
+                # -Tuning 2b3: Focus on misconfig(2), software id(b), info disclosure(3)
+                # -timeout 30: Prevent hanging on slow responses
+                # -Pause 1: Rate limit to avoid WAF blocks
+                # -maxtime 10m: Cap total runtime
+                # -followredirects: Follow 301/302 to scan real target
+                # -Display V: Verbose output for debugging
+                nikto_cmd = [
+                    'nikto',
+                    '-h', self.target,
+                    '-ssl',
+                    '-Tuning', '2b3',
+                    '-timeout', '30',
+                    '-Pause', '1',
+                    '-maxtime', '10m',
+                    '-followredirects',
+                    '-Display', 'V'
+                ]
+                
                 phase_results['nikto'] = self.run_command(
-                    ['nikto', '-h', self.target],
+                    nikto_cmd,
                     'nikto_scan.txt',
-                    'Nikto Web Server Scan',
-                    600
+                    'Nikto Web Server Scan (misconfig + fingerprint + info disclosure)',
+                    660  # 11 minutes (maxtime + buffer)
                 )
             except Exception as e:
                 print(f"{Colors.RED}[!] Nikto failed: {e} - Continuing with other tools{Colors.RESET}")
@@ -422,10 +582,23 @@ class OWASPAuditor:
         # 2.2 Nuclei Template-based Scanning
         if self.tools_available.get('nuclei'):
             try:
+                nuclei_cmd = [
+                    'nuclei',
+                    '-u', self.target,
+                    '-severity', 'critical,high,medium',
+                    '-tags', self.nuclei_tags,
+                    '-rl', str(self.nuclei_rate_limit),
+                    '-c', str(self.nuclei_concurrency),
+                    '-silent'
+                ]
+
+                if self.options.get('nuclei_templates'):
+                    nuclei_cmd.extend(['-t', str(self.options['nuclei_templates'])])
+
                 phase_results['nuclei'] = self.run_command(
-                    ['nuclei', '-u', self.target, '-severity', 'critical,high,medium', '-silent'],
+                    nuclei_cmd,
                     'nuclei_scan.txt',
-                    'Nuclei Template Scan',
+                    'Nuclei Template Scan (misconfig/exposure)',
                     900  # 15 minutes for nuclei template scan
                 )
             except Exception as e:
@@ -470,18 +643,34 @@ class OWASPAuditor:
 
         # 3.1 SQLMap - SQL Injection
         if self.tools_available.get('sqlmap'):
-            sqlmap_cmd = ['sqlmap', '-u', self.target, '--batch', '--crawl=2', '--level=1', '--risk=1']
+            sqlmap_cmd = [
+                'sqlmap',
+                '-u', self.target,
+                '--batch',
+                f'--crawl={self.sqlmap_crawl}',
+                f'--level={self.sqlmap_level}',
+                f'--risk={self.sqlmap_risk}',
+                f'--timeout={self.sqlmap_timeout}'
+            ]
+
+            # Techniques tuning
+            if self.sqlmap_techniques:
+                sqlmap_cmd.extend(['--technique', self.sqlmap_techniques])
 
             # Add database-specific options if specified
             if self.database_type:
                 print(f"{Colors.YELLOW}[*] Targeting {self.database_type} database{Colors.RESET}")
                 sqlmap_cmd.extend(['--dbms', self.database_type.lower()])
 
+            # When deep scan is enabled, be more aggressive and include heuristic detection
+            if self.deep_scan:
+                sqlmap_cmd.extend(['--smart', '--banner', '--is-dba'])
+
             phase_results['sqlmap'] = self.run_command(
                 sqlmap_cmd,
                 'sqlmap_scan.txt',
                 f'SQLMap - SQL Injection Scan{" (targeting " + self.database_type + ")" if self.database_type else ""}',
-                600
+                900 if self.deep_scan else 600
             )
 
         # 3.2 Commix - Command Injection
@@ -579,13 +768,29 @@ class OWASPAuditor:
 
         # 5.2 FFUF - Fast Fuzzing
         if self.tools_available.get('ffuf'):
-            wordlist = '/usr/share/wordlists/dirb/common.txt'
+            wordlist = '/usr/share/seclists/Discovery/Web-Content/raft-medium-directories.txt' if self.deep_scan else '/usr/share/wordlists/dirb/common.txt'
+            if not os.path.exists(wordlist):
+                # Fallback to common list if preferred list missing
+                wordlist = '/usr/share/wordlists/dirb/common.txt'
+
             if os.path.exists(wordlist):
+                ffuf_cmd = [
+                    'ffuf',
+                    '-u', f"{self.target}/FUZZ",
+                    '-w', wordlist,
+                    '-mc', '200,301,302,307,401,403',
+                    '-fc', '404',
+                    '-o', os.path.join(self.output_dir, 'ffuf.json'),
+                    '-of', 'json',
+                    '-s',
+                    '-rate', str(self.ffuf_rate)
+                ]
+
                 phase_results['ffuf'] = self.run_command(
-                    ['ffuf', '-u', f"{self.target}/FUZZ", '-w', wordlist, '-mc', 'all', '-fc', '404', '-o', os.path.join(self.output_dir, 'ffuf.json'), '-of', 'json', '-s'],
+                    ffuf_cmd,
                     'ffuf_scan.txt',
                     'FFUF Fast Fuzzing',
-                    300
+                    300 if not self.deep_scan else 480
                 )
 
         # 5.3 Dirb - Classic Directory Scanner
@@ -629,8 +834,20 @@ class OWASPAuditor:
         # 6.1 WordPress Scan
         if is_wordpress and self.tools_available.get('wpscan'):
             print(f"{Colors.YELLOW}[*] WordPress detected - running WPScan{Colors.RESET}")
+            wpscan_cmd = [
+                'wpscan',
+                '--url', self.target,
+                '--enumerate', 'vp,vt,u',
+                '--random-user-agent',
+                '--format', 'json',
+                '--output', os.path.join(self.output_dir, 'wpscan.json')
+            ]
+
+            if self.wpscan_api_token:
+                wpscan_cmd.extend(['--api-token', self.wpscan_api_token])
+
             phase_results['wpscan'] = self.run_command(
-                ['wpscan', '--url', self.target, '--enumerate', 'vp,vt,u', '--random-user-agent', '--format', 'json', '--output', os.path.join(self.output_dir, 'wpscan.json')],
+                wpscan_cmd,
                 'wpscan.txt',
                 'WPScan - WordPress Security Scanner',
                 600
@@ -739,7 +956,7 @@ class OWASPAuditor:
         
         try:
             sqlmap_scanner = AdvancedSQLMap(self.target, self.output_dir, database_type=self.database_type)
-            sqlmap_vulns = sqlmap_scanner.scan(aggressive=False)  # aggressive=False for speed
+            sqlmap_vulns = sqlmap_scanner.scan(aggressive=self.deep_scan)
             print(f"{Colors.GREEN}[✓] Advanced SQLMap completed - Found {len(sqlmap_vulns)} SQL injection vulnerabilities{Colors.RESET}")
             phase_results['advanced_sqlmap'] = {
                 'success': True,
@@ -1798,6 +2015,11 @@ class OWASPAuditor:
 
     def generate_report(self, findings=None, vulnerabilities=None):
         """Generate comprehensive audit report"""
+        # Skip Markdown report generation unless explicitly enabled
+        if os.environ.get('GENERATE_MD_REPORT', '0').lower() not in ('1', 'true', 'yes', 'on'):
+            print("[i] Markdown report generation disabled (set GENERATE_MD_REPORT=1 to enable).")
+            return
+
         print(f"\n{Colors.BOLD}{Colors.CYAN}{'='*70}")
         print(f"GENERATING COMPREHENSIVE AUDIT REPORT")
         print(f"{'='*70}{Colors.RESET}\n")

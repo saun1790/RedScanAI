@@ -11,6 +11,316 @@ from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
 import hashlib
 
+# Sensitive paths by technology - commonly exposed with wrong permissions
+TECH_SENSITIVE_PATHS = {
+    'laravel': {
+        'name': 'Laravel',
+        'paths': [
+            # Storage directory (commonly chmod 777)
+            ('storage/', 'Storage directory exposed', 'HIGH'),
+            ('storage/logs/', 'Laravel logs directory exposed', 'HIGH'),
+            ('storage/logs/laravel.log', 'Laravel log file exposed', 'CRITICAL'),
+            ('storage/app/', 'Storage app directory exposed', 'MEDIUM'),
+            ('storage/framework/', 'Framework cache exposed', 'MEDIUM'),
+            ('storage/framework/sessions/', 'Session files exposed', 'CRITICAL'),
+            ('storage/framework/cache/', 'Cache files exposed', 'HIGH'),
+            # Bootstrap cache
+            ('bootstrap/cache/', 'Bootstrap cache exposed', 'MEDIUM'),
+            ('bootstrap/cache/config.php', 'Cached config exposed', 'CRITICAL'),
+            ('bootstrap/cache/routes.php', 'Cached routes exposed', 'MEDIUM'),
+            # Vendor directory
+            ('vendor/', 'Vendor directory exposed', 'LOW'),
+            ('vendor/autoload.php', 'Autoload exposed - PHP version leak', 'LOW'),
+            # Artisan & config
+            ('artisan', 'Artisan console exposed', 'HIGH'),
+            ('.env', 'Environment file exposed', 'CRITICAL'),
+            ('.env.backup', 'Environment backup exposed', 'CRITICAL'),
+            ('.env.example', 'Example env file', 'LOW'),
+            ('config/app.php', 'App config exposed', 'HIGH'),
+            ('config/database.php', 'Database config exposed', 'CRITICAL'),
+            # Debug & testing
+            ('_debugbar/', 'Debug bar exposed', 'HIGH'),
+            ('telescope/', 'Laravel Telescope exposed', 'HIGH'),
+            ('horizon/', 'Laravel Horizon exposed', 'MEDIUM'),
+        ]
+    },
+    'symfony': {
+        'name': 'Symfony',
+        'paths': [
+            ('var/log/', 'Var log directory exposed', 'HIGH'),
+            ('var/cache/', 'Cache directory exposed', 'MEDIUM'),
+            ('var/sessions/', 'Sessions directory exposed', 'CRITICAL'),
+            ('config/packages/', 'Config packages exposed', 'HIGH'),
+            ('config/secrets/', 'Secrets directory exposed', 'CRITICAL'),
+            ('.env', 'Environment file exposed', 'CRITICAL'),
+            ('.env.local', 'Local env file exposed', 'CRITICAL'),
+            ('bin/console', 'Console exposed', 'HIGH'),
+            ('_profiler/', 'Symfony profiler exposed', 'HIGH'),
+            ('vendor/', 'Vendor directory exposed', 'LOW'),
+        ]
+    },
+    'django': {
+        'name': 'Django',
+        'paths': [
+            ('settings.py', 'Settings file exposed', 'CRITICAL'),
+            ('local_settings.py', 'Local settings exposed', 'CRITICAL'),
+            ('manage.py', 'Django manage.py exposed', 'HIGH'),
+            ('__pycache__/', 'Python cache exposed', 'LOW'),
+            ('migrations/', 'Database migrations exposed', 'MEDIUM'),
+            ('media/', 'Media uploads directory', 'LOW'),
+            ('static/', 'Static files directory', 'LOW'),
+            ('.env', 'Environment file exposed', 'CRITICAL'),
+            ('db.sqlite3', 'SQLite database exposed', 'CRITICAL'),
+            ('admin/', 'Django admin panel', 'INFO'),
+            ('debug/', 'Debug info exposed', 'HIGH'),
+            ('requirements.txt', 'Python dependencies exposed', 'LOW'),
+        ]
+    },
+    'flask': {
+        'name': 'Flask',
+        'paths': [
+            ('app.py', 'Flask app source exposed', 'CRITICAL'),
+            ('config.py', 'Config file exposed', 'CRITICAL'),
+            ('instance/', 'Instance folder exposed', 'HIGH'),
+            ('instance/config.py', 'Instance config exposed', 'CRITICAL'),
+            ('.env', 'Environment file exposed', 'CRITICAL'),
+            ('__pycache__/', 'Python cache exposed', 'LOW'),
+            ('venv/', 'Virtual environment exposed', 'LOW'),
+            ('requirements.txt', 'Dependencies exposed', 'LOW'),
+            ('static/', 'Static directory', 'LOW'),
+            ('templates/', 'Templates directory', 'LOW'),
+        ]
+    },
+    'nodejs': {
+        'name': 'Node.js',
+        'paths': [
+            ('node_modules/', 'Node modules exposed', 'LOW'),
+            ('package.json', 'Package.json exposed', 'LOW'),
+            ('package-lock.json', 'Package lock exposed', 'LOW'),
+            ('.env', 'Environment file exposed', 'CRITICAL'),
+            ('.env.local', 'Local env exposed', 'CRITICAL'),
+            ('.env.development', 'Dev env exposed', 'HIGH'),
+            ('.env.production', 'Production env exposed', 'CRITICAL'),
+            ('config/', 'Config directory exposed', 'HIGH'),
+            ('config/default.json', 'Default config exposed', 'HIGH'),
+            ('config/production.json', 'Production config exposed', 'CRITICAL'),
+            ('.npmrc', 'NPM config exposed', 'HIGH'),
+            ('npm-debug.log', 'NPM debug log exposed', 'MEDIUM'),
+            ('server.js', 'Server source exposed', 'CRITICAL'),
+            ('app.js', 'App source exposed', 'CRITICAL'),
+        ]
+    },
+    'express': {
+        'name': 'Express.js',
+        'paths': [
+            ('routes/', 'Routes directory exposed', 'HIGH'),
+            ('controllers/', 'Controllers exposed', 'HIGH'),
+            ('models/', 'Models exposed', 'HIGH'),
+            ('middleware/', 'Middleware exposed', 'HIGH'),
+            ('config/', 'Config exposed', 'HIGH'),
+            ('.env', 'Environment exposed', 'CRITICAL'),
+            ('views/', 'Views directory', 'LOW'),
+            ('public/', 'Public directory', 'LOW'),
+        ]
+    },
+    'nextjs': {
+        'name': 'Next.js',
+        'paths': [
+            ('.next/', 'Next.js build directory exposed', 'HIGH'),
+            ('.next/server/', 'Server components exposed', 'CRITICAL'),
+            ('.next/static/', 'Static assets exposed', 'LOW'),
+            ('next.config.js', 'Next.js config exposed', 'MEDIUM'),
+            ('.env.local', 'Local env exposed', 'CRITICAL'),
+            ('pages/api/', 'API routes exposed', 'INFO'),
+            ('out/', 'Static export exposed', 'LOW'),
+        ]
+    },
+    'react': {
+        'name': 'React',
+        'paths': [
+            ('build/', 'Build directory exposed', 'LOW'),
+            ('build/static/js/*.map', 'Source maps exposed', 'HIGH'),
+            ('.env', 'Environment exposed', 'CRITICAL'),
+            ('.env.development', 'Dev env exposed', 'HIGH'),
+            ('.env.production', 'Production env exposed', 'CRITICAL'),
+            ('src/', 'Source code exposed', 'CRITICAL'),
+        ]
+    },
+    'angular': {
+        'name': 'Angular',
+        'paths': [
+            ('dist/', 'Distribution directory', 'LOW'),
+            ('angular.json', 'Angular config exposed', 'LOW'),
+            ('src/', 'Source code exposed', 'CRITICAL'),
+            ('*.js.map', 'Source maps exposed', 'HIGH'),
+            ('environment.ts', 'Environment config exposed', 'HIGH'),
+            ('environment.prod.ts', 'Production env exposed', 'CRITICAL'),
+        ]
+    },
+    'vue': {
+        'name': 'Vue.js',
+        'paths': [
+            ('dist/', 'Distribution directory', 'LOW'),
+            ('vue.config.js', 'Vue config exposed', 'LOW'),
+            ('.env', 'Environment exposed', 'CRITICAL'),
+            ('.env.local', 'Local env exposed', 'CRITICAL'),
+            ('src/', 'Source code exposed', 'CRITICAL'),
+            ('*.js.map', 'Source maps exposed', 'HIGH'),
+        ]
+    },
+    'wordpress': {
+        'name': 'WordPress',
+        'paths': [
+            ('wp-config.php', 'WP Config exposed', 'CRITICAL'),
+            ('wp-config.php.bak', 'WP Config backup exposed', 'CRITICAL'),
+            ('wp-config.php.old', 'WP Config old exposed', 'CRITICAL'),
+            ('wp-config.php~', 'WP Config backup exposed', 'CRITICAL'),
+            ('wp-content/uploads/', 'Uploads directory listing', 'LOW'),
+            ('wp-content/debug.log', 'Debug log exposed', 'HIGH'),
+            ('wp-content/backup/', 'Backups exposed', 'CRITICAL'),
+            ('wp-content/backups/', 'Backups exposed', 'CRITICAL'),
+            ('wp-includes/', 'WP Includes directory', 'LOW'),
+            ('.htaccess', 'htaccess exposed', 'MEDIUM'),
+            ('readme.html', 'WP version disclosure', 'LOW'),
+            ('license.txt', 'WP version disclosure', 'LOW'),
+            ('wp-admin/install.php', 'Installation script exposed', 'HIGH'),
+            ('xmlrpc.php', 'XML-RPC enabled', 'MEDIUM'),
+        ]
+    },
+    'drupal': {
+        'name': 'Drupal',
+        'paths': [
+            ('sites/default/settings.php', 'Settings exposed', 'CRITICAL'),
+            ('sites/default/files/', 'Files directory', 'LOW'),
+            ('CHANGELOG.txt', 'Version disclosure', 'LOW'),
+            ('core/CHANGELOG.txt', 'Version disclosure', 'LOW'),
+            ('core/install.php', 'Install script exposed', 'HIGH'),
+            ('update.php', 'Update script exposed', 'HIGH'),
+        ]
+    },
+    'joomla': {
+        'name': 'Joomla',
+        'paths': [
+            ('configuration.php', 'Config exposed', 'CRITICAL'),
+            ('configuration.php.bak', 'Config backup exposed', 'CRITICAL'),
+            ('administrator/', 'Admin panel', 'INFO'),
+            ('tmp/', 'Temp directory exposed', 'MEDIUM'),
+            ('logs/', 'Logs directory exposed', 'HIGH'),
+        ]
+    },
+    'springboot': {
+        'name': 'Spring Boot',
+        'paths': [
+            ('actuator/', 'Actuator endpoints exposed', 'HIGH'),
+            ('actuator/health', 'Health endpoint', 'LOW'),
+            ('actuator/env', 'Environment variables exposed', 'CRITICAL'),
+            ('actuator/heapdump', 'Heap dump exposed', 'CRITICAL'),
+            ('actuator/threaddump', 'Thread dump exposed', 'HIGH'),
+            ('actuator/mappings', 'URL mappings exposed', 'MEDIUM'),
+            ('actuator/configprops', 'Config properties exposed', 'CRITICAL'),
+            ('actuator/beans', 'Spring beans exposed', 'MEDIUM'),
+            ('actuator/metrics', 'Metrics exposed', 'LOW'),
+            ('swagger-ui.html', 'Swagger UI exposed', 'MEDIUM'),
+            ('v2/api-docs', 'API docs exposed', 'MEDIUM'),
+            ('v3/api-docs', 'API docs exposed', 'MEDIUM'),
+            ('application.properties', 'App properties exposed', 'CRITICAL'),
+            ('application.yml', 'App config exposed', 'CRITICAL'),
+        ]
+    },
+    'aspnet': {
+        'name': 'ASP.NET',
+        'paths': [
+            ('web.config', 'Web config exposed', 'CRITICAL'),
+            ('web.config.bak', 'Web config backup exposed', 'CRITICAL'),
+            ('appsettings.json', 'App settings exposed', 'CRITICAL'),
+            ('appsettings.Development.json', 'Dev settings exposed', 'CRITICAL'),
+            ('elmah.axd', 'ELMAH error log exposed', 'HIGH'),
+            ('trace.axd', 'Trace exposed', 'HIGH'),
+            ('bin/', 'Binaries exposed', 'MEDIUM'),
+            ('App_Data/', 'App data exposed', 'HIGH'),
+        ]
+    },
+    'rails': {
+        'name': 'Ruby on Rails',
+        'paths': [
+            ('config/database.yml', 'Database config exposed', 'CRITICAL'),
+            ('config/secrets.yml', 'Secrets exposed', 'CRITICAL'),
+            ('config/credentials.yml.enc', 'Encrypted credentials', 'LOW'),
+            ('config/master.key', 'Master key exposed', 'CRITICAL'),
+            ('.env', 'Environment exposed', 'CRITICAL'),
+            ('db/schema.rb', 'Database schema exposed', 'MEDIUM'),
+            ('db/seeds.rb', 'Database seeds exposed', 'MEDIUM'),
+            ('log/', 'Logs directory exposed', 'HIGH'),
+            ('log/production.log', 'Production log exposed', 'HIGH'),
+            ('tmp/', 'Temp directory exposed', 'MEDIUM'),
+            ('Gemfile', 'Dependencies exposed', 'LOW'),
+            ('Gemfile.lock', 'Dependencies lock exposed', 'LOW'),
+        ]
+    },
+    'php': {
+        'name': 'PHP',
+        'paths': [
+            ('phpinfo.php', 'PHP info exposed', 'HIGH'),
+            ('info.php', 'PHP info exposed', 'HIGH'),
+            ('test.php', 'Test file exposed', 'MEDIUM'),
+            ('debug.php', 'Debug file exposed', 'HIGH'),
+            ('.htaccess', 'htaccess exposed', 'MEDIUM'),
+            ('config.php', 'Config exposed', 'CRITICAL'),
+            ('config.php.bak', 'Config backup exposed', 'CRITICAL'),
+            ('config.inc.php', 'Config inc exposed', 'CRITICAL'),
+            ('database.php', 'Database config exposed', 'CRITICAL'),
+            ('db.php', 'DB config exposed', 'CRITICAL'),
+            ('conn.php', 'Connection config exposed', 'CRITICAL'),
+            ('connect.php', 'Connection config exposed', 'CRITICAL'),
+            ('includes/', 'Includes directory exposed', 'MEDIUM'),
+            ('inc/', 'Inc directory exposed', 'MEDIUM'),
+            ('lib/', 'Lib directory exposed', 'MEDIUM'),
+            ('backup/', 'Backup directory exposed', 'CRITICAL'),
+            ('backups/', 'Backups directory exposed', 'CRITICAL'),
+            ('sql/', 'SQL directory exposed', 'CRITICAL'),
+            ('dump.sql', 'SQL dump exposed', 'CRITICAL'),
+            ('database.sql', 'Database dump exposed', 'CRITICAL'),
+            ('logs/', 'Logs directory exposed', 'HIGH'),
+            ('log/', 'Log directory exposed', 'HIGH'),
+            ('temp/', 'Temp directory exposed', 'MEDIUM'),
+            ('tmp/', 'Tmp directory exposed', 'MEDIUM'),
+            ('cache/', 'Cache directory exposed', 'MEDIUM'),
+            ('upload/', 'Upload directory exposed', 'MEDIUM'),
+            ('uploads/', 'Uploads directory exposed', 'MEDIUM'),
+        ]
+    },
+    'codeigniter': {
+        'name': 'CodeIgniter',
+        'paths': [
+            ('application/config/config.php', 'Config exposed', 'HIGH'),
+            ('application/config/database.php', 'DB config exposed', 'CRITICAL'),
+            ('application/logs/', 'Logs exposed', 'HIGH'),
+            ('system/', 'System directory exposed', 'MEDIUM'),
+            ('.env', 'Environment exposed', 'CRITICAL'),
+        ]
+    },
+    'yii': {
+        'name': 'Yii',
+        'paths': [
+            ('config/db.php', 'DB config exposed', 'CRITICAL'),
+            ('config/web.php', 'Web config exposed', 'HIGH'),
+            ('runtime/', 'Runtime directory exposed', 'HIGH'),
+            ('runtime/logs/', 'Logs exposed', 'HIGH'),
+        ]
+    },
+    'cakephp': {
+        'name': 'CakePHP',
+        'paths': [
+            ('config/app.php', 'App config exposed', 'HIGH'),
+            ('config/app_local.php', 'Local config exposed', 'CRITICAL'),
+            ('logs/', 'Logs exposed', 'HIGH'),
+            ('tmp/', 'Tmp directory exposed', 'MEDIUM'),
+            ('tmp/cache/', 'Cache exposed', 'MEDIUM'),
+            ('tmp/sessions/', 'Sessions exposed', 'CRITICAL'),
+        ]
+    },
+}
+
 class TechDetector:
     """Advanced technology detection similar to Wappalyzer"""
 
@@ -30,8 +340,27 @@ class TechDetector:
         }
         self.vulnerabilities = []
 
-    def detect_all(self):
-        """Main detection function"""
+    def _add_vuln(self, vuln_type: str, severity: str, description: str,
+                  evidence: str = None, confidence: str = 'medium',
+                  source: str = 'tech_detector', **extra):
+        """Add vulnerability with evidence and confidence fields"""
+        vuln = {
+            'type': vuln_type,
+            'severity': severity,
+            'description': description,
+            'evidence': evidence or description,
+            'confidence': confidence,
+            'source': source,
+            **extra
+        }
+        self.vulnerabilities.append(vuln)
+
+    def detect_all(self, check_sensitive_paths=True):
+        """Main detection function
+        
+        Args:
+            check_sensitive_paths: If True, also check for technology-specific sensitive paths
+        """
         print(f"[*] Detecting technologies for {self.url}")
 
         try:
@@ -62,6 +391,15 @@ class TechDetector:
 
             # Check for known vulnerabilities
             self.check_vulnerabilities()
+            
+            # Check technology-specific sensitive paths
+            if check_sensitive_paths:
+                print(f"[*] Checking technology-specific sensitive paths...")
+                exposed = self.check_tech_specific_paths()
+                if exposed:
+                    print(f"[!] Found {len(exposed)} exposed sensitive paths!")
+                    for exp in exposed:
+                        print(f"    [{exp['severity']}] {exp['full_url']} - {exp['description']}")
 
         except Exception as e:
             print(f"[!] Error detecting technologies: {e}")
@@ -176,6 +514,15 @@ class TechDetector:
                     'version': version.group(1) if version else 'unknown',
                     'confidence': 'high'
                 })
+        
+        # Detect PHP from .php file references in HTML
+        if re.search(r'\.php[\"\'\?\s>]', html):
+            if not any(tech.get('name') == 'PHP' for tech in self.technologies['languages']):
+                self.technologies['languages'].append({
+                    'name': 'PHP',
+                    'confidence': 'medium',
+                    'source': '.php file references'
+                })
 
     def detect_cms(self, html, headers):
         """Detect CMS by fingerprinting"""
@@ -280,12 +627,15 @@ class TechDetector:
 
         # Check for source maps (potential info leak)
         if '.map' in html and 'sourceMappingURL' in html:
-            self.vulnerabilities.append({
-                'type': 'Information Disclosure',
-                'severity': 'LOW',
-                'description': 'Source maps exposed (may leak source code)',
-                'recommendation': 'Disable source maps in production'
-            })
+            self._add_vuln(
+                vuln_type='Information Disclosure',
+                severity='LOW',
+                description='Source maps exposed (may leak source code)',
+                evidence='Found .map and sourceMappingURL in HTML response',
+                confidence='high',
+                source='source map detection',
+                recommendation='Disable source maps in production'
+            )
 
     def detect_server_frameworks(self, html, headers):
         """Detect server-side frameworks"""
@@ -342,12 +692,15 @@ class TechDetector:
                         'source': 'error message (SECURITY ISSUE!)'
                     })
 
-                    self.vulnerabilities.append({
-                        'type': 'Information Disclosure',
-                        'severity': 'MEDIUM',
-                        'description': f'Database error messages exposed ({db})',
-                        'recommendation': 'Disable detailed error messages in production'
-                    })
+                    self._add_vuln(
+                        vuln_type='Information Disclosure',
+                        severity='MEDIUM',
+                        description=f'Database error messages exposed ({db})',
+                        evidence=f'Pattern "{pattern}" matched in page response',
+                        confidence='high',
+                        source='database error detection',
+                        recommendation='Disable detailed error messages in production'
+                    )
                     break
 
     def detect_versions(self, html, headers):
@@ -379,13 +732,16 @@ class TechDetector:
 
                 # PHP < 7.4 is EOL
                 if version.startswith('5.') or version.startswith('7.0') or version.startswith('7.1') or version.startswith('7.2') or version.startswith('7.3'):
-                    self.vulnerabilities.append({
-                        'type': 'Outdated Software',
-                        'severity': 'HIGH',
-                        'description': f'PHP {version} is End-of-Life and unsupported',
-                        'recommendation': 'Upgrade to PHP 8.1 or higher',
-                        'cve': 'Multiple CVEs exist for old PHP versions'
-                    })
+                    self._add_vuln(
+                        vuln_type='Outdated Software',
+                        severity='HIGH',
+                        description=f'PHP {version} is End-of-Life and unsupported',
+                        evidence=f'X-Powered-By header or meta tag shows PHP/{version}',
+                        confidence='high',
+                        source='php version detection',
+                        recommendation='Upgrade to PHP 8.1 or higher',
+                        cve='Multiple CVEs exist for old PHP versions'
+                    )
 
         # Check WordPress versions
         for tech in self.technologies['cms']:
@@ -393,13 +749,209 @@ class TechDetector:
                 version = tech['version']
                 # Latest WP version (as of 2025) is 6.x
                 if version.startswith('4.') or version.startswith('5.'):
-                    self.vulnerabilities.append({
-                        'type': 'Outdated CMS',
-                        'severity': 'CRITICAL',
-                        'description': f'WordPress {version} is outdated and vulnerable',
-                        'recommendation': 'Update to WordPress 6.x immediately',
-                        'cve': 'Multiple CVEs - check https://wpvulndb.com'
-                    })
+                    self._add_vuln(
+                        vuln_type='Outdated CMS',
+                        severity='CRITICAL',
+                        description=f'WordPress {version} is outdated and vulnerable',
+                        evidence=f'WordPress version {version} detected from HTML patterns',
+                        confidence='high',
+                        source='wordpress version detection',
+                        recommendation='Update to WordPress 6.x immediately',
+                        cve='Multiple CVEs - check https://wpvulndb.com'
+                    )
+
+    def check_tech_specific_paths(self, callback=None):
+        """
+        Check for technology-specific sensitive paths based on detected technologies.
+        This is called after technology detection to check paths relevant to the stack.
+        
+        Args:
+            callback: Optional callback function(path, status, severity) for progress updates
+        
+        Returns:
+            List of exposed paths with details
+        """
+        exposed_paths = []
+        
+        # Map detected technologies to their path definitions
+        tech_mapping = {
+            'Laravel': 'laravel',
+            'Symfony': 'symfony',
+            'Django': 'django',
+            'Flask': 'flask',
+            'Node.js': 'nodejs',
+            'Express': 'express',
+            'Express.js': 'express',
+            'Next.js': 'nextjs',
+            'React': 'react',
+            'Angular': 'angular',
+            'Vue': 'vue',
+            'Vue.js': 'vue',
+            'WordPress': 'wordpress',
+            'Drupal': 'drupal',
+            'Joomla': 'joomla',
+            'Spring Boot': 'springboot',
+            'ASP.NET': 'aspnet',
+            'Ruby on Rails': 'rails',
+            'PHP': 'php',
+            'CodeIgniter': 'codeigniter',
+            'Yii': 'yii',
+            'CakePHP': 'cakephp',
+        }
+        
+        # Collect all detected technology names
+        detected_tech_names = set()
+        
+        for category in ['cms', 'frameworks', 'languages', 'js_libraries']:
+            for tech in self.technologies.get(category, []):
+                name = tech.get('name', '')
+                detected_tech_names.add(name)
+        
+        # Also check for common generic PHP check if PHP is detected
+        if 'PHP' in detected_tech_names:
+            detected_tech_names.add('PHP')
+        
+        # Map to our path definitions
+        techs_to_check = set()
+        for name in detected_tech_names:
+            if name in tech_mapping:
+                techs_to_check.add(tech_mapping[name])
+        
+        # Always check PHP paths for PHP-based technologies
+        php_techs = ['laravel', 'symfony', 'wordpress', 'drupal', 'joomla', 'codeigniter', 'yii', 'cakephp']
+        if any(t in techs_to_check for t in php_techs):
+            techs_to_check.add('php')
+        
+        # If no specific tech detected, at least check common paths
+        if not techs_to_check:
+            # Check some generic paths that could exist on any site
+            techs_to_check = {'php', 'nodejs'}
+        
+        # Check paths for each detected technology
+        checked_paths = set()  # Avoid duplicates
+        
+        for tech_key in techs_to_check:
+            if tech_key not in TECH_SENSITIVE_PATHS:
+                continue
+                
+            tech_info = TECH_SENSITIVE_PATHS[tech_key]
+            tech_name = tech_info['name']
+            
+            for path_tuple in tech_info['paths']:
+                path, description, severity = path_tuple
+                
+                # Skip if already checked
+                if path in checked_paths:
+                    continue
+                checked_paths.add(path)
+                
+                # Skip wildcard patterns (would need globbing)
+                if '*' in path:
+                    continue
+                
+                try:
+                    full_url = urljoin(self.url if self.url.endswith('/') else self.url + '/', path)
+                    
+                    response = requests.get(
+                        full_url, 
+                        timeout=5,
+                        headers={'User-Agent': 'Mozilla/5.0 Security Scanner'},
+                        verify=False,
+                        allow_redirects=False
+                    )
+                    
+                    if callback:
+                        callback(path, response.status_code, severity)
+                    
+                    # Check if accessible
+                    is_exposed = False
+                    evidence_details = ""
+                    
+                    if response.status_code == 200:
+                        content = response.text
+                        content_type = response.headers.get('Content-Type', '').lower()
+                        
+                        # Directory listing detection
+                        if 'Index of' in content or 'Directory listing' in content:
+                            is_exposed = True
+                            evidence_details = "Directory listing enabled"
+                            if severity == 'LOW':
+                                severity = 'MEDIUM'
+                        
+                        # .env file detection
+                        elif path.endswith('.env') or '.env' in path:
+                            if '=' in content and ('APP_KEY' in content or 'DB_' in content or 'SECRET' in content):
+                                is_exposed = True
+                                evidence_details = "Environment file with sensitive variables exposed"
+                                severity = 'CRITICAL'
+                        
+                        # Log file detection
+                        elif 'log' in path.lower():
+                            if 'Stack trace' in content or 'Exception' in content or 'error' in content.lower():
+                                is_exposed = True
+                                evidence_details = "Log file with error details exposed"
+                        
+                        # Config file detection
+                        elif 'config' in path.lower() or path.endswith('.php') or path.endswith('.yml') or path.endswith('.yaml'):
+                            if ('<?php' in content or 'password' in content.lower() or 
+                                'database' in content.lower() or 'secret' in content.lower()):
+                                is_exposed = True
+                                evidence_details = "Configuration file with potential credentials exposed"
+                        
+                        # SQL file detection
+                        elif path.endswith('.sql'):
+                            if 'CREATE TABLE' in content or 'INSERT INTO' in content:
+                                is_exposed = True
+                                evidence_details = "SQL dump file exposed"
+                                severity = 'CRITICAL'
+                        
+                        # JSON config detection
+                        elif path.endswith('.json'):
+                            if 'password' in content.lower() or 'secret' in content.lower() or 'key' in content.lower():
+                                is_exposed = True
+                                evidence_details = "JSON config with sensitive data exposed"
+                        
+                        # Default: if there's content and it's not an error page
+                        elif len(content) > 100:
+                            # Check it's not just an error page
+                            error_indicators = ['404', 'not found', 'forbidden', 'error', 'denied']
+                            if not any(ind in content.lower() for ind in error_indicators):
+                                if 'application/' in content_type or 'text/' in content_type:
+                                    is_exposed = True
+                                    evidence_details = f"File accessible ({len(content)} bytes)"
+                    
+                    # 403 on directories could still indicate they exist
+                    elif response.status_code == 403 and path.endswith('/'):
+                        # Directory exists but listing disabled - note but lower severity
+                        pass
+                    
+                    if is_exposed:
+                        exposed_paths.append({
+                            'path': path,
+                            'full_url': full_url,
+                            'technology': tech_name,
+                            'description': description,
+                            'severity': severity,
+                            'evidence': evidence_details,
+                            'status_code': response.status_code
+                        })
+                        
+                        # Add as vulnerability
+                        self._add_vuln(
+                            vuln_type='Sensitive Path Exposure',
+                            severity=severity,
+                            description=f'{tech_name}: {description}',
+                            evidence=f'Path: {full_url}\n{evidence_details}',
+                            confidence='high',
+                            source='tech_specific_path_scan',
+                            recommendation=f'Restrict access to {path} via server configuration. Add to .htaccess or nginx config to deny access.',
+                        )
+                        
+                except Exception as e:
+                    # Path not accessible or timeout - that's fine
+                    pass
+        
+        return exposed_paths
 
     def generate_report(self):
         """Generate detection report"""

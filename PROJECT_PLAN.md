@@ -271,6 +271,15 @@ Smart grouping of similar vulnerabilities from multiple scanners, reducing noise
 
 ## 🚀 Deployment
 
+### Operación Celery (colas, flags y logs)
+- Worker recomendado (colas de escaneo y limpieza separadas):
+  - `./venv/bin/python -m celery -A celery_app worker --loglevel=info --queues scans,cleanup --concurrency=2`
+- Beat recomendado: `./venv/bin/python -m celery -A celery_app beat --loglevel=info`
+- Broker/result backend: Redis en `redis://localhost:6379/0` (broker) y `redis://localhost:6379/1` (resultados) según celery_app.py.
+- Prefetch y acks: `worker_prefetch_multiplier=1`, `task_acks_late=True`, `task_reject_on_worker_lost=True` ya configurados en celery_app.py.
+- Logs: `logs/celery_worker.log`, `logs/celery_beat.log`; revisar en incidentes de tareas.
+- Salud: `GET /health` expone `celery_workers` para verificar estado.
+
 ### Requirements
 - Ubuntu 20.04+ / macOS
 - Python 3.11+

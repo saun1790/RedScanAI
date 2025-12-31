@@ -44,6 +44,14 @@ interface Endpoint {
 
 
 
+const DISPLAY_TZ = process.env.NEXT_PUBLIC_DISPLAY_TIMEZONE || 'America/Bogota'
+
+const formatDate = (value?: string | null) => {
+  if (!value) return null
+  const date = new Date(value)
+  return date.toLocaleString(undefined, { timeZone: DISPLAY_TZ, hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short', year: 'numeric' })
+}
+
 export default function EndpointsPage() {
   const [endpoints, setEndpoints] = useState<Endpoint[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -309,7 +317,7 @@ export default function EndpointsPage() {
                   {endpoint.lastScannedAt && (
                     <span className="flex items-center gap-1">
                       <Clock className="h-3 w-3" />
-                      {new Date(endpoint.lastScannedAt).toLocaleDateString()}
+                      {formatDate(endpoint.lastScannedAt)}
                     </span>
                   )}
                 </div>
