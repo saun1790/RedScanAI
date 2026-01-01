@@ -40,6 +40,7 @@ bcrypt==4.2.1
 python-jose[cryptography]==3.3.0
 passlib[bcrypt]==1.7.4
 cryptography==44.0.0
+pyjwt==2.8.0
 
 # AI Integration
 openai==1.57.2

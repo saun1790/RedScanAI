@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import bcrypt from 'bcryptjs';
-import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
+
+const BACKEND_API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
 const registerSchema = z.object({
   name: z.string().min(1, 'Name is required'),
@@ -23,37 +23,25 @@ export async function POST(request: Request) {
 
     const { name, email, password } = validation.data;
 
-    const existingUser = await prisma.user.findUnique({
-      where: { email },
+    // Call backend to register user
+    const response = await fetch(`${BACKEND_API_URL}/auth/register`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name, email, password }),
     });
 
-    if (existingUser) {
+    if (!response.ok) {
+      const error = await response.json();
       return NextResponse.json(
-        { error: 'User already exists with this email' },
-        { status: 400 }
+        { error: error.detail || 'Registration failed' },
+        { status: response.status }
       );
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
-
-    const user = await prisma.user.create({
-      data: {
-        name,
-        email,
-        password: hashedPassword,
-      },
-    });
-
-    return NextResponse.json(
-      {
-        user: {
-          id: user.id,
-          name: user.name,
-          email: user.email,
-        },
-      },
-      { status: 201 }
-    );
+    const result = await response.json();
+    return NextResponse.json(result, { status: 201 });
   } catch (error) {
     console.error('Registration error:', error);
     return NextResponse.json(

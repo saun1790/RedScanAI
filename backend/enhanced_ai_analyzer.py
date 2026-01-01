@@ -489,6 +489,19 @@ EXPLOIT REQUIREMENTS BY VULNERABILITY TYPE:
 - XSS: JavaScript payload for cookie theft or DOM manipulation
 - SSRF: Curl command to access internal resources
 - Directory Traversal: Exact path traversal payloads
+- Insecure Connection/No HTTPS: curl showing redirect behavior or lack thereof
+- Technology Disclosure: curl command that extracts the specific header revealing the technology
+
+IMPORTANT POC RULES:
+1. Each vulnerability MUST have a UNIQUE poc_command that specifically proves THIS vulnerability
+2. NEVER use generic "curl -I {target}" for multiple different vulnerabilities
+3. The poc_command must be SPECIFIC to what the vulnerability is testing:
+   - For missing headers: curl -I {url} | grep -i "X-Frame-Options" (for clickjacking)
+   - For missing headers: curl -I {url} | grep -i "Strict-Transport-Security" (for HSTS)
+   - For insecure connection: curl -I http://... and show it doesn't redirect to https
+   - For technology disclosure: curl -I {url} | grep -i "X-Powered-By"
+   - For server disclosure: curl -I {url} | grep -i "Server:"
+4. If two vulnerabilities would have the same poc_command, you're doing it wrong
 
 RESPOND WITH VALID JSON ONLY (no markdown, no code blocks):
 {{

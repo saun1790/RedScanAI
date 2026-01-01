@@ -23,6 +23,7 @@ RESTART_BACKEND=false
 RESTART_FRONTEND=false
 RESTART_CELERY=false
 RESTART_ALL=true
+MODE="${NODE_ENV:-development}"
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -41,14 +42,19 @@ while [[ $# -gt 0 ]]; do
             RESTART_ALL=false
             shift
             ;;
+        --production|-p)
+            MODE="production"
+            shift
+            ;;
         --help|-h)
             echo -e "${YELLOW}Usage:${NC} $0 [options]"
             echo ""
             echo -e "${YELLOW}Options:${NC}"
-            echo "  -b, --backend   Restart only Backend API (uvicorn)"
-            echo "  -f, --frontend  Restart only Frontend (Next.js)"
-            echo "  -c, --celery    Restart only Celery (Worker + Beat)"
-            echo "  -h, --help      Show this help message"
+            echo "  -b, --backend      Restart only Backend API (uvicorn)"
+            echo "  -f, --frontend     Restart only Frontend (Next.js)"
+            echo "  -c, --celery       Restart only Celery (Worker + Beat)"
+            echo "  -p, --production   Run in production mode"
+            echo "  -h, --help         Show this help message"
             echo ""
             echo "If no options are provided, ALL services will be restarted."
             exit 0
@@ -132,12 +138,23 @@ echo ""
 if $RESTART_BACKEND; then
     echo -e "${YELLOW}[START] Backend API (port 8000)...${NC}"
     cd "$BACKEND_DIR"
-    nohup "$BACKEND_DIR/venv/bin/python" -m uvicorn api_server:app \
-        --host 0.0.0.0 \
-        --port 8000 \
-        --reload \
-        --app-dir "$BACKEND_DIR" \
-        > "$BACKEND_DIR/logs/uvicorn.log" 2>&1 &
+    if [ "$MODE" = "production" ]; then
+        echo -e "${BLUE}  Mode: Production (4 workers, no auto-reload)${NC}"
+        nohup "$BACKEND_DIR/venv/bin/python" -m uvicorn api_server:app \
+            --host 0.0.0.0 \
+            --port 8000 \
+            --workers 4 \
+            --app-dir "$BACKEND_DIR" \
+            > "$BACKEND_DIR/logs/uvicorn.log" 2>&1 &
+    else
+        echo -e "${BLUE}  Mode: Development (auto-reload enabled)${NC}"
+        nohup "$BACKEND_DIR/venv/bin/python" -m uvicorn api_server:app \
+            --host 0.0.0.0 \
+            --port 8000 \
+            --reload \
+            --app-dir "$BACKEND_DIR" \
+            > "$BACKEND_DIR/logs/uvicorn.log" 2>&1 &
+    fi
     BACKEND_PID=$!
     echo -e "${GREEN}  ✓ Backend started (PID: $BACKEND_PID)${NC}"
     echo -e "    Logs: $BACKEND_DIR/logs/uvicorn.log"
@@ -167,7 +184,17 @@ fi
 if $RESTART_FRONTEND; then
     echo -e "${YELLOW}[START] Frontend (port 3000)...${NC}"
     cd "$FRONTEND_DIR"
-    nohup npm run dev > "$BACKEND_DIR/logs/frontend.log" 2>&1 &
+    if [ "$MODE" = "production" ]; then
+        echo -e "${BLUE}  Mode: Production (optimized build)${NC}"
+        if [ ! -d "$FRONTEND_DIR/.next" ]; then
+            echo -e "${YELLOW}  Building frontend for production...${NC}"
+            npm run build
+        fi
+        nohup npm run start > "$BACKEND_DIR/logs/frontend.log" 2>&1 &
+    else
+        echo -e "${BLUE}  Mode: Development (hot reload enabled)${NC}"
+        nohup npm run dev > "$BACKEND_DIR/logs/frontend.log" 2>&1 &
+    fi
     FRONTEND_PID=$!
     echo -e "${GREEN}  ✓ Frontend started (PID: $FRONTEND_PID)${NC}"
     echo -e "    Logs: $BACKEND_DIR/logs/frontend.log"

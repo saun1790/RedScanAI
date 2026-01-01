@@ -57,3 +57,26 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* Sidebar scrollbar - completely hidden */
+.sidebar-scroll {
+  scrollbar-width: none !important; /* Firefox */
+  -ms-overflow-style: none !important; /* IE and Edge */
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  background: transparent !important;
+}
+
+/* Hide scrollbar on sidebar container */
+aside::-webkit-scrollbar {
+  display: none !important;
+}
+
+aside {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}

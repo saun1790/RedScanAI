@@ -38,7 +38,8 @@ import {
   Play,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { getAIProviders, getProviderModels } from '@/lib/ai-models'
+import { getAIProvidersAsync, getProviderModels } from '@/lib/ai-models'
+import { AIProvider } from '@/types'
 
 interface Endpoint {
   id: string
@@ -69,6 +70,7 @@ export default function SchedulePage() {
   
   const [endpoints, setEndpoints] = useState<Endpoint[]>([])
   const [scheduledScans, setScheduledScans] = useState<ScheduledScan[]>([])
+  const [aiProviders, setAiProviders] = useState<AIProvider[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
@@ -80,19 +82,22 @@ export default function SchedulePage() {
     endpointId: preselectedEndpoint || '',
     scheduledDate: '',
     scheduledTime: '',
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    timezone: process.env.NEXT_PUBLIC_TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone,
     deepScan: false,
     useAI: false,
     aiProvider: '',
     aiModel: '',
   })
 
+  // Get models for selected provider from aiProviders state
   const selectedProviderModels = formData.aiProvider
-    ? getProviderModels(formData.aiProvider)
+    ? aiProviders.find(p => p.id === formData.aiProvider)?.models || []
     : []
 
   useEffect(() => {
     fetchData()
+    // Fetch AI providers on mount
+    getAIProvidersAsync().then(setAiProviders)
   }, [])
 
   useEffect(() => {
@@ -133,22 +138,6 @@ export default function SchedulePage() {
     }
   }
 
-  const getApiKeyForProvider = (provider: string): string | null => {
-    try {
-      const saved = localStorage.getItem('ai_settings')
-      if (!saved) return null
-      const settings = JSON.parse(saved)
-      switch (provider) {
-        case 'openai': return settings.openaiApiKey || null
-        case 'anthropic': return settings.anthropicApiKey || null
-        case 'gemini': return settings.googleApiKey || null
-        default: return null
-      }
-    } catch {
-      return null
-    }
-  }
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     
@@ -165,27 +154,21 @@ export default function SchedulePage() {
     setIsSaving(true)
     
     try {
-      // Combine date and time - interpret as local timezone (Colombia)
-      const scheduledAt = new Date(`${formData.scheduledDate}T${formData.scheduledTime}:00`)
+      // Combine date and time - interpret as local timezone
+      // Create date in local timezone by using the Date constructor with local time parts
+      const [year, month, day] = formData.scheduledDate.split('-').map(Number)
+      const [hours, minutes] = formData.scheduledTime.split(':').map(Number)
+      const scheduledAt = new Date(year, month - 1, day, hours, minutes, 0)
       
-      // Validate it's in the future
-      if (scheduledAt <= new Date()) {
+      // Validate it's in the future (comparing local times)
+      const nowLocal = new Date()
+      if (scheduledAt.getTime() <= nowLocal.getTime()) {
         toast.error('Scheduled time must be in the future')
         setIsSaving(false)
         return
       }
       
-      // Get AI API key if needed
-      let aiApiKey: string | null = null
-      if (formData.useAI && formData.aiProvider) {
-        aiApiKey = getApiKeyForProvider(formData.aiProvider)
-        if (!aiApiKey) {
-          toast.error(`No API key configured for ${formData.aiProvider}. Please configure it in Settings.`)
-          setIsSaving(false)
-          return
-        }
-      }
-      
+      // API keys are now global - backend will handle them
       // Format as ISO string but backend will interpret it in user's timezone
       const res = await fetch('/api/scans/schedule', {
         method: 'POST',
@@ -198,7 +181,6 @@ export default function SchedulePage() {
           useAI: formData.useAI,
           aiProvider: formData.aiProvider || null,
           aiModel: formData.aiModel || null,
-          aiApiKey,
         }),
       })
       
@@ -367,8 +349,9 @@ export default function SchedulePage() {
     return `in ${minutes} min`
   }
 
-  // Get today's date in YYYY-MM-DD format for min date
-  const today = new Date().toISOString().split('T')[0]
+  // Get today's date in YYYY-MM-DD format for min date (LOCAL timezone, not UTC)
+  const now = new Date()
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 
   if (isLoading) {
     return (
@@ -518,7 +501,7 @@ export default function SchedulePage() {
                           <SelectValue placeholder="Select provider" />
                         </SelectTrigger>
                         <SelectContent>
-                          {getAIProviders().map((p) => (
+                          {aiProviders.map((p) => (
                             <SelectItem key={p.id} value={p.id}>
                               {p.name}
                             </SelectItem>

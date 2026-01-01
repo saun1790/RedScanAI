@@ -35,7 +35,7 @@ DB_NAME=openpentest
 
 # Security (generate with: openssl rand -hex 32)
 SECRET_KEY=<generate>
-NEXTAUTH_SECRET=<generate>
+NEXTAUTH_SECRET=<generate>  # Used for JWT signing - CRITICAL
 ENCRYPTION_KEY=<generate>  # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 
 # URLs
@@ -55,10 +55,12 @@ AI_MAX_TOKENS_PER_SCAN=100000        # Total token budget per scan
 - **11 Scan Phases** - OWASP Top 10 2021 coverage
 - **15+ Tools** - nmap, nikto, nuclei, ZAP, sqlmap, wpscan
 - **Multi-AI** - OpenAI, Anthropic, Gemini with encrypted key storage
+- **JWT Security** - Cryptographic authentication between frontend/backend
 - **Self-Refine** - Iterative AI analysis with critique loop
 - **Smart Dedup** - 89 → 11 unique vulnerabilities
 - **Evidence-Based** - Each finding includes evidence + confidence score
 - **PDF Reports** - Detailed exports with recommendations
+- **Zero Vulnerabilities** - Updated Next.js 14.2.35, eslint 9, jspdf 3.0.4
 
 ## Services
 
@@ -78,12 +80,19 @@ AI_MAX_TOKENS_PER_SCAN=100000        # Total token budget per scan
 ## Architecture
 
 ```
-Frontend (Next.js) → Backend (FastAPI) → Celery Worker → Scanners
-                          ↓                    ↓
-                        MySQL              Redis Queue
-                          ↓                    ↓
-                    Encrypted Keys      Scan Results → AI Analysis
+Frontend (Next.js) → JWT Token → Backend (FastAPI) → Celery Worker → Scanners
+       ↑                  │                    ↓              ↓
+   NextAuth JWT          MySQL              Redis Queue    Encrypted Keys
+   (HS256)                ↓                    ↓              ↓
+                    Validates JWT       Scan Results → AI Analysis
 ```
+
+**Security Flow:**
+1. User logs in → NextAuth creates JWT with user data
+2. Frontend API routes generate JWT signed with `NEXTAUTH_SECRET`
+3. Backend validates JWT signature with FastAPI dependencies
+4. Role-based access enforced via `require_admin()` / `require_super_admin()`
+5. No forgeable URL parameters - all permissions from verified token
 
 **AI Flow:**
 1. User saves encrypted API key per provider
@@ -97,6 +106,7 @@ Frontend (Next.js) → Backend (FastAPI) → Celery Worker → Scanners
 ```
 backend/
 ├── api_server.py      # FastAPI endpoints
+├── auth_jwt.py         # JWT authentication & validation
 ├── celery_app.py      # Task execution
 ├── encryption.py      # Fernet encryption
 ├── scanners/          # 20+ scanner modules
@@ -105,6 +115,9 @@ backend/
 
 frontend/
 ├── app/               # Next.js 14 App Router
+├── lib/
+│   ├── auth.ts        # NextAuth configuration
+│   └── jwt.ts         # JWT token generation
 ├── components/        # shadcn/ui components
 └── prisma/            # DB schema
 ```
@@ -117,6 +130,24 @@ All scanners output findings with:
 - `source`: How it was detected
 
 This ensures AI receives quality data with no false positives.
+
+## Security
+
+### Authentication & Authorization
+- **JWT Tokens**: HS256 algorithm with `NEXTAUTH_SECRET`
+- **Backend Validation**: FastAPI dependencies verify cryptographic signatures
+- **Role-Based Access**: `SUPER_ADMIN`, `ADMIN`, `USER` roles enforced at API level
+- **No Forgeable Parameters**: All permissions extracted from signed JWT
+
+### Encryption
+- **API Keys**: Fernet symmetric encryption with `ENCRYPTION_KEY`
+- **Passwords**: bcrypt hashing with cost factor 12
+- **SSL/TLS**: HTTPS enforced in production with Nginx
+
+### Dependencies
+- **Zero npm vulnerabilities** (as of 2026-01-01)
+- **PyJWT 2.8.0** for secure token handling
+- **Next.js 14.2.35** with latest security patches
 
 ## License
 

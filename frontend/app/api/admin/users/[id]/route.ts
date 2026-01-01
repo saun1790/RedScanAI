@@ -1,13 +1,18 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { prisma } from '@/lib/prisma';
 import { UserRole } from '@/lib/roles';
-import { canManageUser } from '@/lib/authorization';
+import { getJWTToken, backendFetch } from '@/lib/jwt';
+
+const BACKEND_API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+
+interface RouteParams {
+  params: Promise<{ id: string }>;
+}
 
 export async function GET(
-  request: Request,
-  { params }: { params: { id: string } }
+  request: NextRequest,
+  { params }: RouteParams
 ) {
   try {
     const session = await getServerSession(authOptions);
@@ -19,33 +24,32 @@ export async function GET(
       );
     }
 
-    const user = await prisma.user.findUnique({
-      where: { id: params.id },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        role: true,
-        organization: true,
-        isActive: true,
-        canUseAI: true,
-        maxScansPerDay: true,
-        createdAt: true,
-        _count: {
-          select: {
-            scans: true,
-          },
-        },
-      },
-    });
+    const { id } = await params;
 
-    if (!user) {
+    // Get JWT token
+    const token = await getJWTToken(request);
+    if (!token) {
       return NextResponse.json(
-        { error: 'User not found' },
-        { status: 404 }
+        { error: 'Failed to generate authentication token' },
+        { status: 401 }
       );
     }
 
+    const response = await backendFetch(
+      `/users/${id}`,
+      { method: 'GET' },
+      token
+    );
+
+    if (!response.ok) {
+      const error = await response.json();
+      return NextResponse.json(
+        { error: error.detail || 'User not found' },
+        { status: response.status }
+      );
+    }
+
+    const user = await response.json();
     return NextResponse.json(user);
   } catch (error) {
     console.error('Get user error:', error);
@@ -57,8 +61,8 @@ export async function GET(
 }
 
 export async function PATCH(
-  request: Request,
-  { params }: { params: { id: string } }
+  request: NextRequest,
+  { params }: RouteParams
 ) {
   try {
     const session = await getServerSession(authOptions);
@@ -70,67 +74,37 @@ export async function PATCH(
       );
     }
 
-    // Get target user
-    const targetUser = await prisma.user.findUnique({
-      where: { id: params.id },
-    });
-
-    if (!targetUser) {
-      return NextResponse.json(
-        { error: 'User not found' },
-        { status: 404 }
-      );
-    }
-
-    // Check if current user can manage target user
-    if (!canManageUser(
-      session.user.role,
-      session.user.organization,
-      targetUser.role as any,
-      targetUser.organization
-    )) {
-      return NextResponse.json(
-        { error: 'Forbidden - You cannot manage this user' },
-        { status: 403 }
-      );
-    }
-
+    const { id } = await params;
     const body = await request.json();
-    const { name, role, organization, isActive, canUseAI, maxScansPerDay } = body;
 
-    // Only SUPER_ADMIN can change roles
-    if (role && session.user.role !== UserRole.SUPER_ADMIN) {
+    // Get JWT token
+    const token = await getJWTToken(request);
+    if (!token) {
       return NextResponse.json(
-        { error: 'Forbidden - Only Super Admin can change roles' },
-        { status: 403 }
+        { error: 'Failed to generate authentication token' },
+        { status: 401 }
       );
     }
 
-    // Update user
-    const updatedUser = await prisma.user.update({
-      where: { id: params.id },
-      data: {
-        ...(name !== undefined && { name }),
-        ...(role !== undefined && { role }),
-        ...(organization !== undefined && { organization }),
-        ...(isActive !== undefined && { isActive }),
-        ...(canUseAI !== undefined && { canUseAI }),
-        ...(maxScansPerDay !== undefined && { maxScansPerDay }),
+    const response = await backendFetch(
+      `/users/${id}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(body),
       },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        role: true,
-        organization: true,
-        isActive: true,
-        canUseAI: true,
-        maxScansPerDay: true,
-        updatedAt: true,
-      },
-    });
+      token
+    );
 
-    return NextResponse.json(updatedUser);
+    if (!response.ok) {
+      const error = await response.json();
+      return NextResponse.json(
+        { error: error.detail || 'Failed to update user' },
+        { status: response.status }
+      );
+    }
+
+    const user = await response.json();
+    return NextResponse.json(user);
   } catch (error) {
     console.error('Update user error:', error);
     return NextResponse.json(
@@ -141,8 +115,8 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  request: Request,
-  { params }: { params: { id: string } }
+  request: NextRequest,
+  { params }: RouteParams
 ) {
   try {
     const session = await getServerSession(authOptions);
@@ -162,23 +136,35 @@ export async function DELETE(
       );
     }
 
-    // Prevent self-deletion
-    if (params.id === session.user.id) {
+    const { id } = await params;
+
+    // Get JWT token
+    const token = await getJWTToken(request);
+    if (!token) {
       return NextResponse.json(
-        { error: 'You cannot delete your own account' },
-        { status: 400 }
+        { error: 'Failed to generate authentication token' },
+        { status: 401 }
       );
     }
 
-    // Delete user
-    await prisma.user.delete({
-      where: { id: params.id },
-    });
-
-    return NextResponse.json(
-      { message: 'User deleted successfully' },
-      { status: 200 }
+    const response = await backendFetch(
+      `/users/${id}`,
+      {
+        method: 'DELETE',
+      },
+      token
     );
+
+    if (!response.ok) {
+      const error = await response.json();
+      return NextResponse.json(
+        { error: error.detail || 'Failed to delete user' },
+        { status: response.status }
+      );
+    }
+
+    const result = await response.json();
+    return NextResponse.json(result);
   } catch (error) {
     console.error('Delete user error:', error);
     return NextResponse.json(

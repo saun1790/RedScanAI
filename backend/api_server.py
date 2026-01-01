@@ -42,6 +42,8 @@ from database import (
     AIModelConfig
 )
 from encryption import encrypt_api_key, decrypt_api_key
+from auth_jwt import get_current_user_from_token, require_admin, require_super_admin
+import bcrypt
 
 # ============================================================================
 # CONFIGURATION
@@ -58,6 +60,8 @@ BACKEND_DIR = Path(__file__).parent.absolute()
 SCAN_RESULTS_DIR = Path(os.getenv("SCAN_RESULTS_DIR", str(BACKEND_DIR / "scans")))
 MAX_CONCURRENT_SCANS = int(os.getenv("MAX_CONCURRENT_SCANS", "3"))
 USER_MAX_ACTIVE_SCANS = int(os.getenv("USER_MAX_ACTIVE_SCANS", "5"))
+# Timezone configuration (e.g., America/Bogota, UTC)
+SYSTEM_TIMEZONE = os.getenv("TIMEZONE", "America/Bogota")
 
 # Create scan results directory (with parent directories if needed)
 SCAN_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -161,7 +165,7 @@ class ScanResult(BaseModel):
 class ScheduledScanRequest(BaseModel):
     endpointId: str = Field(..., description="ID of the endpoint to scan")
     scheduledAt: datetime = Field(..., description="When to execute the scan (ISO 8601 with timezone)")
-    timezone: str = Field("UTC", description="Timezone for the scheduled time")
+    timezone: str = Field(None, description="Timezone for the scheduled time (defaults to TIMEZONE env var)")
     targetType: Optional[str] = Field(None, description="Override endpoint target type")
     technologies: Optional[List[str]] = Field(None, description="Override endpoint technologies")
     database: Optional[str] = Field(None, description="Override endpoint database")
@@ -610,31 +614,26 @@ async def create_scan(
             db.commit()
             db.refresh(user)
 
-    # Get AI API key from user's database record if AI is enabled
+    # Get AI API key from global env if AI is enabled
     ai_api_key = request.ai_api_key  # Use provided key if given (backward compatibility)
     if request.use_ai and request.ai_provider and request.ai_provider != AIProvider.NONE:
+        # Check if user has AI analysis enabled
+        if not user.aiAnalysisEnabled:
+            raise HTTPException(status_code=403, detail="AI analysis is disabled for this user")
+        
         if not ai_api_key:
-            # Get encrypted API key from user's database record and decrypt it
-            encrypted_key = None
+            # Get global API key from environment
             if request.ai_provider == AIProvider.OPENAI:
-                encrypted_key = user.openaiApiKey
+                ai_api_key = os.getenv("OPENAI_API_KEY")
             elif request.ai_provider == AIProvider.ANTHROPIC:
-                encrypted_key = user.anthropicApiKey
+                ai_api_key = os.getenv("ANTHROPIC_API_KEY")
             elif request.ai_provider == AIProvider.GEMINI:
-                encrypted_key = user.googleApiKey
+                ai_api_key = os.getenv("GEMINI_API_KEY")
             
-            if not encrypted_key:
-                raise HTTPException(
-                    status_code=400, 
-                    detail=f"No API key configured for {request.ai_provider.value}. Please configure it in Settings."
-                )
-            
-            # Decrypt the API key for use
-            ai_api_key = decrypt_api_key(encrypted_key)
             if not ai_api_key:
                 raise HTTPException(
-                    status_code=500,
-                    detail="Failed to decrypt API key. Contact administrator."
+                    status_code=400, 
+                    detail=f"Global API key for {request.ai_provider.value} is not configured. Contact your administrator."
                 )
 
     # Parse AI provider to match DB enum format
@@ -1733,10 +1732,10 @@ async def get_tools_status():
     """Get status of installed security tools"""
     import shutil
 
+    # Core tools used by OpenPenTest
     tools = [
-        "nmap", "nikto", "sqlmap", "dirb", "gobuster", "wpscan",
-        "testssl.sh", "whatweb", "wafw00f", "sslyze", "nuclei",
-        "ffuf", "subfinder", "httpx", "wapiti", "naabu", "katana"
+        "nmap", "nikto", "sqlmap", "gobuster", "nuclei",
+        "subfinder", "httpx"
     ]
 
     status = {}
@@ -1756,6 +1755,26 @@ async def get_tools_versions():
     """Get installed security tools with their versions"""
     import shutil
     import re
+    import os
+
+    # Additional paths to search for tools (beyond PATH)
+    EXTRA_PATHS = ["/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/go/bin")]
+    
+    def find_tool(cmd: str) -> str | None:
+        """Find tool in PATH or common install locations"""
+        # First try shutil.which
+        tool_path = shutil.which(cmd)
+        if tool_path:
+            # Verify it's not a pip/venv version by checking if it responds correctly
+            return tool_path
+        
+        # Check extra paths
+        for path in EXTRA_PATHS:
+            full_path = os.path.join(path, cmd)
+            if os.path.isfile(full_path) and os.access(full_path, os.X_OK):
+                return full_path
+        
+        return None
 
     # Tool definitions - Only CORE tools that are required
     # Optional external tools removed - we have built-in Python scanners instead:
@@ -1763,28 +1782,37 @@ async def get_tools_versions():
     # - WPScan → wordpress_scanner.py
     # - Whatweb → advanced_tech_detector.py
     # - Wafw00f → waf_evasion.py
+    # - Naabu/Katana → not used in current scan flow
     tool_configs = [
-        {"name": "Nmap", "cmd": "nmap", "version_args": ["--version"], "pattern": r"Nmap version ([\d.]+)"},
-        {"name": "Nikto", "cmd": "nikto", "version_args": ["-Version"], "pattern": r"([\d.]+)"},
-        {"name": "Nuclei", "cmd": "nuclei", "version_args": ["-version"], "pattern": r"Version:\s*v?([\d.]+)"},
-        {"name": "SQLMap", "cmd": "sqlmap", "version_args": ["--version"], "pattern": r"([\d.]+(?:#stable|#dev)?)"},
-        {"name": "Subfinder", "cmd": "subfinder", "version_args": ["-version"], "pattern": r"Version:\s*v?([\d.]+)"},
-        {"name": "Gobuster", "cmd": "gobuster", "version_args": ["--version"], "pattern": r"version\s+([\d.]+)"},
-        {"name": "Httpx", "cmd": "httpx", "version_args": ["-version"], "pattern": r"Current Version:\s*v?([\d.]+)"},
-        {"name": "Naabu", "cmd": "naabu", "version_args": ["-version"], "pattern": r"naabu v?([\d.]+)"},
-        {"name": "Katana", "cmd": "katana", "version_args": ["-version"], "pattern": r"katana version v?([\d.]+)"},
+        {"name": "Nmap", "cmd": "nmap", "version_args": ["--version"], "pattern": r"Nmap version ([\d.]+)", "github": "nmap/nmap"},
+        {"name": "Nikto", "cmd": "nikto", "version_args": ["-Version"], "pattern": r"([\d.]+)", "github": "sullo/nikto"},
+        {"name": "Nuclei", "cmd": "nuclei", "version_args": ["-version"], "pattern": r"Version:\s*v?([\d.]+)", "github": "projectdiscovery/nuclei"},
+        {"name": "SQLMap", "cmd": "sqlmap", "version_args": ["--version"], "pattern": r"([\d.]+(?:#stable|#dev)?)", "github": "sqlmapproject/sqlmap"},
+        {"name": "Subfinder", "cmd": "subfinder", "version_args": ["-version"], "pattern": r"Version:\s*v?([\d.]+)", "github": "projectdiscovery/subfinder"},
+        {"name": "Gobuster", "cmd": "gobuster", "version_args": ["--version"], "pattern": r"version\s+([\d.]+)", "github": "OJ/gobuster"},
+        {"name": "Httpx", "cmd": "httpx", "alt_paths": ["/opt/homebrew/bin/httpx", "/usr/local/bin/httpx"], "version_args": ["-version"], "pattern": r"Current Version:\s*v?([\d.]+)", "github": "projectdiscovery/httpx"},
     ]
 
     results = []
     for tool in tool_configs:
-        tool_path = shutil.which(tool["cmd"])
+        # For tools with alternative paths (like httpx which conflicts with pip package)
+        tool_path = None
+        if "alt_paths" in tool:
+            for alt_path in tool["alt_paths"]:
+                if os.path.isfile(alt_path) and os.access(alt_path, os.X_OK):
+                    tool_path = alt_path
+                    break
+        
+        if not tool_path:
+            tool_path = find_tool(tool["cmd"])
+        
         installed = tool_path is not None
         version = None
 
         if installed:
             try:
                 result = subprocess.run(
-                    [tool["cmd"]] + tool["version_args"],
+                    [tool_path] + tool["version_args"],
                     capture_output=True,
                     text=True,
                     timeout=10
@@ -1799,10 +1827,78 @@ async def get_tools_versions():
         results.append({
             "name": tool["name"],
             "installed": installed,
-            "version": version
+            "version": version,
+            "github": tool.get("github")
         })
 
     return {"tools": results}
+
+
+@app.get("/tools/check-updates")
+async def check_tools_updates():
+    """Check GitHub for latest versions of security tools"""
+    import httpx
+    import re
+    
+    # GitHub repos for each tool (only core tools)
+    tool_repos = {
+        "Nmap": {"repo": "nmap/nmap", "pattern": r"release-(\d+\.\d+)"},
+        "Nikto": {"repo": "sullo/nikto", "pattern": r"(\d+\.\d+\.\d+)"},
+        "Nuclei": {"repo": "projectdiscovery/nuclei", "pattern": r"v?(\d+\.\d+\.\d+)"},
+        "SQLMap": {"repo": "sqlmapproject/sqlmap", "pattern": r"(\d+\.\d+(?:\.\d+)?)"},
+        "Subfinder": {"repo": "projectdiscovery/subfinder", "pattern": r"v?(\d+\.\d+\.\d+)"},
+        "Gobuster": {"repo": "OJ/gobuster", "pattern": r"v?(\d+\.\d+\.\d+)"},
+        "Httpx": {"repo": "projectdiscovery/httpx", "pattern": r"v?(\d+\.\d+\.\d+)"},
+    }
+    
+    results = {}
+    
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        for tool_name, config in tool_repos.items():
+            try:
+                # Get latest release from GitHub API
+                url = f"https://api.github.com/repos/{config['repo']}/releases/latest"
+                response = await client.get(url, headers={"Accept": "application/vnd.github.v3+json"})
+                
+                if response.status_code == 200:
+                    data = response.json()
+                    tag_name = data.get("tag_name", "")
+                    match = re.search(config["pattern"], tag_name)
+                    if match:
+                        results[tool_name] = {
+                            "latest_version": match.group(1),
+                            "tag": tag_name,
+                            "url": data.get("html_url", ""),
+                            "published_at": data.get("published_at", ""),
+                        }
+                    else:
+                        results[tool_name] = {
+                            "latest_version": tag_name.lstrip("v"),
+                            "tag": tag_name,
+                            "url": data.get("html_url", ""),
+                            "published_at": data.get("published_at", ""),
+                        }
+                elif response.status_code == 404:
+                    # Try tags instead of releases (some repos don't use releases)
+                    tags_url = f"https://api.github.com/repos/{config['repo']}/tags"
+                    tags_response = await client.get(tags_url, headers={"Accept": "application/vnd.github.v3+json"})
+                    if tags_response.status_code == 200:
+                        tags = tags_response.json()
+                        if tags:
+                            tag_name = tags[0].get("name", "")
+                            match = re.search(config["pattern"], tag_name)
+                            results[tool_name] = {
+                                "latest_version": match.group(1) if match else tag_name.lstrip("v"),
+                                "tag": tag_name,
+                                "url": f"https://github.com/{config['repo']}/releases/tag/{tag_name}",
+                                "published_at": None,
+                            }
+                else:
+                    results[tool_name] = {"error": f"GitHub API returned {response.status_code}"}
+            except Exception as e:
+                results[tool_name] = {"error": str(e)}
+    
+    return {"updates": results}
 
 
 # ============================================================================
@@ -1878,12 +1974,11 @@ def validate_and_normalize_url(url: str) -> tuple[str, str]:
 @app.post("/endpoints", response_model=EndpointResponse)
 async def create_new_endpoint(
     request: EndpointRequest,
-    user_id: Optional[str] = None,
+    current_user: dict = Depends(get_current_user_from_token),
     db: Session = Depends(get_db)
 ):
-    """Create a new endpoint for scanning - requires user_id"""
-    if not user_id:
-        raise HTTPException(status_code=400, detail="user_id is required")
+    """Create a new endpoint for scanning - requires authentication"""
+    user_id = current_user["id"]
     
     try:
         # Validate and normalize URL
@@ -1920,14 +2015,13 @@ async def create_new_endpoint(
 
 @app.get("/endpoints", response_model=List[EndpointResponse])
 async def list_endpoints(
-    user_id: Optional[str] = None,
-    user_role: Optional[str] = None,
     include_inactive: bool = False,
+    current_user: dict = Depends(get_current_user_from_token),
     db: Session = Depends(get_db)
 ):
     """List all endpoints - SUPER_ADMIN sees all, others see only their own"""
-    if not user_id:
-        raise HTTPException(status_code=400, detail="user_id is required")
+    user_id = current_user["id"]
+    user_role = current_user["role"]
     
     # SUPER_ADMIN can see all endpoints
     if user_role == 'SUPER_ADMIN':
@@ -1957,14 +2051,18 @@ async def list_endpoints(
 
 
 @app.get("/endpoints/{endpoint_id}", response_model=EndpointResponse)
-async def get_endpoint(endpoint_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
-    """Get endpoint by ID - optionally filter by user_id for authorization"""
+async def get_endpoint(
+    endpoint_id: str,
+    current_user: dict = Depends(get_current_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """Get endpoint by ID - checks ownership unless SUPER_ADMIN"""
     endpoint = get_endpoint_by_id(db, endpoint_id)
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
     
-    # Authorization check: if user_id provided, verify endpoint ownership
-    if user_id and endpoint.userId != user_id:
+    # Authorization check: verify endpoint ownership unless SUPER_ADMIN
+    if current_user["role"] != "SUPER_ADMIN" and endpoint.userId != current_user["id"]:
         raise HTTPException(status_code=403, detail="Access denied - you can only view your own endpoints")
     
     return EndpointResponse(
@@ -1986,16 +2084,16 @@ async def get_endpoint(endpoint_id: str, user_id: Optional[str] = None, db: Sess
 async def update_existing_endpoint(
     endpoint_id: str,
     request: EndpointRequest,
-    user_id: Optional[str] = None,
+    current_user: dict = Depends(get_current_user_from_token),
     db: Session = Depends(get_db)
 ):
-    """Update an existing endpoint - optionally filter by user_id for authorization"""
+    """Update an existing endpoint - checks ownership unless SUPER_ADMIN"""
     endpoint = get_endpoint_by_id(db, endpoint_id)
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
     
-    # Authorization check: if user_id provided, verify endpoint ownership
-    if user_id and endpoint.userId != user_id:
+    # Authorization check: verify endpoint ownership unless SUPER_ADMIN
+    if current_user["role"] != "SUPER_ADMIN" and endpoint.userId != current_user["id"]:
         raise HTTPException(status_code=403, detail="Access denied - you can only update your own endpoints")
     
     try:
@@ -2030,14 +2128,18 @@ async def update_existing_endpoint(
 
 
 @app.delete("/endpoints/{endpoint_id}")
-async def delete_existing_endpoint(endpoint_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
-    """Delete (deactivate) an endpoint - optionally filter by user_id for authorization"""
+async def delete_existing_endpoint(
+    endpoint_id: str,
+    current_user: dict = Depends(get_current_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """Delete (deactivate) an endpoint - checks ownership unless SUPER_ADMIN"""
     endpoint = get_endpoint_by_id(db, endpoint_id)
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
     
-    # Authorization check: if user_id provided, verify endpoint ownership
-    if user_id and endpoint.userId != user_id:
+    # Authorization check: verify endpoint ownership unless SUPER_ADMIN
+    if current_user["role"] != "SUPER_ADMIN" and endpoint.userId != current_user["id"]:
         raise HTTPException(status_code=403, detail="Access denied - you can only delete your own endpoints")
     
     success = delete_endpoint(db, endpoint_id)
@@ -2048,16 +2150,20 @@ async def delete_existing_endpoint(endpoint_id: str, user_id: Optional[str] = No
 
 
 @app.post("/endpoints/{endpoint_id}/test")
-async def test_endpoint_connectivity(endpoint_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
-    """Test if an endpoint is reachable - optionally filter by user_id for authorization"""
+async def test_endpoint_connectivity(
+    endpoint_id: str,
+    current_user: dict = Depends(get_current_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """Test if an endpoint is reachable - checks ownership unless SUPER_ADMIN"""
     import httpx
     
     endpoint = get_endpoint_by_id(db, endpoint_id)
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
     
-    # Authorization check: if user_id provided, verify endpoint ownership
-    if user_id and endpoint.userId != user_id:
+    # Authorization check: verify endpoint ownership unless SUPER_ADMIN
+    if current_user["role"] != "SUPER_ADMIN" and endpoint.userId != current_user["id"]:
         raise HTTPException(status_code=403, detail="Access denied - you can only test your own endpoints")
     
     try:
@@ -2096,13 +2202,14 @@ async def schedule_new_scan(
     if endpoint.userId != user_id:
         raise HTTPException(status_code=403, detail="Access denied - you can only schedule scans for your own endpoints")
     
-    # Make sure scheduledAt is timezone-aware, use request timezone
+    # Make sure scheduledAt is timezone-aware, use request timezone or SYSTEM_TIMEZONE
     scheduled_at = request.scheduledAt
+    effective_timezone = request.timezone or SYSTEM_TIMEZONE
     if scheduled_at.tzinfo is None:
         # Parse timezone from request (e.g., "America/Bogota")
         import pytz
         try:
-            tz = pytz.timezone(request.timezone)
+            tz = pytz.timezone(effective_timezone)
             scheduled_at = tz.localize(scheduled_at)
         except Exception:
             # Fallback to UTC if timezone is invalid
@@ -2116,21 +2223,43 @@ async def schedule_new_scan(
             detail="Scheduled time must be in the future"
         )
 
-    # If AI analysis is requested, enforce provider and API key presence
+    # If AI analysis is requested, enforce provider and model presence
     if request.useAI:
         if not request.aiProvider:
             raise HTTPException(status_code=400, detail="AI provider is required when AI analysis is enabled")
         if not request.aiModel:
             raise HTTPException(status_code=400, detail="AI model is required when AI analysis is enabled")
-        if not request.aiApiKey:
-            raise HTTPException(status_code=400, detail="AI API key is required for scheduled AI analysis")
+        
+        # Check if user has AI analysis enabled
+        user = db.query(DBUser).filter(DBUser.id == user_id).first()
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        
+        if not user.aiAnalysisEnabled:
+            raise HTTPException(status_code=403, detail="AI analysis is disabled for this user")
+        
+        # Get global API key from environment
+        if request.aiProvider == "openai":
+            api_key = os.getenv("OPENAI_API_KEY")
+        elif request.aiProvider == "anthropic":
+            api_key = os.getenv("ANTHROPIC_API_KEY")
+        elif request.aiProvider == "google":
+            api_key = os.getenv("GEMINI_API_KEY")
+        else:
+            api_key = None
+        
+        if not api_key:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Global API key for {request.aiProvider} is not configured. Contact your administrator."
+            )
     
     # Create scheduled scan record
     scheduled_data = {
         "userId": user_id,
         "endpointId": request.endpointId,
         "scheduledAt": scheduled_at,
-        "timezone": request.timezone,
+        "timezone": effective_timezone,
         "targetType": request.targetType or endpoint.targetType,
         "technologies": json.dumps(request.technologies) if request.technologies else endpoint.technologies,
         "database": request.database or endpoint.database,
@@ -2161,7 +2290,7 @@ async def schedule_new_scan(
             endpoint.url,
             request.useAI,
             request.aiProvider or "",
-            request.aiApiKey or "",
+            api_key or "",  # Use the resolved API key
             scan_options,
         ],
         eta=scheduled_at_utc,  # Execute at this exact time (UTC)
@@ -2188,73 +2317,382 @@ async def schedule_new_scan(
     )
 
 # ============================================================================
-# USER SETTINGS / API KEYS
+# AI GLOBAL KEYS CHECK
 # ============================================================================
 
-class ApiKeysResponse(BaseModel):
-    openaiApiKey: Optional[str] = None
-    anthropicApiKey: Optional[str] = None
-    googleApiKey: Optional[str] = None
+@app.get("/ai/check-keys")
+async def check_global_ai_keys():
+    """Check which global AI API keys are configured in .env"""
+    return {
+        "openai": bool(os.getenv("OPENAI_API_KEY")),
+        "anthropic": bool(os.getenv("ANTHROPIC_API_KEY")),
+        "google": bool(os.getenv("GEMINI_API_KEY"))
+    }
 
-class ApiKeysUpdateRequest(BaseModel):
-    openaiApiKey: Optional[str] = None
-    anthropicApiKey: Optional[str] = None
-    googleApiKey: Optional[str] = None
+# ============================================================================
+# AUTHENTICATION ENDPOINTS
+# ============================================================================
 
-@app.get("/users/{user_id}/api-keys", response_model=ApiKeysResponse)
-async def get_user_api_keys(
-    user_id: str,
-    requesting_user_id: Optional[str] = None,
-    requesting_user_role: Optional[str] = None,
-    db: Session = Depends(get_db)
-):
-    """Get API keys for a user - users can only view their own keys"""
-    # Get target user
-    user = db.query(DBUser).filter(DBUser.id == user_id).first()
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+class LoginResponse(BaseModel):
+    user: Dict[str, Any]
+
+@app.post("/auth/login", response_model=LoginResponse)
+async def login(request: LoginRequest, db: Session = Depends(get_db)):
+    """Authenticate user and return user data"""
+    try:
+        # Find user by email
+        user = db.query(DBUser).filter(DBUser.email == request.email).first()
+        
+        if not user or not user.password:
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+        
+        # Verify password using bcrypt
+        if not bcrypt.checkpw(request.password.encode('utf-8'), user.password.encode('utf-8')):
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+        
+        # Check if user is active
+        if not user.isActive:
+            raise HTTPException(status_code=403, detail="Account has been deactivated")
+        
+        # Return user data (excluding password)
+        return LoginResponse(user={
+            "id": user.id,
+            "email": user.email,
+            "name": user.name,
+            "role": user.role,
+            "organization": user.organization,
+            "isActive": user.isActive,
+            "canUseAI": user.canUseAI,
+            "maxScansPerDay": user.maxScansPerDay
+        })
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Login error: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+@app.get("/auth/me")
+async def get_current_user(user_email: str, db: Session = Depends(get_db)):
+    """Get current user data by email"""
+    user = db.query(DBUser).filter(DBUser.email == user_email).first()
+    
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
-    # Verify user is accessing their own keys
-    if requesting_user_id != user_id:
-        raise HTTPException(status_code=403, detail="You can only view your own API keys")
+    return {
+        "id": user.id,
+        "email": user.email,
+        "name": user.name,
+        "role": user.role,
+        "organization": user.organization,
+        "isActive": user.isActive,
+        "canUseAI": user.canUseAI,
+        "maxScansPerDay": user.maxScansPerDay
+    }
+
+# ============================================================================
+# USERS MANAGEMENT ENDPOINTS
+# ============================================================================
+
+class UserCreateRequest(BaseModel):
+    email: str
+    name: Optional[str] = None
+    password: str
+    role: str = "USER"
+    organization: Optional[str] = None
+    canUseAI: bool = True
+    aiAnalysisEnabled: bool = True
+    maxScansPerDay: int = 10
+
+class UserUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    role: Optional[str] = None
+    organization: Optional[str] = None
+    isActive: Optional[bool] = None
+    canUseAI: Optional[bool] = None
+    aiAnalysisEnabled: Optional[bool] = None
+    maxScansPerDay: Optional[int] = None
+
+class ChangePasswordRequest(BaseModel):
+    currentPassword: str
+    newPassword: str
+
+@app.get("/users")
+async def get_users(
+    current_user: Dict[str, Any] = Depends(require_admin),
+    db: Session = Depends(get_db)
+):
+    """Get all users (filtered by admin permissions) - JWT authenticated"""
+    # SUPER_ADMIN can see all users
+    # ADMIN can only see users in their organization
+    admin_role = current_user.get('role')
+    admin_org = current_user.get('organization')
     
-    # Decrypt and return API keys
-    return ApiKeysResponse(
-        openaiApiKey=decrypt_api_key(user.openaiApiKey),
-        anthropicApiKey=decrypt_api_key(user.anthropicApiKey),
-        googleApiKey=decrypt_api_key(user.googleApiKey)
+    if admin_role == "SUPER_ADMIN":
+        users = db.query(DBUser).all()
+    elif admin_role == "ADMIN" and admin_org:
+        users = db.query(DBUser).filter(DBUser.organization == admin_org).all()
+    else:
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    
+    # Get scan counts
+    result = []
+    for user in users:
+        scan_count = db.query(DBScan).filter(DBScan.userId == user.id).count()
+        result.append({
+            "id": user.id,
+            "name": user.name,
+            "email": user.email,
+            "role": user.role,
+            "organization": user.organization,
+            "isActive": user.isActive,
+            "canUseAI": user.canUseAI,
+            "aiAnalysisEnabled": user.aiAnalysisEnabled,
+            "maxScansPerDay": user.maxScansPerDay,
+            "createdAt": iso_utc(user.createdAt),
+            "_count": {"scans": scan_count}
+        })
+    
+    return result
+
+@app.post("/users")
+async def create_user(
+    request: UserCreateRequest,
+    current_user: Dict[str, Any] = Depends(require_super_admin),
+    db: Session = Depends(get_db)
+):
+    """Create a new user (SUPER_ADMIN only) - JWT authenticated"""
+    # Check if user already exists
+    existing = db.query(DBUser).filter(DBUser.email == request.email).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="User with this email already exists")
+    
+    # Hash password
+    hashed_password = bcrypt.hashpw(request.password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    
+    # Create user
+    new_user = DBUser(
+        id=str(uuid.uuid4()),
+        email=request.email,
+        name=request.name,
+        password=hashed_password,
+        role=request.role,
+        organization=request.organization,
+        isActive=True,
+        canUseAI=request.canUseAI,
+        aiAnalysisEnabled=request.aiAnalysisEnabled,
+        maxScansPerDay=request.maxScansPerDay
     )
+    
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+    
+    return {
+        "id": new_user.id,
+        "email": new_user.email,
+        "name": new_user.name,
+        "role": new_user.role,
+        "organization": new_user.organization,
+        "isActive": new_user.isActive,
+        "canUseAI": new_user.canUseAI,
+        "aiAnalysisEnabled": new_user.aiAnalysisEnabled,
+        "maxScansPerDay": new_user.maxScansPerDay,
+        "createdAt": iso_utc(new_user.createdAt)
+    }
 
-@app.put("/users/{user_id}/api-keys")
-async def update_user_api_keys(
+@app.get("/users/{user_id}")
+async def get_user(
     user_id: str,
-    request: ApiKeysUpdateRequest,
-    requesting_user_id: Optional[str] = None,
-    requesting_user_role: Optional[str] = None,
+    current_user: Dict[str, Any] = Depends(require_admin),
     db: Session = Depends(get_db)
 ):
-    """Update API keys for a user - users can only modify their own keys"""
-    # Get target user
+    """Get user by ID - JWT authenticated"""
+    admin_role = current_user.get('role')
+    admin_org = current_user.get('organization')
+    
     user = db.query(DBUser).filter(DBUser.id == user_id).first()
+    
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
-    # Verify user is modifying their own keys
-    if requesting_user_id != user_id:
-        raise HTTPException(status_code=403, detail="You can only modify your own API keys")
+    # Check permissions
+    if admin_role == "ADMIN" and user.organization != admin_org:
+        raise HTTPException(status_code=403, detail="Access denied")
     
-    # Encrypt and update keys (only if provided)
-    if request.openaiApiKey is not None:
-        user.openaiApiKey = encrypt_api_key(request.openaiApiKey) if request.openaiApiKey else None
-    if request.anthropicApiKey is not None:
-        user.anthropicApiKey = encrypt_api_key(request.anthropicApiKey) if request.anthropicApiKey else None
-    if request.googleApiKey is not None:
-        user.googleApiKey = encrypt_api_key(request.googleApiKey) if request.googleApiKey else None
+    scan_count = db.query(DBScan).filter(DBScan.userId == user.id).count()
+    
+    return {
+        "id": user.id,
+        "name": user.name,
+        "email": user.email,
+        "role": user.role,
+        "organization": user.organization,
+        "isActive": user.isActive,
+        "canUseAI": user.canUseAI,
+        "aiAnalysisEnabled": user.aiAnalysisEnabled,
+        "maxScansPerDay": user.maxScansPerDay,
+        "createdAt": iso_utc(user.createdAt),
+        "_count": {"scans": scan_count}
+    }
+
+@app.put("/users/{user_id}")
+async def update_user(
+    user_id: str,
+    request: UserUpdateRequest,
+    current_user: Dict[str, Any] = Depends(require_admin),
+    db: Session = Depends(get_db)
+):
+    """Update user - JWT authenticated"""
+    admin_role = current_user.get('role')
+    admin_org = current_user.get('organization')
+    
+    user = db.query(DBUser).filter(DBUser.id == user_id).first()
+    
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Check permissions
+    if admin_role == "ADMIN":
+        if user.organization != admin_org:
+            raise HTTPException(status_code=403, detail="Access denied")
+        # ADMIN cannot change role or organization
+        if request.role is not None or request.organization is not None:
+            raise HTTPException(status_code=403, detail="Admins cannot change role or organization")
+    
+    # Update fields
+    if request.name is not None:
+        user.name = request.name
+    if request.role is not None and admin_role == "SUPER_ADMIN":
+        user.role = request.role
+    if request.organization is not None and admin_role == "SUPER_ADMIN":
+        user.organization = request.organization
+    if request.isActive is not None:
+        user.isActive = request.isActive
+    if request.canUseAI is not None:
+        user.canUseAI = request.canUseAI
+    if request.aiAnalysisEnabled is not None:
+        user.aiAnalysisEnabled = request.aiAnalysisEnabled
+    if request.maxScansPerDay is not None:
+        user.maxScansPerDay = request.maxScansPerDay
     
     user.updatedAt = datetime.utcnow()
     db.commit()
+    db.refresh(user)
     
-    return {"message": "API keys updated successfully", "user_id": user_id}
+    return {
+        "id": user.id,
+        "name": user.name,
+        "email": user.email,
+        "role": user.role,
+        "organization": user.organization,
+        "isActive": user.isActive,
+        "canUseAI": user.canUseAI,
+        "aiAnalysisEnabled": user.aiAnalysisEnabled,
+        "maxScansPerDay": user.maxScansPerDay
+    }
+
+@app.delete("/users/{user_id}")
+async def delete_user(
+    user_id: str,
+    current_user: Dict[str, Any] = Depends(require_super_admin),
+    db: Session = Depends(get_db)
+):
+    """Delete user (SUPER_ADMIN only) - JWT authenticated"""
+    user = db.query(DBUser).filter(DBUser.id == user_id).first()
+    
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    db.delete(user)
+    db.commit()
+    
+    return {"message": "User deleted successfully"}
+
+@app.post("/auth/change-password")
+async def change_password(
+    request: ChangePasswordRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """Change user password - JWT authenticated"""
+    user_email = current_user.get('email')
+    user = db.query(DBUser).filter(DBUser.email == user_email).first()
+    
+    if not user or not user.password:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Verify current password
+    if not bcrypt.checkpw(request.currentPassword.encode('utf-8'), user.password.encode('utf-8')):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    
+    # Validate new password
+    if len(request.newPassword) < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
+    
+    # Hash and update password
+    user.password = bcrypt.hashpw(request.newPassword.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    user.updatedAt = datetime.utcnow()
+    db.commit()
+    
+    return {"message": "Password changed successfully"}
+
+@app.post("/auth/register", status_code=201)
+async def register_user(
+    name: str,
+    email: str,
+    password: str,
+    db: Session = Depends(get_db)
+):
+    """Register a new user - Public endpoint"""
+    # Validate input
+    if not name or len(name) < 1:
+        raise HTTPException(status_code=400, detail="Name is required")
+    
+    if not email or '@' not in email:
+        raise HTTPException(status_code=400, detail="Invalid email address")
+    
+    if not password or len(password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    
+    # Check if user already exists
+    existing_user = db.query(DBUser).filter(DBUser.email == email).first()
+    if existing_user:
+        raise HTTPException(status_code=400, detail="User already exists with this email")
+    
+    # Hash password
+    hashed_password = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    
+    # Create user with default role USER
+    new_user = DBUser(
+        id=str(uuid.uuid4()),
+        name=name,
+        email=email,
+        password=hashed_password,
+        role="USER",
+        isActive=True,
+        canUseAI=False,
+        maxScansPerDay=10,
+        createdAt=datetime.utcnow(),
+        updatedAt=datetime.utcnow()
+    )
+    
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+    
+    return {
+        "user": {
+            "id": new_user.id,
+            "name": new_user.name,
+            "email": new_user.email,
+            "role": new_user.role
+        }
+    }
 
 # ============================================================================
 # MAIN

@@ -17,8 +17,18 @@
       "Web Security: Insecure Cookie Configuration",
       "WAF/Firewall: Dangerous HTTP Method Enabled",
       "Web Security: Technology Disclosure",
-      "example-105"
+      "example-105",
+      "SQL Injection",
+      "Laravel/PHP: Outdated Software",
+      "Outdated Software",
+      "Web Security: Insecure Connection",
+      "example-118",
+      "Web Security: HTTP Not Redirected to HTTPS",
+      "example-122",
+      "example-123",
+      "example-124",
+      "example-125"
     ]
   },
-  "total": 112
+  "total": 127
 }

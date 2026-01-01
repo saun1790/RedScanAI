@@ -107,6 +107,18 @@ export default function ServicesPage() {
           lastChecked: new Date()
         })
         
+        // Celery Beat Scheduler
+        newServices.push({
+          name: 'Celery Beat',
+          status: data.celery_workers > 0 ? 'online' : 'checking',
+          description: 'Task scheduler for periodic jobs (queue dispatch)',
+          details: data.celery_workers > 0 
+            ? 'Running • Dispatches queued scans every 30s' 
+            : 'Status depends on workers',
+          icon: <Clock className="h-6 w-6" />,
+          lastChecked: new Date()
+        })
+        
       } else {
         throw new Error('Backend returned error')
       }
@@ -146,6 +158,15 @@ export default function ServicesPage() {
         description: 'Background task processing for scans',
         details: 'Cannot verify - Backend is offline',
         icon: <Cpu className="h-6 w-6" />,
+        lastChecked: new Date()
+      })
+      
+      newServices.push({
+        name: 'Celery Beat',
+        status: 'offline',
+        description: 'Task scheduler for periodic jobs (queue dispatch)',
+        details: 'Cannot verify - Backend is offline',
+        icon: <Clock className="h-6 w-6" />,
         lastChecked: new Date()
       })
     }

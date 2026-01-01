@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
+import { formatDateTime as formatDate } from '@/lib/timezone'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -25,6 +26,9 @@ import {
   XCircle,
   Loader2,
   Clock,
+  Search,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -42,22 +46,17 @@ interface Endpoint {
   createdAt: string
 }
 
-
-
-const DISPLAY_TZ = process.env.NEXT_PUBLIC_DISPLAY_TIMEZONE || 'America/Bogota'
-
-const formatDate = (value?: string | null) => {
-  if (!value) return null
-  const date = new Date(value)
-  return date.toLocaleString(undefined, { timeZone: DISPLAY_TZ, hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short', year: 'numeric' })
-}
-
 export default function EndpointsPage() {
   const [endpoints, setEndpoints] = useState<Endpoint[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [editingEndpoint, setEditingEndpoint] = useState<Endpoint | null>(null)
   const [testingEndpoint, setTestingEndpoint] = useState<string | null>(null)
+  
+  // Search and pagination state
+  const [searchQuery, setSearchQuery] = useState('')
+  const [currentPage, setCurrentPage] = useState(1)
+  const ITEMS_PER_PAGE = 12
   
   const [formData, setFormData] = useState({
     name: '',
@@ -67,6 +66,30 @@ export default function EndpointsPage() {
   useEffect(() => {
     fetchEndpoints()
   }, [])
+
+  // Filter and paginate endpoints
+  const filteredEndpoints = useMemo(() => {
+    if (!searchQuery.trim()) return endpoints
+    const query = searchQuery.toLowerCase()
+    return endpoints.filter(ep => 
+      ep.name.toLowerCase().includes(query) ||
+      ep.url.toLowerCase().includes(query) ||
+      ep.type.toLowerCase().includes(query) ||
+      ep.technologies?.some(t => t.toLowerCase().includes(query))
+    )
+  }, [endpoints, searchQuery])
+
+  const totalPages = Math.ceil(filteredEndpoints.length / ITEMS_PER_PAGE)
+  
+  const paginatedEndpoints = useMemo(() => {
+    const start = (currentPage - 1) * ITEMS_PER_PAGE
+    return filteredEndpoints.slice(start, start + ITEMS_PER_PAGE)
+  }, [filteredEndpoints, currentPage])
+
+  // Reset to page 1 when search changes
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [searchQuery])
 
   const fetchEndpoints = async () => {
     try {
@@ -257,6 +280,24 @@ export default function EndpointsPage() {
         </Dialog>
       </div>
 
+      {/* Search Bar */}
+      {endpoints.length > 0 && (
+        <div className="flex items-center gap-4">
+          <div className="relative flex-1 max-w-md">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+            <Input
+              placeholder="Search by name, URL, type or technology..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-10"
+            />
+          </div>
+          <span className="text-sm text-slate-500 dark:text-slate-400">
+            {filteredEndpoints.length} of {endpoints.length} endpoints
+          </span>
+        </div>
+      )}
+
       {endpoints.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">
@@ -270,8 +311,21 @@ export default function EndpointsPage() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {endpoints.map((endpoint) => (
+        <>
+          {filteredEndpoints.length === 0 ? (
+            <Card>
+              <CardContent className="flex flex-col items-center justify-center py-12">
+                <Search className="h-12 w-12 text-slate-400 mb-4" />
+                <h3 className="text-lg font-medium text-slate-900 dark:text-white">No endpoints found</h3>
+                <p className="text-slate-600 dark:text-slate-400 mb-4">Try a different search term</p>
+                <Button variant="outline" onClick={() => setSearchQuery('')}>
+                  Clear Search
+                </Button>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {paginatedEndpoints.map((endpoint) => (
             <Card key={endpoint.id} className="hover:shadow-md transition-shadow">
               <CardHeader className="pb-3">
                 <div className="flex items-start justify-between">
@@ -369,7 +423,66 @@ export default function EndpointsPage() {
               </CardContent>
             </Card>
           ))}
-        </div>
+            </div>
+          )}
+
+          {/* Pagination */}
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between pt-4 border-t dark:border-slate-700">
+              <span className="text-sm text-slate-600 dark:text-slate-400">
+                Page {currentPage} of {totalPages}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                  disabled={currentPage === 1}
+                >
+                  <ChevronLeft className="h-4 w-4 mr-1" />
+                  Previous
+                </Button>
+                
+                {/* Page numbers */}
+                <div className="flex items-center gap-1">
+                  {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                    let pageNum: number
+                    if (totalPages <= 5) {
+                      pageNum = i + 1
+                    } else if (currentPage <= 3) {
+                      pageNum = i + 1
+                    } else if (currentPage >= totalPages - 2) {
+                      pageNum = totalPages - 4 + i
+                    } else {
+                      pageNum = currentPage - 2 + i
+                    }
+                    return (
+                      <Button
+                        key={pageNum}
+                        variant={currentPage === pageNum ? 'default' : 'outline'}
+                        size="sm"
+                        className={`w-8 h-8 p-0 ${currentPage === pageNum ? 'bg-purple-600 dark:bg-green-600' : ''}`}
+                        onClick={() => setCurrentPage(pageNum)}
+                      >
+                        {pageNum}
+                      </Button>
+                    )
+                  })}
+                </div>
+                
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                  disabled={currentPage === totalPages}
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4 ml-1" />
+                </Button>
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   )

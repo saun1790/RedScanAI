@@ -87,8 +87,8 @@ export default function ProfilePage() {
     <div className="space-y-6 max-w-2xl">
       {/* Page Header */}
       <div>
-        <h1 className="text-3xl font-bold text-slate-900">My Profile</h1>
-        <p className="text-slate-600 mt-1">
+        <h1 className="text-3xl font-bold text-slate-900 dark:text-white">My Profile</h1>
+        <p className="text-slate-600 dark:text-slate-400 mt-1">
           View your account information and manage your password
         </p>
       </div>
@@ -111,7 +111,7 @@ export default function ProfilePage() {
               {(session?.user?.name?.[0] || session?.user?.email?.[0] || 'U').toUpperCase()}
             </div>
             <div>
-              <h2 className="text-xl font-semibold text-slate-900">
+              <h2 className="text-xl font-semibold text-slate-900 dark:text-white">
                 {session?.user?.name || 'User'}
               </h2>
               <span className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-medium mt-1 ${getRoleBadgeColor(session?.user?.role || 'USER')}`}>

@@ -7,6 +7,7 @@ Handles background tasks for security scanning with retry logic and monitoring
 import json
 import os
 import signal
+import sys
 import time
 from pathlib import Path
 from datetime import datetime
@@ -24,6 +25,11 @@ from ai.self_refine_analyzer import SelfRefineAnalyzer
 BASE_DIR = Path(__file__).parent
 LOGS_DIR = BASE_DIR / 'logs'
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
+
+# Ensure local modules (e.g., encryption.py) are importable when Celery is launched from other directories
+for path in (BASE_DIR, BASE_DIR.parent):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
 
 env_path = BASE_DIR.parent / '.env'
 load_dotenv(dotenv_path=env_path)
@@ -288,11 +294,17 @@ def merge_ai_validations(vulnerabilities: list[dict], ai_analysis: dict | None) 
     return merged
 
 # Redis configuration
-REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379")
-# Remove any trailing database specification from REDIS_URL
-REDIS_BASE = REDIS_URL.rstrip('/0123456789')
-BROKER_URL = f"{REDIS_BASE}/0"  # Database 0 for broker
-BACKEND_URL = f"{REDIS_BASE}/1"  # Database 1 for results
+from urllib.parse import urlsplit, urlunsplit
+
+raw_redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+redis_parts = urlsplit(raw_redis_url)
+path_parts = [p for p in redis_parts.path.strip("/").split("/") if p]
+base_redis_url = urlunsplit((redis_parts.scheme, redis_parts.netloc, "", redis_parts.query, redis_parts.fragment))
+
+# Use the first path segment as the broker DB if it's numeric; otherwise default to 0
+broker_db = path_parts[0] if path_parts and path_parts[0].isdigit() else "0"
+BROKER_URL = f"{base_redis_url}/{broker_db}"
+BACKEND_URL = f"{base_redis_url}/1"  # Database 1 for results
 
 AI_SELF_REFINE_ENABLED = os.getenv("AI_SELF_REFINE_ENABLED", "false").lower() in {"1", "true", "yes"}
 AI_SELF_REFINE_MAX_FINDINGS = int(os.getenv("AI_SELF_REFINE_MAX_FINDINGS", "30"))
@@ -425,12 +437,32 @@ def bootstrap_worker(**kwargs):
 def dispatch_queued_scans():
     """Dispatch one queued scan per user if they have no RUNNING scans."""
     from sqlalchemy import text
-    from encryption import decrypt_api_key
+    try:
+        from encryption import decrypt_api_key
+    except ModuleNotFoundError:
+        from backend.encryption import decrypt_api_key
     dispatched = 0
     scheduled_dispatched = 0
 
     with db_session() as db:
         try:
+            # Early exit: Check if there are ANY queued scans at all
+            total_queued = db.execute(text("""
+                SELECT COUNT(*) FROM Scan WHERE status = 'QUEUED'
+            """)).scalar()
+            
+            # Early exit: Check if there are ANY scheduled scans due
+            total_scheduled = db.execute(text("""
+                SELECT COUNT(*) FROM ScheduledScan 
+                WHERE status = 'QUEUED' AND scheduledAt <= NOW()
+            """)).scalar()
+            
+            if total_queued == 0 and total_scheduled == 0:
+                # Nothing to do - exit immediately without logging
+                return {'dispatched': 0, 'scheduled_dispatched': 0}
+            
+            print(f"[DISPATCH] Found {total_queued} QUEUED scans, {total_scheduled} scheduled scans due")
+            
             # Find users with queued scans
             queued_users = db.execute(text("""
                 SELECT DISTINCT userId FROM Scan WHERE status = 'QUEUED'
@@ -443,8 +475,11 @@ def dispatch_queued_scans():
                     SELECT COUNT(*) AS c FROM Scan
                     WHERE userId = :uid AND status = 'RUNNING'
                 """), {'uid': user_id}).scalar()
+                
+                print(f"[DISPATCH] User {user_id[:10]}... has {running} RUNNING scans")
 
                 if running > 0:
+                    print(f"[DISPATCH] Skipping user {user_id[:10]}... (already has RUNNING scan)")
                     continue  # Respect 1-running-per-user
 
                 # Oldest queued for this user
@@ -588,7 +623,10 @@ def dispatch_queued_scans():
 @contextmanager
 def db_session():
     """Provide a transactional scope around a series of operations."""
-    from database import SessionLocal  # Local import to avoid circulars at module import time
+    try:
+        from database import SessionLocal  # Local import to avoid circulars at module import time
+    except ModuleNotFoundError:
+        from backend.database import SessionLocal
 
     db = SessionLocal()
     try:
@@ -608,7 +646,10 @@ class ScanTask(Task):
 
     def on_failure(self, exc, task_id, args, kwargs, einfo):
         """Called when task fails after all retries"""
-        from database import get_db, update_scan
+        try:
+            from database import get_db, update_scan
+        except ModuleNotFoundError:
+            from backend.database import get_db, update_scan
 
         db = next(get_db())
         scan_id = args[0] if args else kwargs.get('scan_id')
@@ -644,12 +685,26 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
         ai_api_key: API key for AI provider
         options: Additional scan options
     """
-    from database import (
-        update_scan, get_scan_by_id, create_scan,
-        get_scheduled_scan_by_id, update_scheduled_scan, ScheduledScanStatus
-    )
-    from owasp_auditor import OWASPAuditor
-    from enhanced_ai_analyzer import AIVulnerabilityAnalyzer  # Uses real AI APIs
+    try:
+        from database import (
+            update_scan, get_scan_by_id, create_scan,
+            get_scheduled_scan_by_id, update_scheduled_scan, ScheduledScanStatus
+        )
+    except ModuleNotFoundError:
+        from backend.database import (
+            update_scan, get_scan_by_id, create_scan,
+            get_scheduled_scan_by_id, update_scheduled_scan, ScheduledScanStatus
+        )
+
+    try:
+        from owasp_auditor import OWASPAuditor
+    except ModuleNotFoundError:
+        from backend.owasp_auditor import OWASPAuditor
+
+    try:
+        from enhanced_ai_analyzer import AIVulnerabilityAnalyzer  # Uses real AI APIs
+    except ModuleNotFoundError:
+        from backend.enhanced_ai_analyzer import AIVulnerabilityAnalyzer
     from pathlib import Path
     import uuid
     import requests
@@ -1389,7 +1444,10 @@ def cancel_scan(scan_id: str):
     Args:
         scan_id: The scan ID to cancel
     """
-    from database import update_scan
+    try:
+        from database import update_scan
+    except ModuleNotFoundError:
+        from backend.database import update_scan
 
     # Best-effort revoke: if task is still queued/running with same task_id
     try:

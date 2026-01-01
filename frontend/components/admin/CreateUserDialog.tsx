@@ -41,6 +41,7 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
   const [role, setRole] = useState('USER')
   const [organization, setOrganization] = useState('')
   const [canUseAI, setCanUseAI] = useState(true)
+  const [aiAnalysisEnabled, setAiAnalysisEnabled] = useState(true)
   const [maxScansPerDay, setMaxScansPerDay] = useState(10)
 
   const resetForm = () => {
@@ -50,6 +51,7 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
     setRole('USER')
     setOrganization('')
     setCanUseAI(true)
+    setAiAnalysisEnabled(true)
     setMaxScansPerDay(10)
     setError('')
     setSuccess(false)
@@ -71,6 +73,7 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
           password,
           role,
           organization: organization || null,
+          aiAnalysisEnabled,
           canUseAI,
           maxScansPerDay: parseInt(maxScansPerDay.toString()) || 10,
         })
@@ -228,6 +231,20 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
               id="canUseAI"
               checked={canUseAI}
               onCheckedChange={setCanUseAI}
+            />
+          </div>
+
+          <div className="flex items-center justify-between pt-2">
+            <div className="space-y-0.5">
+              <Label htmlFor="aiAnalysisEnabled">AI Analysis Enabled</Label>
+              <p className="text-sm text-slate-500">
+                Enable AI analysis for this user
+              </p>
+            </div>
+            <Switch
+              id="aiAnalysisEnabled"
+              checked={aiAnalysisEnabled}
+              onCheckedChange={setAiAnalysisEnabled}
             />
           </div>
 

@@ -1,7 +1,7 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { prisma } from '@/lib/prisma';
+import { getJWTToken, backendFetch } from '@/lib/jwt';
 
 const BACKEND_API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
@@ -10,7 +10,7 @@ interface RouteParams {
 }
 
 // POST /api/endpoints/[id]/test - Test endpoint connectivity
-export async function POST(request: Request, { params }: RouteParams) {
+export async function POST(request: NextRequest, { params }: RouteParams) {
   try {
     const session = await getServerSession(authOptions);
 
@@ -23,30 +23,22 @@ export async function POST(request: Request, { params }: RouteParams) {
 
     const { id } = await params;
 
-    // Get user to obtain user ID and role
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
-    });
-
-    if (!user) {
+    // Get JWT token
+    const token = await getJWTToken(request);
+    if (!token) {
       return NextResponse.json(
-        { error: 'User not found' },
-        { status: 404 }
+        { error: 'Failed to generate authentication token' },
+        { status: 401 }
       );
     }
 
-    // Construct URL with user_id for non-SUPER_ADMIN
-    let url = `${BACKEND_API_URL}/endpoints/${id}/test`;
-    if (user.role !== 'SUPER_ADMIN') {
-      url += `?user_id=${user.id}`;
-    }
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
+    const response = await backendFetch(
+      `/endpoints/${id}/test`,
+      {
+        method: 'POST',
       },
-    });
+      token
+    );
 
     if (!response.ok) {
       const error = await response.json();

@@ -132,31 +132,14 @@ export default function NewScanPage() {
     ? aiProviders.find(p => p.id === formData.aiProvider)?.models || []
     : []
 
-  // Get API key from localStorage based on selected provider
-  const getApiKeyForProvider = (provider: string): string | null => {
-    try {
-      const saved = localStorage.getItem('ai_settings')
-      if (!saved) return null
-      const settings = JSON.parse(saved)
-      switch (provider) {
-        case 'openai': return settings.openaiApiKey || null
-        case 'anthropic': return settings.anthropicApiKey || null
-        case 'gemini': return settings.googleApiKey || null
-        default: return null
-      }
-    } catch {
-      return null
-    }
-  }
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
     setIsLoading(true)
 
     try {
-      // Note: API keys are now stored in the database and will be retrieved by the backend
-      // No need to pass them from the frontend
+      // API keys are now global and managed by the administrator
+      // Users only need permissions to use AI (canUseAI and aiAnalysisEnabled)
       const response = await fetch('/api/scans', {
         method: 'POST',
         headers: {

@@ -1,12 +1,12 @@
 {
   "cwe": null,
-  "vuln_type": "Web Security: Exposed Sensitive File",
-  "finding_summary": ".gitignore is publicly accessible",
+  "vuln_type": "Web Security: Technology Disclosure",
+  "finding_summary": "X-Powered-By exposes: PHP/5.6.30",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.9,
+    "confidence": 0.95,
     "explanation": "",
-    "poc": "Access the URL https://www.kawak.com.co/implementacion/.gitignore in a web browser or use a command-line tool like curl or wget to retrieve the file and confirm its contents are publicly accessible."
+    "poc": "To verify the presence of the 'X-Powered-By' header, use the following curl command: `curl -I http://encuestas.bauprespilotos.com/`. Check the response headers for 'X-Powered-By: PHP/5.6.30'."
   },
-  "timestamp": "2026-01-01T03:34:05.719325+00:00"
+  "timestamp": "2026-01-01T05:20:17.453377+00:00"
 }

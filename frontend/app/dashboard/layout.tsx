@@ -6,7 +6,6 @@ import { useEffect, useState } from 'react'
 import { 
   Shield, 
   LayoutDashboard, 
-  Settings, 
   LogOut, 
   Users, 
   FileText, 
@@ -19,7 +18,9 @@ import {
   Sun,
   BookOpen,
   Wrench,
-  Activity
+  Activity,
+  GitBranch,
+  Sparkles
 } from 'lucide-react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -36,10 +37,12 @@ const navItems = [
 
 const adminItems = [
   { href: '/dashboard/users', icon: Users, label: 'Users' },
+  { href: '/dashboard/ai-status', icon: Sparkles, label: 'AI Status' },
 ]
 
 const infoItems = [
   { href: '/dashboard/info/guide', icon: BookOpen, label: 'User Guide' },
+  { href: '/dashboard/info/architecture', icon: GitBranch, label: 'Architecture' },
   { href: '/dashboard/info/tools', icon: Wrench, label: 'Security Tools' },
   { href: '/dashboard/info/services', icon: Activity, label: 'Services' },
 ]
@@ -108,12 +111,12 @@ export default function DashboardLayout({
         w-64 h-screen bg-slate-900 text-white
         transform transition-transform duration-200 ease-in-out
         ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
-        flex flex-col lg:sticky lg:top-0
+        flex flex-col lg:sticky lg:top-0 overflow-hidden
       `}>
         {/* Logo */}
-        <div className="h-16 flex items-center px-6 border-b border-slate-800 dark:border-slate-700">
-          <Shield className={`h-8 w-8 ${theme === 'dark' ? 'text-green-500' : 'text-purple-500'}`} />
-          <span className="ml-3 text-lg font-bold">OpenPenTest</span>
+        <div className="h-14 flex items-center px-5 border-b border-slate-800 dark:border-slate-700">
+          <Shield className={`h-7 w-7 ${theme === 'dark' ? 'text-green-500' : 'text-purple-500'}`} />
+          <span className="ml-2.5 text-lg font-bold">OpenPenTest</span>
           <button 
             onClick={() => setSidebarOpen(false)}
             className="ml-auto lg:hidden p-1 hover:bg-slate-800 rounded"
@@ -123,10 +126,10 @@ export default function DashboardLayout({
         </div>
 
         {/* Theme Toggle */}
-        <div className="px-3 py-3 border-b border-slate-800 dark:border-slate-700">
+        <div className="px-3 py-2 border-b border-slate-800 dark:border-slate-700">
           <button
             onClick={toggleTheme}
-            className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
+            className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
           >
             <span className="flex items-center">
               {theme === 'dark' ? (
@@ -148,8 +151,8 @@ export default function DashboardLayout({
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 px-3 py-2 space-y-1 overflow-y-auto">
-          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-3 mb-2">
+        <nav className="flex-1 px-3 py-2 space-y-0.5 overflow-y-auto sidebar-scroll">
+          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mb-1">
             Main
           </div>
           {navItems.map((item) => {
@@ -160,7 +163,7 @@ export default function DashboardLayout({
                 key={item.href}
                 href={item.href}
                 className={`
-                  flex items-center px-3 py-2.5 rounded-lg text-sm font-medium
+                  flex items-center px-3 py-2 rounded-lg text-sm font-medium
                   transition-colors duration-150
                   ${active 
                     ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
@@ -168,7 +171,7 @@ export default function DashboardLayout({
                   }
                 `}
               >
-                <Icon className="h-5 w-5 mr-3" />
+                <Icon className="h-[18px] w-[18px] mr-2.5" />
                 {item.label}
                 {active && <ChevronRight className="h-4 w-4 ml-auto" />}
               </Link>
@@ -177,7 +180,7 @@ export default function DashboardLayout({
 
           {isAdmin && (
             <>
-              <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-3 mt-6 mb-2">
+              <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mt-4 mb-1">
                 Administration
               </div>
               {adminItems.map((item) => {
@@ -188,7 +191,7 @@ export default function DashboardLayout({
                     key={item.href}
                     href={item.href}
                     className={`
-                      flex items-center px-3 py-2.5 rounded-lg text-sm font-medium
+                      flex items-center px-3 py-2 rounded-lg text-sm font-medium
                       transition-colors duration-150
                       ${active 
                         ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
@@ -196,7 +199,7 @@ export default function DashboardLayout({
                       }
                     `}
                   >
-                    <Icon className="h-5 w-5 mr-3" />
+                    <Icon className="h-[18px] w-[18px] mr-2.5" />
                     {item.label}
                     {active && <ChevronRight className="h-4 w-4 ml-auto" />}
                   </Link>
@@ -205,26 +208,7 @@ export default function DashboardLayout({
             </>
           )}
 
-          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-3 mt-6 mb-2">
-            Configuration
-          </div>
-          <Link
-            href="/dashboard/settings"
-            className={`
-              flex items-center px-3 py-2.5 rounded-lg text-sm font-medium
-              transition-colors duration-150
-              ${isActive('/dashboard/settings')
-                ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
-                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-              }
-            `}
-          >
-            <Settings className="h-5 w-5 mr-3" />
-            Settings
-            {isActive('/dashboard/settings') && <ChevronRight className="h-4 w-4 ml-auto" />}
-          </Link>
-
-          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-3 mt-6 mb-2">
+          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mt-4 mb-1">
             Information
           </div>
           {infoItems.map((item) => {
@@ -235,7 +219,7 @@ export default function DashboardLayout({
                 key={item.href}
                 href={item.href}
                 className={`
-                  flex items-center px-3 py-2.5 rounded-lg text-sm font-medium
+                  flex items-center px-3 py-2 rounded-lg text-sm font-medium
                   transition-colors duration-150
                   ${active 
                     ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
@@ -243,7 +227,7 @@ export default function DashboardLayout({
                   }
                 `}
               >
-                <Icon className="h-5 w-5 mr-3" />
+                <Icon className="h-[18px] w-[18px] mr-2.5" />
                 {item.label}
                 {active && <ChevronRight className="h-4 w-4 ml-auto" />}
               </Link>
@@ -252,15 +236,15 @@ export default function DashboardLayout({
         </nav>
 
         {/* User Section */}
-        <div className="border-t border-slate-800 dark:border-slate-700 p-4">
+        <div className="border-t border-slate-800 dark:border-slate-700 p-3">
           <Link 
             href="/dashboard/profile"
-            className="flex items-center hover:bg-slate-800 dark:hover:bg-slate-700 rounded-lg p-2 -m-2 transition-colors"
+            className="flex items-center hover:bg-slate-800 dark:hover:bg-slate-700 rounded-lg p-1.5 -m-1.5 transition-colors"
           >
-            <div className={`w-9 h-9 rounded-full ${theme === 'dark' ? 'bg-green-600' : 'bg-purple-600'} flex items-center justify-center text-white font-medium`}>
+            <div className={`w-8 h-8 rounded-full ${theme === 'dark' ? 'bg-green-600' : 'bg-purple-600'} flex items-center justify-center text-white text-sm font-medium`}>
               {(session.user?.name?.[0] || session.user?.email?.[0] || 'U').toUpperCase()}
             </div>
-            <div className="ml-3 flex-1 min-w-0">
+            <div className="ml-2.5 flex-1 min-w-0">
               <p className="text-sm font-medium text-white truncate">
                 {session.user?.name || 'User'}
               </p>
@@ -273,7 +257,7 @@ export default function DashboardLayout({
             variant="ghost"
             size="sm"
             onClick={() => signOut({ callbackUrl: '/auth/login' })}
-            className="w-full mt-3 text-slate-400 hover:text-white hover:bg-slate-800 justify-start"
+            className="w-full mt-2 text-slate-400 hover:text-white hover:bg-slate-800 justify-start h-8"
           >
             <LogOut className="h-4 w-4 mr-2" />
             Sign Out

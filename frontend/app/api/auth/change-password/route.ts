@@ -1,10 +1,11 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, NextRequest } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
-import { prisma } from '@/lib/prisma'
-import bcrypt from 'bcryptjs'
+import { getJWTToken, backendFetch } from '@/lib/jwt'
 
-export async function POST(request: Request) {
+const BACKEND_API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+
+export async function POST(request: NextRequest) {
   try {
     const session = await getServerSession(authOptions)
     
@@ -31,38 +32,38 @@ export async function POST(request: Request) {
       )
     }
 
-    // Get user from database
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
-    })
-
-    if (!user || !user.password) {
+    // Get JWT token
+    const token = await getJWTToken(request);
+    if (!token) {
       return NextResponse.json(
-        { message: 'User not found' },
-        { status: 404 }
-      )
+        { message: 'Failed to generate authentication token' },
+        { status: 401 }
+      );
     }
 
-    // Verify current password
-    const isCurrentPasswordValid = await bcrypt.compare(currentPassword, user.password)
-    
-    if (!isCurrentPasswordValid) {
+    // Call backend to change password - now uses JWT, no need to send email
+    const response = await backendFetch(
+      '/auth/change-password',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+        }),
+      },
+      token
+    );
+
+    if (!response.ok) {
+      const error = await response.json();
       return NextResponse.json(
-        { message: 'Current password is incorrect' },
-        { status: 400 }
-      )
+        { message: error.detail || 'Failed to change password' },
+        { status: response.status }
+      );
     }
 
-    // Hash new password
-    const hashedPassword = await bcrypt.hash(newPassword, 10)
-
-    // Update password
-    await prisma.user.update({
-      where: { email: session.user.email },
-      data: { password: hashedPassword },
-    })
-
-    return NextResponse.json({ message: 'Password changed successfully' })
+    const result = await response.json();
+    return NextResponse.json({ message: result.message || 'Password changed successfully' });
   } catch (error) {
     console.error('Error changing password:', error)
     return NextResponse.json(

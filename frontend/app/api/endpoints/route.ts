@@ -1,12 +1,12 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { prisma } from '@/lib/prisma';
+import { getJWTToken, backendFetch } from '@/lib/jwt';
 
 const BACKEND_API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
 // GET /api/endpoints - List all endpoints
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
 
@@ -20,25 +20,21 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const includeInactive = searchParams.get('include_inactive') === 'true';
 
-    // Get user to obtain user ID
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
-    });
-
-    if (!user) {
+    // Get JWT token
+    const token = await getJWTToken(request);
+    if (!token) {
       return NextResponse.json(
-        { error: 'User not found' },
-        { status: 404 }
+        { error: 'Failed to generate authentication token' },
+        { status: 401 }
       );
     }
 
-    const response = await fetch(
-      `${BACKEND_API_URL}/endpoints?user_id=${user.id}&user_role=${user.role}&include_inactive=${includeInactive}`,
+    const response = await backendFetch(
+      `/endpoints?include_inactive=${includeInactive}`,
       {
-        headers: {
-          'Content-Type': 'application/json',
-        },
-      }
+        method: 'GET',
+      },
+      token
     );
 
     if (!response.ok) {
@@ -61,7 +57,7 @@ export async function GET(request: Request) {
 }
 
 // POST /api/endpoints - Create new endpoint
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
 
@@ -72,27 +68,25 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+      const body = await request.json();
 
-    // Get user to obtain user ID
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
-    });
-
-    if (!user) {
+    // Get JWT token
+    const token = await getJWTToken(request);
+    if (!token) {
       return NextResponse.json(
-        { error: 'User not found' },
-        { status: 404 }
+        { error: 'Failed to generate authentication token' },
+        { status: 401 }
       );
     }
 
-    const response = await fetch(`${BACKEND_API_URL}/endpoints?user_id=${user.id}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
+    const response = await backendFetch(
+      '/endpoints',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
       },
-      body: JSON.stringify(body),
-    });
+      token
+    );
 
     if (!response.ok) {
       const error = await response.json();

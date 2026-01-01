@@ -1,7 +1,7 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { prisma } from '@/lib/prisma';
+import { getJWTToken, backendFetch } from '@/lib/jwt';
 
 const BACKEND_API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
@@ -10,7 +10,7 @@ interface RouteParams {
 }
 
 // GET /api/endpoints/[id] - Get endpoint by ID
-export async function GET(request: Request, { params }: RouteParams) {
+export async function GET(request: NextRequest, { params }: RouteParams) {
   try {
     const session = await getServerSession(authOptions);
 
@@ -23,29 +23,22 @@ export async function GET(request: Request, { params }: RouteParams) {
 
     const { id } = await params;
 
-    // Get user to obtain user ID and role
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
-    });
-
-    if (!user) {
+    // Get JWT token
+    const token = await getJWTToken(request);
+    if (!token) {
       return NextResponse.json(
-        { error: 'User not found' },
-        { status: 404 }
+        { error: 'Failed to generate authentication token' },
+        { status: 401 }
       );
     }
 
-    // Construct URL with user_id for non-SUPER_ADMIN
-    let url = `${BACKEND_API_URL}/endpoints/${id}`;
-    if (user.role !== 'SUPER_ADMIN') {
-      url += `?user_id=${user.id}`;
-    }
-
-    const response = await fetch(url, {
-      headers: {
-        'Content-Type': 'application/json',
+    const response = await backendFetch(
+      `/endpoints/${id}`,
+      {
+        method: 'GET',
       },
-    });
+      token
+    );
 
     if (!response.ok) {
       const error = await response.json();
@@ -67,7 +60,7 @@ export async function GET(request: Request, { params }: RouteParams) {
 }
 
 // PUT /api/endpoints/[id] - Update endpoint
-export async function PUT(request: Request, { params }: RouteParams) {
+export async function PUT(request: NextRequest, { params }: RouteParams) {
   try {
     const session = await getServerSession(authOptions);
 
@@ -81,31 +74,23 @@ export async function PUT(request: Request, { params }: RouteParams) {
     const { id } = await params;
     const body = await request.json();
 
-    // Get user to obtain user ID and role
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
-    });
-
-    if (!user) {
+    // Get JWT token
+    const token = await getJWTToken(request);
+    if (!token) {
       return NextResponse.json(
-        { error: 'User not found' },
-        { status: 404 }
+        { error: 'Failed to generate authentication token' },
+        { status: 401 }
       );
     }
 
-    // Construct URL with user_id for non-SUPER_ADMIN
-    let url = `${BACKEND_API_URL}/endpoints/${id}`;
-    if (user.role !== 'SUPER_ADMIN') {
-      url += `?user_id=${user.id}`;
-    }
-
-    const response = await fetch(url, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
+    const response = await backendFetch(
+      `/endpoints/${id}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(body),
       },
-      body: JSON.stringify(body),
-    });
+      token
+    );
 
     if (!response.ok) {
       const error = await response.json();
@@ -127,7 +112,7 @@ export async function PUT(request: Request, { params }: RouteParams) {
 }
 
 // DELETE /api/endpoints/[id] - Delete endpoint
-export async function DELETE(request: Request, { params }: RouteParams) {
+export async function DELETE(request: NextRequest, { params }: RouteParams) {
   try {
     const session = await getServerSession(authOptions);
 
@@ -140,30 +125,22 @@ export async function DELETE(request: Request, { params }: RouteParams) {
 
     const { id } = await params;
 
-    // Get user to obtain user ID and role
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
-    });
-
-    if (!user) {
+    // Get JWT token
+    const token = await getJWTToken(request);
+    if (!token) {
       return NextResponse.json(
-        { error: 'User not found' },
-        { status: 404 }
+        { error: 'Failed to generate authentication token' },
+        { status: 401 }
       );
     }
 
-    // Construct URL with user_id for non-SUPER_ADMIN
-    let url = `${BACKEND_API_URL}/endpoints/${id}`;
-    if (user.role !== 'SUPER_ADMIN') {
-      url += `?user_id=${user.id}`;
-    }
-
-    const response = await fetch(url, {
-      method: 'DELETE',
-      headers: {
-        'Content-Type': 'application/json',
+    const response = await backendFetch(
+      `/endpoints/${id}`,
+      {
+        method: 'DELETE',
       },
-    });
+      token
+    );
 
     if (!response.ok) {
       const error = await response.json();

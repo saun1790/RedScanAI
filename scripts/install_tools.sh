@@ -316,32 +316,66 @@ if ! command_exists "ffuf"; then
     fi
 fi
 
-# Subfinder (Go-based)
+# Subfinder (Go-based - download binary for production)
+install_go_binary() {
+    local name=$1
+    local repo=$2
+    local binary_name=$3
+    
+    echo -e "${YELLOW}[*] Installing $name from GitHub releases...${NC}"
+    
+    # Detect architecture
+    ARCH=$(uname -m)
+    case $ARCH in
+        x86_64) ARCH="amd64" ;;
+        aarch64|arm64) ARCH="arm64" ;;
+        *) echo -e "${RED}[✗] Unsupported architecture: $ARCH${NC}"; return 1 ;;
+    esac
+    
+    # Detect OS
+    OS_TYPE=$(uname -s | tr '[:upper:]' '[:lower:]')
+    
+    # Get latest version from GitHub API
+    LATEST=$(curl -sL "https://api.github.com/repos/$repo/releases/latest" | grep '"tag_name"' | sed -E 's/.*"v?([^"]+)".*/\1/' | head -1)
+    
+    if [ -z "$LATEST" ]; then
+        echo -e "${RED}[✗] Could not fetch latest version for $name${NC}"
+        return 1
+    fi
+    
+    echo -e "${CYAN}[*] Latest version: v$LATEST${NC}"
+    
+    # Download binary
+    DOWNLOAD_URL="https://github.com/$repo/releases/download/v${LATEST}/${binary_name}_${LATEST}_${OS_TYPE}_${ARCH}.zip"
+    
+    cd /tmp
+    curl -sLO "$DOWNLOAD_URL" 2>/dev/null
+    
+    if [ -f "${binary_name}_${LATEST}_${OS_TYPE}_${ARCH}.zip" ]; then
+        unzip -q -o "${binary_name}_${LATEST}_${OS_TYPE}_${ARCH}.zip" -d /tmp 2>/dev/null
+        if [ -f "/tmp/$binary_name" ]; then
+            sudo mv "/tmp/$binary_name" /usr/local/bin/
+            sudo chmod +x "/usr/local/bin/$binary_name"
+            rm -f "${binary_name}_${LATEST}_${OS_TYPE}_${ARCH}.zip" 2>/dev/null
+            echo -e "${GREEN}[✓] $name${NC} - installed to /usr/local/bin/$binary_name"
+            return 0
+        fi
+    fi
+    
+    echo -e "${RED}[✗] $name - binary download failed${NC}"
+    return 1
+}
+
 if ! command_exists "subfinder"; then
     echo -e "${YELLOW}[*] Installing subfinder...${NC}"
     if [ "$PKG_MGR" = "brew" ]; then
         brew install subfinder 2>&1 | grep -v "Warning:"
     else
-        # Try package manager first
+        # Try package manager first, then download binary
         if [ "$PKG_MGR" = "dnf" ]; then
-            sudo dnf install -y subfinder >/dev/null 2>&1 || {
-                # Try Go install if available
-                if command_exists "go"; then
-                    GO111MODULE=on go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest 2>/dev/null
-                    export PATH="$PATH:$HOME/go/bin"
-                else
-                    echo -e "${YELLOW}[!] Go not installed, skipping subfinder${NC}"
-                fi
-            }
+            sudo dnf install -y subfinder >/dev/null 2>&1 || install_go_binary "subfinder" "projectdiscovery/subfinder" "subfinder"
         else
-            sudo apt install -y subfinder >/dev/null 2>&1 || {
-                if command_exists "go"; then
-                    GO111MODULE=on go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest 2>/dev/null
-                    export PATH="$PATH:$HOME/go/bin"
-                else
-                    echo -e "${YELLOW}[!] Go not installed, skipping subfinder${NC}"
-                fi
-            }
+            sudo apt install -y subfinder >/dev/null 2>&1 || install_go_binary "subfinder" "projectdiscovery/subfinder" "subfinder"
         fi
     fi
     if command_exists "subfinder"; then
@@ -351,31 +385,17 @@ if ! command_exists "subfinder"; then
     fi
 fi
 
-# Httpx (Go-based)
+# Httpx (Go-based - download binary for production)
 if ! command_exists "httpx"; then
     echo -e "${YELLOW}[*] Installing httpx...${NC}"
     if [ "$PKG_MGR" = "brew" ]; then
         brew install httpx 2>&1 | grep -v "Warning:"
     else
-        # Try package manager first
+        # Try package manager first, then download binary
         if [ "$PKG_MGR" = "dnf" ]; then
-            sudo dnf install -y httpx >/dev/null 2>&1 || {
-                if command_exists "go"; then
-                    GO111MODULE=on go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest 2>/dev/null
-                    export PATH="$PATH:$HOME/go/bin"
-                else
-                    echo -e "${YELLOW}[!] Go not installed, skipping httpx${NC}"
-                fi
-            }
+            sudo dnf install -y httpx >/dev/null 2>&1 || install_go_binary "httpx" "projectdiscovery/httpx" "httpx"
         else
-            sudo apt install -y httpx >/dev/null 2>&1 || {
-                if command_exists "go"; then
-                    GO111MODULE=on go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest 2>/dev/null
-                    export PATH="$PATH:$HOME/go/bin"
-                else
-                    echo -e "${YELLOW}[!] Go not installed, skipping httpx${NC}"
-                fi
-            }
+            sudo apt install -y httpx >/dev/null 2>&1 || install_go_binary "httpx" "projectdiscovery/httpx" "httpx"
         fi
     fi
     if command_exists "httpx"; then
@@ -385,32 +405,23 @@ if ! command_exists "httpx"; then
     fi
 fi
 
-# Nuclei (Go-based)
+# Nuclei (Go-based - download binary for production)
 if ! command_exists "nuclei"; then
     echo -e "${YELLOW}[*] Installing nuclei...${NC}"
     if [ "$PKG_MGR" = "brew" ]; then
         brew install nuclei 2>&1 | grep -v "Warning:"
     else
-        # Try package manager first
+        # Try package manager first, then download binary
         if [ "$PKG_MGR" = "dnf" ]; then
-            sudo dnf install -y nuclei >/dev/null 2>&1 || {
-                if command_exists "go"; then
-                    GO111MODULE=on go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest 2>/dev/null
-                    export PATH="$PATH:$HOME/go/bin"
-                else
-                    echo -e "${YELLOW}[!] Go not installed, skipping nuclei${NC}"
-                fi
-            }
+            sudo dnf install -y nuclei >/dev/null 2>&1 || install_go_binary "nuclei" "projectdiscovery/nuclei" "nuclei"
         else
-            sudo apt install -y nuclei >/dev/null 2>&1 || {
-                if command_exists "go"; then
-                    GO111MODULE=on go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest 2>/dev/null
-                    export PATH="$PATH:$HOME/go/bin"
-                else
-                    echo -e "${YELLOW}[!] Go not installed, skipping nuclei${NC}"
-                fi
-            }
+            sudo apt install -y nuclei >/dev/null 2>&1 || install_go_binary "nuclei" "projectdiscovery/nuclei" "nuclei"
         fi
+    fi
+    # Update nuclei templates
+    if command_exists "nuclei"; then
+        echo -e "${YELLOW}[*] Updating nuclei templates...${NC}"
+        nuclei -update-templates >/dev/null 2>&1 && echo -e "${GREEN}[✓] Nuclei templates updated${NC}"
     fi
     if command_exists "nuclei"; then
         echo -e "${GREEN}[✓] nuclei${NC} - installed successfully"
@@ -567,9 +578,9 @@ if [ "$PKG_MGR" = "brew" ]; then
     echo -e "  • Add Homebrew to PATH: ${CYAN}export PATH=\"/opt/homebrew/bin:\$PATH\"${NC}"
     echo ""
 elif [ "$PKG_MGR" = "dnf" ]; then
-    echo -e "${YELLOW}${BOLD}Rocky Linux Notes:${NC}"
+    echo -e "${YELLOW}${BOLD}Rocky Linux/RHEL Notes:${NC}"
     echo -e "  • Some tools may require EPEL repository (already enabled)"
-    echo -e "  • Install Go for advanced tools: ${CYAN}sudo dnf install -y golang${NC}"
+    echo -e "  • Go-based tools are installed as precompiled binaries from GitHub"
     echo ""
 fi
 

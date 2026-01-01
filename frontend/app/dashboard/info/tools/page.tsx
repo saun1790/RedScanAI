@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { 
   Wrench, 
   CheckCircle2, 
@@ -14,13 +15,27 @@ import {
   Database,
   Globe,
   Terminal,
-  Zap
+  Zap,
+  RefreshCw,
+  ArrowUpCircle,
+  AlertTriangle,
+  Download
 } from 'lucide-react'
+import { toast } from 'sonner'
 
 interface ToolStatus {
   name: string
   installed: boolean
   version: string | null
+  github?: string
+}
+
+interface UpdateInfo {
+  latest_version: string
+  tag: string
+  url: string
+  published_at: string | null
+  error?: string
 }
 
 interface ToolInfo {
@@ -31,9 +46,11 @@ interface ToolInfo {
   purpose: string
   owaspCategories: string[]
   required: boolean
+  installCmd: string
 }
 
 // Tool metadata - only tools that OPT actually uses
+// Install commands optimized for Ubuntu/Debian and Rocky Linux/RHEL production servers
 const toolMetadata: Record<string, ToolInfo> = {
   'Nmap': {
     description: 'Network exploration and security auditing tool',
@@ -42,7 +59,8 @@ const toolMetadata: Record<string, ToolInfo> = {
     icon: <Globe className="h-5 w-5" />,
     purpose: 'Port scanning (top 1000 ports), service detection, OS fingerprinting',
     owaspCategories: ['A05:2021 - Security Misconfiguration'],
-    required: true
+    required: true,
+    installCmd: '# Ubuntu/Debian:\nsudo apt update && sudo apt install -y nmap\n\n# Rocky Linux/RHEL:\nsudo dnf install -y nmap'
   },
   'Nikto': {
     description: 'Web server vulnerability scanner',
@@ -51,7 +69,8 @@ const toolMetadata: Record<string, ToolInfo> = {
     icon: <Search className="h-5 w-5" />,
     purpose: 'Detect dangerous files, outdated software, server misconfigurations',
     owaspCategories: ['A05:2021 - Security Misconfiguration', 'A06:2021 - Vulnerable Components'],
-    required: true
+    required: true,
+    installCmd: '# Ubuntu/Debian:\nsudo apt update && sudo apt install -y nikto\n\n# Rocky Linux/RHEL:\nsudo dnf install -y epel-release && sudo dnf install -y nikto'
   },
   'Nuclei': {
     description: 'Fast and customizable vulnerability scanner',
@@ -60,7 +79,8 @@ const toolMetadata: Record<string, ToolInfo> = {
     icon: <Zap className="h-5 w-5" />,
     purpose: 'Template-based scanning for CVEs, misconfigurations, exposed panels',
     owaspCategories: ['A03:2021 - Injection', 'A05:2021 - Security Misconfiguration', 'A06:2021 - Vulnerable Components'],
-    required: true
+    required: true,
+    installCmd: '# Download binary (recommended for production):\nwget -qO /tmp/nuclei.zip https://github.com/projectdiscovery/nuclei/releases/latest/download/nuclei_$(uname -s)_$(uname -m).zip\nsudo unzip -o /tmp/nuclei.zip -d /usr/local/bin/ && sudo chmod +x /usr/local/bin/nuclei\nnuclei -update-templates'
   },
   'SQLMap': {
     description: 'Automatic SQL injection and database takeover tool',
@@ -69,7 +89,8 @@ const toolMetadata: Record<string, ToolInfo> = {
     icon: <Database className="h-5 w-5" />,
     purpose: 'Detect and exploit SQL injection vulnerabilities',
     owaspCategories: ['A03:2021 - Injection'],
-    required: true
+    required: true,
+    installCmd: '# Ubuntu/Debian:\nsudo apt update && sudo apt install -y sqlmap\n\n# Rocky Linux/RHEL (from source):\nsudo dnf install -y python3 git\ngit clone --depth 1 https://github.com/sqlmapproject/sqlmap.git /opt/sqlmap\nsudo ln -sf /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap'
   },
   'Subfinder': {
     description: 'Subdomain discovery tool',
@@ -78,7 +99,8 @@ const toolMetadata: Record<string, ToolInfo> = {
     icon: <Globe className="h-5 w-5" />,
     purpose: 'Passive subdomain enumeration using multiple sources',
     owaspCategories: ['A05:2021 - Security Misconfiguration'],
-    required: true
+    required: true,
+    installCmd: '# Download binary (recommended for production):\nwget -qO /tmp/subfinder.zip https://github.com/projectdiscovery/subfinder/releases/latest/download/subfinder_$(uname -s)_$(uname -m).zip\nsudo unzip -o /tmp/subfinder.zip -d /usr/local/bin/ && sudo chmod +x /usr/local/bin/subfinder'
   },
   'Gobuster': {
     description: 'Directory and file brute-forcing tool',
@@ -87,7 +109,8 @@ const toolMetadata: Record<string, ToolInfo> = {
     icon: <Terminal className="h-5 w-5" />,
     purpose: 'Discover hidden directories, files, and virtual hosts',
     owaspCategories: ['A01:2021 - Broken Access Control', 'A05:2021 - Security Misconfiguration'],
-    required: true
+    required: true,
+    installCmd: '# Ubuntu/Debian:\nsudo apt update && sudo apt install -y gobuster\n\n# Rocky Linux/RHEL (from releases):\nwget -qO /tmp/gobuster.gz https://github.com/OJ/gobuster/releases/latest/download/gobuster-linux-amd64.tar.gz\ntar -xzf /tmp/gobuster.gz -C /tmp && sudo mv /tmp/gobuster /usr/local/bin/ && sudo chmod +x /usr/local/bin/gobuster'
   },
   'Httpx': {
     description: 'Fast HTTP toolkit',
@@ -96,7 +119,8 @@ const toolMetadata: Record<string, ToolInfo> = {
     icon: <Globe className="h-5 w-5" />,
     purpose: 'HTTP probing, technology detection, and content discovery',
     owaspCategories: ['A05:2021 - Security Misconfiguration'],
-    required: true
+    required: true,
+    installCmd: '# Download binary (recommended for production):\nwget -qO /tmp/httpx.zip https://github.com/projectdiscovery/httpx/releases/latest/download/httpx_$(uname -s)_$(uname -m).zip\nsudo unzip -o /tmp/httpx.zip -d /usr/local/bin/ && sudo chmod +x /usr/local/bin/httpx'
   },
 }
 
@@ -109,49 +133,116 @@ const categoryColors: Record<string, string> = {
   'Directory Enumeration': 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300',
 }
 
+// Compare semantic versions
+function compareVersions(current: string, latest: string): 'outdated' | 'current' | 'unknown' {
+  if (!current || !latest) return 'unknown'
+  
+  // Clean versions
+  const cleanCurrent = current.replace(/[^0-9.]/g, '')
+  const cleanLatest = latest.replace(/[^0-9.]/g, '')
+  
+  const currentParts = cleanCurrent.split('.').map(Number)
+  const latestParts = cleanLatest.split('.').map(Number)
+  
+  for (let i = 0; i < Math.max(currentParts.length, latestParts.length); i++) {
+    const c = currentParts[i] || 0
+    const l = latestParts[i] || 0
+    if (l > c) return 'outdated'
+    if (c > l) return 'current'
+  }
+  
+  return 'current'
+}
+
 export default function ToolsPage() {
   const [toolStatuses, setToolStatuses] = useState<ToolStatus[]>([])
+  const [updates, setUpdates] = useState<Record<string, UpdateInfo>>({})
   const [loading, setLoading] = useState(true)
+  const [checkingUpdates, setCheckingUpdates] = useState(false)
 
   useEffect(() => {
-    const fetchToolVersions = async () => {
-      try {
-        const response = await fetch('http://localhost:8000/tools/versions')
-        if (response.ok) {
-          const data = await response.json()
-          setToolStatuses(data.tools || [])
-        }
-      } catch (error) {
-        console.error('Failed to fetch tool versions:', error)
-      } finally {
-        setLoading(false)
-      }
-    }
-
     fetchToolVersions()
   }, [])
 
-  // Separate installed and not installed tools
+  const fetchToolVersions = async () => {
+    try {
+      const response = await fetch('http://localhost:8000/tools/versions')
+      if (response.ok) {
+        const data = await response.json()
+        setToolStatuses(data.tools || [])
+      }
+    } catch (error) {
+      console.error('Failed to fetch tool versions:', error)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const checkForUpdates = async () => {
+    setCheckingUpdates(true)
+    try {
+      const response = await fetch('http://localhost:8000/tools/check-updates')
+      if (response.ok) {
+        const data = await response.json()
+        setUpdates(data.updates || {})
+        
+        // Count available updates
+        let updatesAvailable = 0
+        for (const tool of toolStatuses) {
+          if (tool.installed && tool.version && data.updates[tool.name]) {
+            const status = compareVersions(tool.version, data.updates[tool.name].latest_version)
+            if (status === 'outdated') updatesAvailable++
+          }
+        }
+        
+        if (updatesAvailable > 0) {
+          toast.warning(`${updatesAvailable} update${updatesAvailable > 1 ? 's' : ''} available`)
+        } else {
+          toast.success('All tools are up to date!')
+        }
+      }
+    } catch (error) {
+      console.error('Failed to check for updates:', error)
+      toast.error('Failed to check for updates')
+    } finally {
+      setCheckingUpdates(false)
+    }
+  }
+
   const installedTools = toolStatuses.filter(t => t.installed)
-  const notInstalledTools = toolStatuses.filter(t => !t.installed)
 
   return (
     <div className="space-y-8">
       {/* Header */}
-      <div>
-        <h1 className="text-3xl font-bold text-slate-900 dark:text-white flex items-center">
-          <Wrench className="h-8 w-8 mr-3 text-purple-600 dark:text-green-500" />
-          Security Tools
-        </h1>
-        <p className="text-slate-600 dark:text-slate-400 mt-2">
-          Security tools used by OpenPenTest for vulnerability scanning.
-        </p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold text-slate-900 dark:text-white flex items-center">
+            <Wrench className="h-8 w-8 mr-3 text-purple-600 dark:text-green-500" />
+            Security Tools
+          </h1>
+          <p className="text-slate-600 dark:text-slate-400 mt-2">
+            Security tools used by OpenPenTest for vulnerability scanning.
+          </p>
+        </div>
+        <Button
+          onClick={checkForUpdates}
+          disabled={checkingUpdates || loading}
+          variant="outline"
+          className="dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700"
+        >
+          {checkingUpdates ? (
+            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+          ) : (
+            <RefreshCw className="h-4 w-4 mr-2" />
+          )}
+          Check for Updates
+        </Button>
       </div>
 
       {/* Summary Card */}
       <Card className="dark:bg-slate-800 dark:border-slate-700">
         <CardContent className="pt-6">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-3 gap-4">
             <div className="text-center">
               <p className="text-3xl font-bold text-green-600">
                 {loading ? <Loader2 className="h-8 w-8 animate-spin mx-auto" /> : installedTools.length}
@@ -161,6 +252,16 @@ export default function ToolsPage() {
             <div className="text-center">
               <p className="text-3xl font-bold text-blue-600">8</p>
               <p className="text-sm text-slate-600 dark:text-slate-400">Built-in Scanners</p>
+            </div>
+            <div className="text-center">
+              <p className="text-3xl font-bold text-orange-600">
+                {Object.keys(updates).length > 0 ? 
+                  toolStatuses.filter(t => t.installed && t.version && updates[t.name] && 
+                    compareVersions(t.version, updates[t.name].latest_version) === 'outdated'
+                  ).length : '-'
+                }
+              </p>
+              <p className="text-sm text-slate-600 dark:text-slate-400">Updates Available</p>
             </div>
           </div>
         </CardContent>
@@ -173,7 +274,7 @@ export default function ToolsPage() {
             <CheckCircle2 className="h-5 w-5 mr-2 text-green-500" />
             External Tools
             <Badge className="ml-2 bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300">
-              {loading ? '...' : `${installedTools.length}/7 Installed`}
+              {loading ? '...' : `${installedTools.length}/${toolStatuses.length} Installed`}
             </Badge>
           </CardTitle>
         </CardHeader>
@@ -192,39 +293,78 @@ export default function ToolsPage() {
                 const meta = toolMetadata[tool.name]
                 if (!meta) return null
                 
+                const updateInfo = updates[tool.name]
+                const versionStatus = tool.installed && tool.version && updateInfo?.latest_version
+                  ? compareVersions(tool.version, updateInfo.latest_version)
+                  : 'unknown'
+                
                 return (
                   <div 
                     key={tool.name} 
-                    className={`flex items-start p-4 rounded-lg border ${tool.installed ? 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700' : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'}`}
+                    className={`flex items-start p-4 rounded-lg border ${
+                      tool.installed 
+                        ? versionStatus === 'outdated'
+                          ? 'bg-orange-50 dark:bg-orange-900/20 border-orange-300 dark:border-orange-700'
+                          : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700'
+                        : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'
+                    }`}
                   >
-                    <div className={`flex-shrink-0 w-10 h-10 rounded-lg flex items-center justify-center ${tool.installed ? 'bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400' : 'bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400'}`}>
+                    <div className={`flex-shrink-0 w-10 h-10 rounded-lg flex items-center justify-center ${
+                      tool.installed 
+                        ? versionStatus === 'outdated'
+                          ? 'bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400'
+                          : 'bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400'
+                        : 'bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400'
+                    }`}>
                       {meta.icon}
                     </div>
                     <div className="ml-4 flex-1">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center">
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <div className="flex items-center flex-wrap gap-2">
                           <h3 className="font-semibold text-slate-900 dark:text-white">{tool.name}</h3>
                           <a 
                             href={meta.website} 
                             target="_blank" 
                             rel="noopener noreferrer"
-                            className="ml-2 text-slate-400 hover:text-green-600 dark:hover:text-green-400"
+                            className="text-slate-400 hover:text-green-600 dark:hover:text-green-400"
                           >
                             <ExternalLink className="h-4 w-4" />
                           </a>
-                          <Badge className={`ml-2 ${categoryColors[meta.category] || 'bg-slate-100'}`}>
+                          <Badge className={categoryColors[meta.category] || 'bg-slate-100'}>
                             {meta.category}
                           </Badge>
+                          {!meta.required && (
+                            <Badge variant="outline" className="text-xs">Optional</Badge>
+                          )}
                         </div>
-                        {tool.installed ? (
-                          <span className="text-sm font-mono bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 px-2 py-0.5 rounded">
-                            v{tool.version || 'installed'}
-                          </span>
-                        ) : (
-                          <span className="text-sm font-mono bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 px-2 py-0.5 rounded flex items-center">
-                            <XCircle className="h-3 w-3 mr-1" /> Not Installed
-                          </span>
-                        )}
+                        <div className="flex items-center gap-2">
+                          {tool.installed ? (
+                            <>
+                              <span className={`text-sm font-mono px-2 py-0.5 rounded ${
+                                versionStatus === 'outdated'
+                                  ? 'bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-400'
+                                  : 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400'
+                              }`}>
+                                v{tool.version || 'installed'}
+                              </span>
+                              {versionStatus === 'outdated' && updateInfo && (
+                                <a
+                                  href={updateInfo.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="flex items-center text-xs bg-orange-500 hover:bg-orange-600 text-white px-2 py-1 rounded"
+                                >
+                                  <ArrowUpCircle className="h-3 w-3 mr-1" />
+                                  → v{updateInfo.latest_version}
+                                </a>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-sm font-mono bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 px-2 py-0.5 rounded flex items-center">
+                              <XCircle className="h-3 w-3 mr-1" /> Not Installed
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
                         {meta.description}
@@ -232,6 +372,44 @@ export default function ToolsPage() {
                       <p className="text-xs text-slate-500 dark:text-slate-500 mt-2">
                         <strong>Purpose:</strong> {meta.purpose}
                       </p>
+                      
+                      {/* Show install command if not installed */}
+                      {!tool.installed && (
+                        <div 
+                          className="mt-3 p-2 bg-slate-800 dark:bg-slate-950 rounded text-xs font-mono text-green-400 cursor-pointer"
+                          onClick={() => {
+                            navigator.clipboard.writeText(meta.installCmd.split('\n')[0])
+                            toast.success('Command copied to clipboard!')
+                          }}
+                          title="Click to copy"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span>$ {meta.installCmd.split('\n')[0]}</span>
+                            <Download className="h-3 w-3 text-slate-400" />
+                          </div>
+                        </div>
+                      )}
+                      
+                      {/* Show update info if outdated */}
+                      {versionStatus === 'outdated' && updateInfo && (
+                        <div className="mt-3 p-2 bg-orange-100 dark:bg-orange-900/30 rounded">
+                          <p className="text-xs text-orange-700 dark:text-orange-300 flex items-center">
+                            <AlertTriangle className="h-3 w-3 mr-1" />
+                            Update available! Current: v{tool.version} → Latest: v{updateInfo.latest_version}
+                          </p>
+                          <div 
+                            className="mt-2 p-2 bg-slate-800 dark:bg-slate-950 rounded text-xs font-mono text-green-400 cursor-pointer"
+                            onClick={() => {
+                              navigator.clipboard.writeText(meta.installCmd.split('\n')[0])
+                              toast.success('Command copied to clipboard!')
+                            }}
+                            title="Click to copy update command"
+                          >
+                            <span>$ {meta.installCmd.split('\n')[0]}</span>
+                          </div>
+                        </div>
+                      )}
+                      
                       <div className="flex flex-wrap gap-1 mt-2">
                         {meta.owaspCategories.map((owasp) => (
                           <Badge 

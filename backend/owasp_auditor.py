@@ -11,6 +11,7 @@ import subprocess
 import json
 import time
 import signal
+import re
 from datetime import datetime
 from urllib.parse import urlparse
 import shutil
@@ -1413,15 +1414,37 @@ class OWASPAuditor:
                             'emoji': '🔍'
                         })
 
-        # 2. Extract from SQLMap
+        # 2. Extract from SQLMap - Only CONFIRMED vulnerabilities
         sqlmap_file = os.path.join(self.output_dir, 'sqlmap_scan.txt')
         if os.path.exists(sqlmap_file):
             with open(sqlmap_file, 'r', errors='ignore') as f:
                 content = f.read()
-                if 'is vulnerable' in content.lower() or 'injectable' in content.lower():
-                    # Extract the vulnerable parameter
+                
+                # Skip if SQLMap found nothing - check for explicit failure messages
+                failure_indicators = [
+                    'not appear to be injectable',
+                    'does not seem to be injectable',
+                    'all tested parameters do not appear to be injectable',
+                    'might not be injectable',  # This is a WARNING, not confirmed
+                    'no parameter(s) found'
+                ]
+                if any(indicator in content.lower() for indicator in failure_indicators):
+                    # Check if there's a confirmed vulnerability despite warnings
+                    # SQLMap confirms with "Parameter: X (Type)" AND "Type: Y"
+                    has_confirmed = bool(
+                        re.search(r"Parameter:\s+\S+\s+\(", content) and 
+                        re.search(r"Type:\s+[a-zA-Z]", content)
+                    )
+                    if not has_confirmed:
+                        pass  # Skip - no confirmed SQLi
+                elif 'is vulnerable' in content.lower():
+                    # Extract the vulnerable parameter - must be an actual confirmation
                     for line in content.split('\n'):
-                        if 'parameter' in line.lower() and ('vulnerable' in line.lower() or 'injectable' in line.lower()):
+                        # Only match CONFIRMED vulnerabilities (not warnings)
+                        if ('parameter' in line.lower() and 
+                            'is vulnerable' in line.lower() and
+                            'might' not in line.lower() and 
+                            'not' not in line.lower()):
                             vulnerabilities.append({
                                 'type': 'SQL Injection',
                                 'severity': 'CRITICAL',

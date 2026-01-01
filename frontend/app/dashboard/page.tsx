@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { formatDateTime } from '@/lib/timezone'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -77,13 +78,6 @@ const STATUS_CONFIG = {
   },
 }
 
-const DISPLAY_TZ = process.env.NEXT_PUBLIC_DISPLAY_TIMEZONE || 'America/Bogota'
-
-const formatDateTime = (value?: string) => {
-  if (!value) return '—'
-  const date = new Date(value)
-  return `${date.toLocaleDateString(undefined, { timeZone: DISPLAY_TZ })} ${date.toLocaleTimeString(undefined, { timeZone: DISPLAY_TZ, hour: '2-digit', minute: '2-digit' })}`
-}
 
 export default function DashboardPage() {
   const [scans, setScans] = useState<Scan[]>([])
@@ -107,11 +101,8 @@ export default function DashboardPage() {
         const data = await response.json()
         setScans(data)
 
-        // Auto-sync running and queued scans with backend
-        const activeScans = data.filter((s: Scan) => s.status === 'RUNNING' || s.status === 'QUEUED')
-        for (const scan of activeScans) {
-          syncScan(scan.id)
-        }
+        // Note: Removed immediate syncScan to avoid timezone display issues
+        // The 30-second polling interval will keep data fresh
       }
     } catch (error) {
       console.error('Failed to fetch scans:', error)
@@ -566,15 +557,15 @@ export default function DashboardPage() {
             </div>
           ) : scans.length === 0 ? (
             <div className="text-center py-12">
-              <Activity className="h-12 w-12 text-slate-300 mx-auto mb-4" />
-              <h3 className="text-lg font-medium text-slate-900 mb-2">
+              <Activity className="h-12 w-12 text-slate-300 dark:text-slate-600 mx-auto mb-4" />
+              <h3 className="text-lg font-medium text-slate-900 dark:text-white mb-2">
                 No scans yet
               </h3>
-              <p className="text-slate-600 mb-4">
+              <p className="text-slate-600 dark:text-slate-400 mb-4">
                 Get started by launching your first security scan
               </p>
               <Link href="/dashboard/new-scan">
-                <Button className="bg-purple-600 hover:bg-purple-700">
+                <Button className="bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700">
                   <Plus className="h-4 w-4 mr-2" />
                   Create First Scan
                 </Button>

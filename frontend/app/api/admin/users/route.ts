@@ -1,10 +1,12 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, NextRequest } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { prisma } from '@/lib/prisma';
 import { UserRole } from '@/lib/roles';
+import { getJWTToken, backendFetch } from '@/lib/jwt';
 
-export async function GET(request: Request) {
+const BACKEND_API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+
+export async function GET(request: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
 
@@ -23,35 +25,30 @@ export async function GET(request: Request) {
       );
     }
 
-    // SUPER_ADMIN can see all users
-    // ADMIN can only see users in their organization
-    const whereClause = session.user.role === UserRole.SUPER_ADMIN
-      ? {} // All users
-      : { organization: session.user.organization }; // Only same organization
+    // Get JWT token
+    const token = await getJWTToken(request);
+    if (!token) {
+      return NextResponse.json(
+        { error: 'Failed to generate authentication token' },
+        { status: 401 }
+      );
+    }
 
-    const users = await prisma.user.findMany({
-      where: whereClause,
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        role: true,
-        organization: true,
-        isActive: true,
-        canUseAI: true,
-        maxScansPerDay: true,
-        createdAt: true,
-        _count: {
-          select: {
-            scans: true,
-          },
-        },
-      },
-      orderBy: {
-        createdAt: 'desc',
-      },
-    });
+    const response = await backendFetch(
+      '/users',
+      { method: 'GET' },
+      token
+    );
 
+    if (!response.ok) {
+      const error = await response.json();
+      return NextResponse.json(
+        { error: error.detail || 'Failed to fetch users' },
+        { status: response.status }
+      );
+    }
+
+    const users = await response.json();
     return NextResponse.json(users);
   } catch (error) {
     console.error('Get users error:', error);
@@ -62,7 +59,7 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
 
@@ -82,57 +79,35 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const { email, name, password, role, organization, canUseAI, maxScansPerDay } = body;
 
-    if (!email || !password) {
+    // Get JWT token
+    const token = await getJWTToken(request);
+    if (!token) {
       return NextResponse.json(
-        { error: 'Email and password are required' },
-        { status: 400 }
+        { error: 'Failed to generate authentication token' },
+        { status: 401 }
       );
     }
 
-    // Check if user already exists
-    const existingUser = await prisma.user.findUnique({
-      where: { email },
-    });
+    const response = await backendFetch(
+      '/users',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+      token
+    );
 
-    if (existingUser) {
+    if (!response.ok) {
+      const error = await response.json();
       return NextResponse.json(
-        { error: 'User with this email already exists' },
-        { status: 400 }
+        { error: error.detail || 'Failed to create user' },
+        { status: response.status }
       );
     }
 
-    // Hash password
-    const bcrypt = require('bcryptjs');
-    const hashedPassword = await bcrypt.hash(password, 10);
-
-    // Create user
-    const user = await prisma.user.create({
-      data: {
-        email,
-        name: name || null,
-        password: hashedPassword,
-        role: role || 'USER',
-        organization: organization || null,
-        isActive: true,
-        canUseAI: canUseAI !== undefined ? canUseAI : true,
-        maxScansPerDay: maxScansPerDay || 10,
-      },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        role: true,
-        organization: true,
-        isActive: true,
-        canUseAI: true,
-        maxScansPerDay: true,
-        createdAt: true,
-      },
-    });
-
-    return NextResponse.json(user, { status: 201 });
+    const user = await response.json();
+    return NextResponse.json(user);
   } catch (error) {
     console.error('Create user error:', error);
     return NextResponse.json(

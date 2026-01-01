@@ -101,6 +101,14 @@ pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
+**Key Dependencies:**
+- FastAPI 0.115.5 - Web framework
+- PyJWT 2.8.0 - JWT authentication
+- Celery 5.6.0 - Task queue
+- SQLAlchemy 2.0.36 - ORM
+- bcrypt 4.2.1 - Password hashing
+- cryptography 44.0.0 - API key encryption
+
 ---
 
 ## 6. Install Security Tools
@@ -165,9 +173,18 @@ cd frontend
 npm install
 ```
 
+**Key Dependencies:**
+- Next.js 14.2.35 - React framework
+- NextAuth.js 4.24.7 - Authentication
+- jsonwebtoken 9.0.3 - JWT signing
+- Prisma 5.22.0 - Database ORM
+- shadcn/ui - UI components
+
 ---
 
 ## 10. Start Services
+
+### Development Mode
 
 ```bash
 ./scripts/run_services.sh
@@ -178,14 +195,27 @@ Or manually:
 ```bash
 # Terminal 1 - Backend
 cd backend && source venv/bin/activate
-uvicorn api_server:app --host 0.0.0.0 --port 8000
+uvicorn api_server:app --host 0.0.0.0 --port 8000 --reload
 
 # Terminal 2 - Celery Worker
 cd backend && source venv/bin/activate
 celery -A celery_app worker --loglevel=info -B
 
-# Terminal 3 - Frontend
+# Terminal 3 - Frontend (Development)
 cd frontend && npm run dev
+```
+
+### Production Mode
+
+```bash
+# Backend (with 4 workers for production)
+cd backend && source venv/bin/activate
+uvicorn api_server:app --host 0.0.0.0 --port 8000 --workers 4
+
+# Frontend (build and start)
+cd frontend
+npm run build
+npm run start
 ```
 
 ---
@@ -225,6 +255,33 @@ Expected response:
 
 ---
 
+## Security Configuration
+
+### JWT Authentication
+
+The application uses JWT tokens for secure communication between frontend and backend:
+
+1. **NextAuth JWT** - User authentication with session tokens
+2. **Backend Validation** - FastAPI dependencies verify JWT signatures
+3. **Shared Secret** - `NEXTAUTH_SECRET` signs and validates all tokens
+
+**Generate secure keys:**
+
+```bash
+# NEXTAUTH_SECRET (used for JWT signing)
+openssl rand -hex 32
+
+# SECRET_KEY (backend API secret)
+openssl rand -hex 32
+
+# ENCRYPTION_KEY (Fernet key for AI API keys)
+python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+**Important:** Never share these keys or commit them to git.
+
+---
+
 ## Troubleshooting
 
 | Issue | Solution |
@@ -232,6 +289,9 @@ Expected response:
 | Scans stuck in "queued" | Celery worker not running. Check `ps aux \| grep celery` |
 | Database connection error | Verify MySQL is running and `.env` credentials are correct |
 | Redis connection error | Start Redis: `redis-server` or `brew services start redis` |
+| JWT authentication errors | Ensure `NEXTAUTH_SECRET` is identical in frontend and backend `.env` |
+| 401 Unauthorized on API calls | Check JWT token generation in browser DevTools → Network → Headers |
+| Build errors with TypeScript | Run `cd frontend && npm install` to update dependencies |
 
 ---
 
@@ -272,7 +332,7 @@ Create `/etc/nginx/sites-available/openpentest`:
 server {
     listen 80;
     listen [::]:80;
-    server_name opt.system.local;
+    server_name opt.cajamag.com.co;
     return 301 https://$server_name$request_uri;
 }
 
@@ -280,7 +340,7 @@ server {
 server {
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
-    server_name opt.system.local;
+    server_name opt.cajamag.com.co;
 
     # SSL Certificates
     ssl_certificate /etc/ssl/opt/fullchain.pem;
@@ -365,19 +425,68 @@ sudo systemctl restart nginx
 sudo systemctl enable nginx
 ```
 
-### 16. Update Environment for Production
+### 16. Set File Permissions
 
-Edit `.env`:
+Set correct ownership and permissions for production:
+
+```bash
+# Assume installation at /opt/openpentest
+cd /opt/openpentest
+
+# Set ownership (www-data for Ubuntu/Debian, nginx for RHEL/Rocky)
+sudo chown -R www-data:www-data .
+
+# Application code: read/execute for all (755 for dirs, 644 for files)
+sudo find . -type d -exec chmod 755 {} \;
+sudo find . -type f -exec chmod 644 {} \;
+
+# Scripts: make executable
+sudo chmod +x scripts/*.sh
+
+# Environment files: sensitive data (600 = owner read/write only)
+sudo chmod 600 .env
+sudo chmod 600 frontend/.env.local
+
+# Directories that need write access:
+sudo chmod 775 logs/
+sudo chmod 775 backend/logs/
+sudo chmod 775 backend/scans/
+sudo chmod 775 scans/
+
+# Python virtual environment: keep executable permissions
+sudo chmod +x backend/venv/bin/*
+
+# Node modules: executables
+sudo chmod +x frontend/node_modules/.bin/*
+```
+
+**User by OS:**
+- Ubuntu/Debian: `www-data`
+- RHEL/Rocky/AlmaLinux: `nginx`
+- Check with: `ps aux | grep nginx | grep -v grep`
+
+### 17. Update Environment for Production
+
+Edit `.env` (root) and `frontend/.env.local`:
 
 ```env
 # Update URLs for production domain
-NEXTAUTH_URL=https://opt.system.local
-NEXT_PUBLIC_API_URL=https://opt.system.local
-NEXT_PUBLIC_FRONTEND_URL=https://opt.system.local
-ALLOWED_ORIGINS=https://opt.system.local
+NEXTAUTH_URL=https://opt.cajamag.com.co
+NEXT_PUBLIC_API_URL=https://opt.cajamag.com.co
+NEXT_PUBLIC_FRONTEND_URL=https://opt.cajamag.com.co
+ALLOWED_ORIGINS=https://opt.cajamag.com.co
 ```
 
-### 17. Systemd Services (Optional)
+**IMPORTANT:** After changing environment variables, rebuild the frontend:
+
+```bash
+cd frontend
+npm run build
+```
+
+> **Why?** Next.js embeds `NEXT_PUBLIC_*` variables into the code during build time. The app will NOT see new values until you rebuild.
+
+### 18. Systemd Services (Optional)
 
 Create `/etc/systemd/system/openpentest-backend.service`:
 
@@ -391,7 +500,7 @@ Type=simple
 User=www-data
 WorkingDirectory=/opt/openpentest/backend
 Environment=PATH=/opt/openpentest/backend/venv/bin
-ExecStart=/opt/openpentest/backend/venv/bin/uvicorn api_server:app --host 127.0.0.1 --port 8000
+ExecStart=/opt/openpentest/backend/venv/bin/uvicorn api_server:app --host 127.0.0.1 --port 8000 --workers 4
 Restart=always
 RestartSec=5
 
@@ -419,23 +528,46 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
+Create `/etc/systemd/system/openpentest-frontend.service`:
+
+```ini
+[Unit]
+Description=OpenPenTest Frontend (Next.js)
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/opt/openpentest/frontend
+Environment=PATH=/usr/bin:/usr/local/bin
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/npm run start
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+**Note:** If using RHEL/Rocky Linux, change `User=www-data` to `User=nginx` in all service files.
+
 Enable services:
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable openpentest-backend openpentest-celery
-sudo systemctl start openpentest-backend openpentest-celery
+sudo systemctl enable openpentest-backend openpentest-celery openpentest-frontend
+sudo systemctl start openpentest-backend openpentest-celery openpentest-frontend
 ```
 
 ---
 
 ## Final Verification
 
-Access: **https://opt.system.local**
+Access: **https://opt.cajamag.com.co**
 
 ```bash
 # Check all services
-curl -k https://opt.system.local/health
+curl -k https://opt.cajamag.com.co/health
 
 # Expected response
 {

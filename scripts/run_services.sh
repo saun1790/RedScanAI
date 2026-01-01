@@ -7,8 +7,14 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
+# Detect environment mode
+MODE="${NODE_ENV:-development}"
+if [ "$1" = "--production" ] || [ "$1" = "-p" ]; then
+    MODE="production"
+fi
+
 echo -e "${BLUE}╔═══════════════════════════════════════════════════════════════╗${NC}"
-echo -e "${BLUE}║         Starting OpenPentest Services                        ║${NC}"
+echo -e "${BLUE}║         Starting OpenPentest Services (${MODE^^})$(printf '%*s' $((28-${#MODE})) '')║${NC}"
 echo -e "${BLUE}╚═══════════════════════════════════════════════════════════════╝${NC}"
 echo ""
 
@@ -38,20 +44,31 @@ if lsof -ti:8000 > /dev/null 2>&1; then
     sleep 2
 fi
 
-nohup "$BACKEND_DIR/venv/bin/python" -m uvicorn api_server:app \
-    --host 0.0.0.0 \
-    --port 8000 \
-    --reload \
-    --app-dir "$BACKEND_DIR" \
-    > "$BACKEND_DIR/logs/uvicorn.log" 2>&1 &
+if [ "$MODE" = "production" ]; then
+    echo -e "${BLUE}  Mode: Production (4 workers, no auto-reload)${NC}"
+    nohup "$BACKEND_DIR/venv/bin/python" -m uvicorn api_server:app \
+        --host 0.0.0.0 \
+        --port 8000 \
+        --workers 4 \
+        --app-dir "$BACKEND_DIR" \
+        > "$BACKEND_DIR/logs/uvicorn.log" 2>&1 &
+else
+    echo -e "${BLUE}  Mode: Development (auto-reload enabled)${NC}"
+    nohup "$BACKEND_DIR/venv/bin/python" -m uvicorn api_server:app \
+        --host 0.0.0.0 \
+        --port 8000 \
+        --reload \
+        --app-dir "$BACKEND_DIR" \
+        > "$BACKEND_DIR/logs/uvicorn.log" 2>&1 &
+fi
 
 BACKEND_PID=$!
 echo -e "${GREEN}✓ Backend API started (PID: $BACKEND_PID)${NC}"
 echo -e "  Logs: ${BACKEND_DIR}/logs/uvicorn.log"
 echo ""
 
-# Start Celery Worker
-echo -e "${YELLOW}[3/5] Starting Celery Worker...${NC}"
+# Start Celery Worker with integrated Beat scheduler
+echo -e "${YELLOW}[3/4] Starting Celery Worker with Beat scheduler...${NC}"
 # Kill any existing celery processes (including system-wide)
 pkill -9 -f "celery" 2>/dev/null
 sleep 3
@@ -60,28 +77,17 @@ cd "$BACKEND_DIR"
 nohup "$BACKEND_DIR/venv/bin/python" -m celery -A celery_app worker \
     --loglevel=info \
     --concurrency=2 \
+    -B \
     > "$BACKEND_DIR/logs/celery_worker.log" 2>&1 &
 
 CELERY_PID=$!
-echo -e "${GREEN}✓ Celery Worker started (PID: $CELERY_PID)${NC}"
+echo -e "${GREEN}✓ Celery Worker + Beat started (PID: $CELERY_PID)${NC}"
 echo -e "  Logs: ${BACKEND_DIR}/logs/celery_worker.log"
-echo ""
-
-# Start Celery Beat (scheduler for periodic tasks like zombie cleanup)
-echo -e "${YELLOW}[4/5] Starting Celery Beat (scheduler)...${NC}"
-cd "$BACKEND_DIR"
-nohup "$BACKEND_DIR/venv/bin/python" -m celery -A celery_app beat \
-    --loglevel=info \
-    > "$BACKEND_DIR/logs/celery_beat.log" 2>&1 &
-
-CELERY_BEAT_PID=$!
-echo -e "${GREEN}✓ Celery Beat started (PID: $CELERY_BEAT_PID)${NC}"
-echo -e "  Logs: ${BACKEND_DIR}/logs/celery_beat.log"
-echo -e "  ${BLUE}(Runs zombie cleanup every 30 min)${NC}"
+echo -e "  ${BLUE}(Integrated Beat dispatches queued scans every 30s)${NC}"
 echo ""
 
 # Start Frontend (Next.js)
-echo -e "${YELLOW}[5/5] Starting Frontend (port 3000)...${NC}"
+echo -e "${YELLOW}[4/4] Starting Frontend (port 3000)...${NC}"
 cd "$FRONTEND_DIR"
 if lsof -ti:3000 > /dev/null 2>&1; then
     echo -e "${YELLOW}⚠ Port 3000 is already in use. Killing existing process...${NC}"
@@ -89,7 +95,18 @@ if lsof -ti:3000 > /dev/null 2>&1; then
     sleep 2
 fi
 
-nohup npm run dev > "$BACKEND_DIR/logs/frontend.log" 2>&1 &
+if [ "$MODE" = "production" ]; then
+    echo -e "${BLUE}  Mode: Production (optimized build)${NC}"
+    # Check if .next exists, if not, build first
+    if [ ! -d "$FRONTEND_DIR/.next" ]; then
+        echo -e "${YELLOW}  Building frontend for production...${NC}"
+        npm run build
+    fi
+    nohup npm run start > "$BACKEND_DIR/logs/frontend.log" 2>&1 &
+else
+    echo -e "${BLUE}  Mode: Development (hot reload enabled)${NC}"
+    nohup npm run dev > "$BACKEND_DIR/logs/frontend.log" 2>&1 &
+fi
 FRONTEND_PID=$!
 echo -e "${GREEN}✓ Frontend started (PID: $FRONTEND_PID)${NC}"
 echo -e "  Logs: ${BACKEND_DIR}/logs/frontend.log"
@@ -104,17 +121,26 @@ echo ""
 echo -e "${BLUE}═══════════════════════════════════════════════════════════════${NC}"
 echo -e "${GREEN}✓ All services started successfully!${NC}"
 echo ""
+echo -e "${BLUE}Mode: ${YELLOW}$MODE${NC}"
 echo -e "${BLUE}Services:${NC}"
 echo -e "  🌐 Frontend:    ${GREEN}http://localhost:3000${NC}"
 echo -e "  🔌 Backend API: ${GREEN}http://localhost:8000${NC}"
 echo -e "  📚 API Docs:    ${GREEN}http://localhost:8000/docs${NC}"
-echo -e "  ⚙️  Celery:      Running in background (worker + beat scheduler)"
+echo -e "  ⚙️  Celery:      Running (worker with integrated Beat scheduler)"
 echo -e "  🔴 Redis:       Running"
 echo ""
 echo -e "${YELLOW}Process IDs:${NC}"
 echo -e "  Backend:  $BACKEND_PID"
-echo -e "  Celery:   $CELERY_PID"
+echo -e "  Celery:   $CELERY_PID (worker + beat integrated)"
 echo -e "  Frontend: $FRONTEND_PID"
+echo ""
+if [ "$MODE" = "production" ]; then
+    echo -e "${YELLOW}Production mode:${NC} No auto-reload, optimized performance"
+    echo -e "${BLUE}  Backend: 4 workers | Frontend: optimized build${NC}"
+else
+    echo -e "${YELLOW}Development mode:${NC} Auto-reload enabled"
+    echo -e "${BLUE}  To run in production: ./run_services.sh --production${NC}"
+fi
 echo ""
 echo -e "${BLUE}To stop all services, run:${NC}"
 echo -e "  ${YELLOW}./stop_services.sh${NC}"

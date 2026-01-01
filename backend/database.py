@@ -88,11 +88,7 @@ class User(Base):
     # Limits
     maxScansPerDay = Column(Integer, nullable=True, default=10)
     canUseAI = Column(Boolean, nullable=False, default=True)
-
-    # AI API Keys (encrypted, only visible to ADMIN/SUPER_ADMIN)
-    openaiApiKey = Column(String(500), nullable=True)
-    anthropicApiKey = Column(String(500), nullable=True)
-    googleApiKey = Column(String(500), nullable=True)
+    aiAnalysisEnabled = Column(Boolean, nullable=False, default=True)
 
     # Timestamps
     createdAt = Column(DateTime, nullable=False, default=datetime.utcnow)
