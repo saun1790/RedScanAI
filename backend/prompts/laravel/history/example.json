@@ -1,12 +1,12 @@
 {
   "cwe": null,
-  "vuln_type": "Web Security: Technology Disclosure",
-  "finding_summary": "X-Powered-By exposes: PHP/5.6.30",
+  "vuln_type": "Web Security: Server Version Disclosure",
+  "finding_summary": "Server header exposes: Apache/2.2.15 (CentOS)",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.95,
+    "confidence": 0.9,
     "explanation": "",
-    "poc": "To verify the presence of the 'X-Powered-By' header, use the following curl command: `curl -I http://encuestas.bauprespilotos.com/`. Check the response headers for 'X-Powered-By: PHP/5.6.30'."
+    "poc": "Perform a request to the target URL 'http://encuestas.bauprespilotos.com/' and inspect the HTTP response headers. Verify the presence of the 'Server' header showing 'Apache/2.2.15 (CentOS)'."
   },
-  "timestamp": "2026-01-01T05:20:17.453377+00:00"
+  "timestamp": "2026-01-01T17:55:31.319459+00:00"
 }

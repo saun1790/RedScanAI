@@ -426,14 +426,15 @@ class OWASPAuditor:
                 120
             )
 
-        # 1.2 Subdomain Discovery
-        if self.tools_available.get('subfinder'):
-            phase_results['subdomains'] = self.run_command(
-                ['subfinder', '-d', self.domain, '-silent'],
-                'subdomains.txt',
-                'Subdomain Discovery',
-                180
-            )
+        # 1.2 Subdomain Discovery - DISABLED (not used in current workflow)
+        # Uncomment if implementing wildcard domain scanning
+        # if self.tools_available.get('subfinder'):
+        #     phase_results['subdomains'] = self.run_command(
+        #         ['subfinder', '-d', self.domain, '-silent'],
+        #         'subdomains.txt',
+        #         'Subdomain Discovery',
+        #         180
+        #     )
 
         # 1.3 Technology Detection
         if self.tools_available.get('whatweb'):

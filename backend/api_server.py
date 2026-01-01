@@ -896,7 +896,7 @@ async def get_scan_progress(scan_id: str, db: Session = Depends(get_db)):
         },
         "critical_findings": [],
         "files_generated": [],
-        "subdomains_found": 0,
+
         "apis_discovered": [],
     }
     
@@ -998,15 +998,8 @@ async def get_scan_progress(scan_id: str, db: Session = Depends(get_db)):
         except:
             pass
     
-    # Read subdomains
-    subdomains_file = f"{scan_dir}/subdomains.txt"
-    if os.path.exists(subdomains_file):
-        try:
-            with open(subdomains_file, 'r') as f:
-                lines = [l.strip() for l in f.readlines() if l.strip()]
-                progress_info["subdomains_found"] = len(lines)
-        except:
-            pass
+    # Subdomains discovery disabled - not part of current workflow
+    # Enable when implementing wildcard domain scanning
     
     # Calculate total
     progress_info["findings_summary"]["total"] = sum([

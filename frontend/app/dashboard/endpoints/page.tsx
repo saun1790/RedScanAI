@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Switch } from '@/components/ui/switch'
 import {
   Dialog,
   DialogContent,
@@ -29,8 +30,22 @@ import {
   Search,
   ChevronLeft,
   ChevronRight,
+  Sparkles,
+  Database,
+  Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { AIProvider } from '@/types'
+import { fetchAIModels } from '@/lib/ai-models'
+
+const DATABASES = [
+  { id: 'mysql', name: 'MySQL' },
+  { id: 'postgresql', name: 'PostgreSQL' },
+  { id: 'mongodb', name: 'MongoDB' },
+  { id: 'mssql', name: 'Microsoft SQL Server' },
+  { id: 'oracle', name: 'Oracle' },
+  { id: 'sqlite', name: 'SQLite' },
+]
 
 interface Endpoint {
   id: string
@@ -53,6 +68,18 @@ export default function EndpointsPage() {
   const [editingEndpoint, setEditingEndpoint] = useState<Endpoint | null>(null)
   const [testingEndpoint, setTestingEndpoint] = useState<string | null>(null)
   
+  // Scan configuration dialog
+  const [scanDialogOpen, setScanDialogOpen] = useState(false)
+  const [selectedScanEndpoint, setSelectedScanEndpoint] = useState<Endpoint | null>(null)
+  const [aiProviders, setAiProviders] = useState<AIProvider[]>([])
+  const [scanConfig, setScanConfig] = useState({
+    useAI: false,
+    aiProvider: '',
+    aiModel: '',
+    database: '',
+    deepScan: false,
+  })
+  
   // Search and pagination state
   const [searchQuery, setSearchQuery] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
@@ -65,7 +92,17 @@ export default function EndpointsPage() {
 
   useEffect(() => {
     fetchEndpoints()
+    loadAIProviders()
   }, [])
+
+  const loadAIProviders = async () => {
+    try {
+      const providers = await fetchAIModels(true)
+      setAiProviders(providers)
+    } catch (err) {
+      console.error('Error loading AI providers:', err)
+    }
+  }
 
   // Filter and paginate endpoints
   const filteredEndpoints = useMemo(() => {
@@ -164,13 +201,34 @@ export default function EndpointsPage() {
   }
 
   const handleScanNow = async (endpoint: Endpoint) => {
+    setSelectedScanEndpoint(endpoint)
+    setScanConfig({
+      useAI: false,
+      aiProvider: '',
+      aiModel: '',
+      database: endpoint.database || '',
+      deepScan: false,
+    })
+    setScanDialogOpen(true)
+  }
+
+  const executeScan = async () => {
+    if (!selectedScanEndpoint) return
+    
     try {
       const res = await fetch('/api/scans', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          target: endpoint.url,
-          useAI: false,
+          target: selectedScanEndpoint.url,
+          useAI: scanConfig.useAI,
+          aiProvider: scanConfig.useAI ? scanConfig.aiProvider : undefined,
+          aiModel: scanConfig.useAI ? scanConfig.aiModel : undefined,
+          database: scanConfig.database || undefined,
+          deepScan: scanConfig.deepScan,
+          tags: selectedScanEndpoint.name,
+          targetType: selectedScanEndpoint.targetType || 'web',
+          technologies: selectedScanEndpoint.technologies || [],
         }),
       })
       
@@ -178,6 +236,7 @@ export default function EndpointsPage() {
       
       const scan = await res.json()
       toast.success('Scan started!')
+      setScanDialogOpen(false)
       window.location.href = `/dashboard/scans/${scan.id}`
     } catch (error) {
       toast.error('Error starting scan')
@@ -484,6 +543,127 @@ export default function EndpointsPage() {
           )}
         </>
       )}
+
+      {/* Scan Configuration Dialog */}
+      <Dialog open={scanDialogOpen} onOpenChange={setScanDialogOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Configure Scan</DialogTitle>
+            <DialogDescription>
+              Configure scan options for {selectedScanEndpoint?.name}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-6 py-4">
+            {/* AI Analysis */}
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="space-y-0.5">
+                  <Label className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-purple-600" />
+                    AI-Powered Analysis
+                  </Label>
+                  <p className="text-sm text-slate-500 dark:text-slate-400">
+                    Enhanced vulnerability detection and recommendations
+                  </p>
+                </div>
+                <Switch
+                  checked={scanConfig.useAI}
+                  onCheckedChange={(checked) => setScanConfig(prev => ({ ...prev, useAI: checked }))}
+                />
+              </div>
+
+              {scanConfig.useAI && (
+                <div className="grid grid-cols-2 gap-4 pl-6 border-l-2 border-purple-200 dark:border-purple-900">
+                  <div className="space-y-2">
+                    <Label>AI Provider</Label>
+                    <select
+                      value={scanConfig.aiProvider}
+                      onChange={(e) => setScanConfig(prev => ({ ...prev, aiProvider: e.target.value, aiModel: '' }))}
+                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-800"
+                    >
+                      <option value="">Select Provider</option>
+                      {aiProviders.map(provider => (
+                        <option key={provider.id} value={provider.id}>
+                          {provider.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>AI Model</Label>
+                    <select
+                      value={scanConfig.aiModel}
+                      onChange={(e) => setScanConfig(prev => ({ ...prev, aiModel: e.target.value }))}
+                      disabled={!scanConfig.aiProvider}
+                      className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-800 disabled:opacity-50"
+                    >
+                      <option value="">Select Model</option>
+                      {scanConfig.aiProvider && aiProviders.find(p => p.id === scanConfig.aiProvider)?.models.map(model => (
+                        <option key={model.id} value={model.id}>
+                          {model.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Database */}
+            <div className="space-y-2">
+              <Label className="flex items-center gap-2">
+                <Database className="h-4 w-4 text-blue-600" />
+                Database Type (Optional)
+              </Label>
+              <select
+                value={scanConfig.database}
+                onChange={(e) => setScanConfig(prev => ({ ...prev, database: e.target.value }))}
+                className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-800"
+              >
+                <option value="">Auto-detect</option>
+                {DATABASES.map(db => (
+                  <option key={db.id} value={db.id}>
+                    {db.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Deep Scan */}
+            <div className="flex items-center justify-between">
+              <div className="space-y-0.5">
+                <Label className="flex items-center gap-2">
+                  <Zap className="h-4 w-4 text-yellow-600" />
+                  Deep Scan Mode
+                </Label>
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  More comprehensive testing (takes longer)
+                </p>
+              </div>
+              <Switch
+                checked={scanConfig.deepScan}
+                onCheckedChange={(checked) => setScanConfig(prev => ({ ...prev, deepScan: checked }))}
+              />
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setScanDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button 
+              onClick={executeScan}
+              className="bg-purple-600 hover:bg-purple-700"
+              disabled={scanConfig.useAI && (!scanConfig.aiProvider || !scanConfig.aiModel)}
+            >
+              <Play className="h-4 w-4 mr-2" />
+              Start Scan
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

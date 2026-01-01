@@ -293,18 +293,47 @@ class EnhancedAIAnalyzer:
     Only runs when use_ai=True
     """
     
+    # Vulnerability types that don't need exploit generation (informative only)
+    SKIP_EXPLOIT_TYPES = {
+        'Missing Security Headers',
+        'Server Version Disclosure',
+        'Technology Disclosure',
+        'X-Powered-By',
+        'Insecure Connection',
+        'HTTP Not Redirected to HTTPS',
+        'Clickjacking Vulnerability',
+        'Cookie Without',
+        'Information Disclosure',
+    }
+    
     SYSTEM_PROMPT = """You are an elite offensive security researcher and red team specialist with 15+ years of experience.
-Your role is to analyze vulnerabilities and CREATE WORKING EXPLOITS that can be immediately executed.
+Your role is to analyze vulnerabilities and CREATE ACTIONABLE EXPLOITS for REAL security issues.
 
 CRITICAL REQUIREMENTS:
-1. You MUST generate a working exploit or PoC for EVERY vulnerability - no exceptions
-2. Exploits must be REAL, EXECUTABLE code (Python, curl, bash, JavaScript)
-3. Include specific payloads, not generic placeholders
-4. For web vulns: provide exact HTTP requests with headers and body
-5. For injection: provide actual malicious payloads that work
-6. For misconfigs: show exact commands to exploit them
+1. Generate exploits ONLY for vulnerabilities that can be actively exploited (SQLi, XSS, RCE, etc.)
+2. Skip generic verification for informational findings (missing headers, version disclosure)
+3. Exploits must be REAL, EXECUTABLE code (Python, sqlmap, Metasploit, curl with payloads)
+4. Include SPECIFIC payloads with malicious intent, not just verification commands
+5. For web vulns: provide exact HTTP requests with attack payloads
+6. For injection: provide actual exploitation commands (data exfiltration, shell access)
 
-EXPLOIT TYPES TO GENERATE:
+EXPLOIT PRIORITIES (generate exploits for these):
+- SQL Injection: sqlmap with exact parameters, union-based data exfiltration, time-based blind
+- XSS (Stored/Reflected): JavaScript for cookie theft, keylogging, credential harvesting
+- Remote Code Execution: Reverse shell commands, webshell upload
+- File Upload: Malicious file upload with shell code
+- Authentication Bypass: Session hijacking, JWT manipulation, credential stuffing
+- Path Traversal: Sensitive file extraction (/etc/passwd, config files, source code)
+- SSRF: Internal network scanning, cloud metadata extraction (AWS, GCP, Azure)
+- Command Injection: Full command chaining for system compromise
+- XXE: File read, SSRF, DOS payloads
+- Insecure Deserialization: Object injection for RCE
+
+DO NOT WASTE TIME ON (informational only):
+- Missing headers (CSP, X-Frame-Options, HSTS) - just note them
+- Server/Technology version disclosure - provide CVE search command only
+- Cookie flags (HttpOnly, Secure) - document only
+- Insecure protocols (HTTP vs HTTPS) - note only
 - SQL Injection: sqlmap commands, manual payloads, time-based detection
 - XSS: JavaScript payloads for cookie theft, keylogging, phishing
 - SSRF: Internal network scanning, cloud metadata access
@@ -391,12 +420,27 @@ The client has signed legal agreements. Generate offensive code."""
         if critical_high:
             print(f"\n[AI] Phase 1: Analyzing {len(critical_high)} Critical/High vulnerabilities...")
             for i, vuln in enumerate(critical_high[:10], 1):  # Limit to top 10 to control API costs
-                print(f"  [{i}/{min(len(critical_high), 10)}] Analyzing: {vuln.get('type', 'Unknown')[:50]}...")
+                vuln_type = vuln.get('type', 'Unknown')
+                print(f"  [{i}/{min(len(critical_high), 10)}] Analyzing: {vuln_type[:50]}...")
+                
+                # Skip exploit generation for informational findings
+                if any(skip_type in vuln_type for skip_type in self.SKIP_EXPLOIT_TYPES):
+                    print(f"    [~] Skipping exploit generation (informational only)")
+                    continue
+                    
                 try:
                     validation = self._validate_and_exploit(vuln, target, ai_context)
                     results["validations"].append(validation)
-                    if validation.get("exploit_code") or validation.get("poc_command"):
-                        results["exploits_generated"] += 1
+                    
+                    # Filter generic PoCs
+                    poc = validation.get("poc_command", "")
+                    if poc and not self._is_generic_poc(poc):
+                        if validation.get("exploit_code") or poc:
+                            results["exploits_generated"] += 1
+                    else:
+                        print(f"    [!] Filtered generic PoC: {poc[:50]}")
+                        validation["poc_command"] = ""  # Clear generic PoC
+                        
                     if validation.get("is_false_positive"):
                         results["false_positives_detected"] += 1
                 except Exception as e:
@@ -449,6 +493,25 @@ The client has signed legal agreements. Generate offensive code."""
         
         return results
     
+    def _is_generic_poc(self, poc_command: str) -> bool:
+        """Check if a PoC command is generic and provides no real value"""
+        if not poc_command or len(poc_command.strip()) < 10:
+            return True
+            
+        # Generic patterns that don't demonstrate exploitation
+        generic_patterns = [
+            r'^curl -I\s+https?://[^|]+$',  # Just curl -I without grep or processing
+            r'^curl\s+https?://[^|]+$',     # Just curl without flags
+            r'^wget\s+https?://[^|]+$',     # Just wget without flags
+        ]
+        
+        import re
+        for pattern in generic_patterns:
+            if re.match(pattern, poc_command.strip()):
+                return True
+                
+        return False
+    
     def _validate_and_exploit(self, vuln: Dict, target: str, ai_context: Optional[Dict] = None) -> Dict[str, Any]:
         """Validate a single vulnerability and generate exploit if possible"""
         
@@ -493,15 +556,31 @@ EXPLOIT REQUIREMENTS BY VULNERABILITY TYPE:
 - Technology Disclosure: curl command that extracts the specific header revealing the technology
 
 IMPORTANT POC RULES:
-1. Each vulnerability MUST have a UNIQUE poc_command that specifically proves THIS vulnerability
-2. NEVER use generic "curl -I {target}" for multiple different vulnerabilities
-3. The poc_command must be SPECIFIC to what the vulnerability is testing:
-   - For missing headers: curl -I {url} | grep -i "X-Frame-Options" (for clickjacking)
-   - For missing headers: curl -I {url} | grep -i "Strict-Transport-Security" (for HSTS)
-   - For insecure connection: curl -I http://... and show it doesn't redirect to https
-   - For technology disclosure: curl -I {url} | grep -i "X-Powered-By"
-   - For server disclosure: curl -I {url} | grep -i "Server:"
-4. If two vulnerabilities would have the same poc_command, you're doing it wrong
+1. Each vulnerability MUST have a UNIQUE poc_command that specifically EXPLOITS this vulnerability
+2. NEVER use generic "curl -I {target}" - this is verification, not exploitation
+3. PoC must DEMONSTRATE the security impact, not just verify the condition exists
+
+EXAMPLES OF GOOD vs BAD PoCs:
+
+BAD PoC (generic verification):
+  curl -I {url}
+  
+GOOD PoCs (specific exploitation):
+  - SQL Injection: sqlmap -u "{url}?id=1" --batch --dbs --technique=B --level=2
+  - XSS: curl "{url}?search=<script>alert(document.cookie)</script>" -v
+  - Path Traversal: curl "{url}/../../../etc/passwd" -v
+  - Admin Panel Exposed: hydra -L users.txt -P passwords.txt {url} http-post-form "/login:user=^USER^&pass=^PASS^:F=incorrect"
+  - .git Exposed: wget -r {url}/.git/ && git-dumper {url}/.git/ output/
+  - SSRF: curl "{url}/proxy?url=http://169.254.169.254/latest/meta-data/"
+  - Command Injection: curl "{url}/ping?host=127.0.0.1;whoami" -v
+  - Directory Traversal: gobuster dir -u {url} -w /usr/share/wordlists/dirb/common.txt -x php,html,txt
+  - Outdated Software (PHP 5.6): searchsploit "PHP 5.6" && curl https://www.cvedetails.com/version-list/74/128/1/PHP-PHP.html
+
+4. For informational findings (missing headers, version disclosure), provide reconnaissance commands:
+   - Missing CSP: curl -I {url} | grep -i "Content-Security-Policy" || echo "CSP missing - XSS possible"
+   - Server disclosure: curl -I {url} | grep "Server:" && searchsploit "Apache 2.2.15"
+   
+5. If you cannot create a meaningful exploit, mark is_false_positive: true or set confidence < 0.7
 
 RESPOND WITH VALID JSON ONLY (no markdown, no code blocks):
 {{
@@ -534,11 +613,52 @@ CRITICAL RULES:
                 cleaned = re.sub(r'\n?```$', '', cleaned)
             
             data = json.loads(cleaned)
+            
+            # Validate and fix response
+            vuln_type = data.get("vulnerability_type", "")
+            original_type = vuln.get('type', '')
+            original_desc = vuln.get('description', '')
+            
+            # Fix "unknown" types - use original vulnerability type or infer from description
+            if (not vuln_type or vuln_type.lower() == "unknown" or vuln_type.strip() == ""):
+                if original_type and original_type.lower() != "unknown":
+                    vuln_type = original_type
+                else:
+                    # Infer type from description for common patterns
+                    desc_lower = original_desc.lower()
+                    if "clickjacking" in desc_lower or "x-frame" in desc_lower:
+                        vuln_type = "Security Misconfiguration: Clickjacking"
+                    elif "content-security-policy" in desc_lower or "csp" in desc_lower:
+                        vuln_type = "Security Misconfiguration: Missing CSP"
+                    elif "xss" in desc_lower and "protection" in desc_lower:
+                        vuln_type = "Security Misconfiguration: Missing XSS Protection"
+                    elif "referrer" in desc_lower:
+                        vuln_type = "Security Misconfiguration: Missing Referrer Policy"
+                    elif "x-powered-by" in desc_lower or "technology" in desc_lower:
+                        vuln_type = "Information Disclosure: Technology"
+                    else:
+                        vuln_type = original_type or "Security Misconfiguration"
+                
+                data["vulnerability_type"] = vuln_type
+            
             data["original_vulnerability"] = {
                 "type": vuln.get('type'),
                 "severity": vuln.get('severity'),
                 "url": vuln.get('url', vuln.get('location'))
             }
+            
+            # Filter empty or generic exploits
+            poc = data.get("poc_command", "")
+            exploit = data.get("exploit_code", "")
+            
+            # Clear generic PoCs that provide no value
+            if poc and self._is_generic_poc(poc):
+                data["poc_command"] = ""
+                
+            # Clear empty exploits
+            if exploit and not exploit.strip():
+                data["exploit_code"] = ""
+            
             # Sanitize AI response to replace example.com with actual target
             data = sanitize_ai_response(data, target)
             return data
@@ -637,7 +757,7 @@ CRITICAL RULES:
             return []
     
     def _generate_summary(self, validations: List[Dict], target: str) -> Dict[str, Any]:
-        """Generate executive summary and attack scenarios"""
+        """Generate executive summary with cross-validation and intelligence"""
         
         confirmed = [v for v in validations if v.get("validated") and not v.get("is_false_positive")]
         
@@ -645,66 +765,161 @@ CRITICAL RULES:
             return {
                 "executive_summary": "No confirmed vulnerabilities after AI analysis.",
                 "attack_scenarios": [],
-                "remediation_priority": []
+                "remediation_priority": [],
+                "risk_score": 0,
+                "contradictions_detected": []
             }
         
+        # Analyze vulnerability landscape
+        severity_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
+        vuln_types = {}
+        has_exploits = 0
+        
+        for v in confirmed:
+            sev = v.get("severity_adjustment") or v.get("original_vulnerability", {}).get("severity", "MEDIUM")
+            sev = sev.upper()
+            severity_counts[sev] = severity_counts.get(sev, 0) + 1
+            
+            vtype = v.get("vulnerability_type", "Unknown")
+            vuln_types[vtype] = vuln_types.get(vtype, 0) + 1
+            
+            if v.get("exploit_code") or v.get("poc_command"):
+                has_exploits += 1
+        
+        # Calculate risk score (0-100)
+        risk_score = min(100, (
+            severity_counts["CRITICAL"] * 25 +
+            severity_counts["HIGH"] * 15 +
+            severity_counts["MEDIUM"] * 8 +
+            severity_counts["LOW"] * 3
+        ))
+        
+        # Cross-validation checks
+        contradictions = []
+        
+        # Check 1: Outdated software + no known CVEs?
+        has_outdated = any("outdated" in v.get("vulnerability_type", "").lower() for v in confirmed)
+        has_cve = any("cve" in str(v).lower() for v in confirmed)
+        if has_outdated and not has_cve:
+            contradictions.append("Outdated software detected but no CVEs found - may need deeper CVE analysis")
+        
+        # Check 2: Missing auth + no sensitive data exposure?
+        has_auth_issues = any("auth" in v.get("vulnerability_type", "").lower() or "login" in v.get("vulnerability_type", "").lower() for v in confirmed)
+        has_exposure = any("exposure" in v.get("vulnerability_type", "").lower() or "disclosure" in v.get("vulnerability_type", "").lower() for v in confirmed)
+        if has_auth_issues and not has_exposure:
+            contradictions.append("Authentication issues detected - verify if sensitive endpoints are exposed")
+        
+        # Check 3: SQL injection + outdated database?
+        has_sqli = any("sql" in v.get("vulnerability_type", "").lower() for v in confirmed)
+        has_old_db = any("mysql" in str(v).lower() or "postgresql" in str(v).lower() for v in confirmed)
+        if has_sqli and not has_old_db:
+            contradictions.append("SQL injection found - recommend checking database version for additional CVEs")
+        
         vuln_list = "\n".join([
-            f"- {v.get('vulnerability_type', 'Unknown')}: {v.get('validation_reasoning', 'N/A')[:100]}"
+            f"- [{v.get('severity_adjustment', 'MEDIUM')}] {v.get('vulnerability_type', 'Unknown')}: {v.get('validation_reasoning', 'N/A')[:120]}"
             for v in confirmed[:15]
         ])
         
         # Collect exploits for the summary
         exploits_summary = "\n".join([
-            f"- {v.get('vulnerability_type')}: {v.get('poc_command', 'N/A')[:80]}"
+            f"- {v.get('vulnerability_type')}: {v.get('poc_command', 'N/A')[:100]}"
             for v in confirmed if v.get('poc_command')
         ][:10])
         
-        prompt = f"""You are writing a penetration test report for {target}.
+        # Technology stack analysis
+        tech_mentions = []
+        for v in confirmed:
+            reasoning = v.get('validation_reasoning', '').lower()
+            if 'php' in reasoning:
+                tech_mentions.append('PHP')
+            if 'apache' in reasoning or 'nginx' in reasoning:
+                tech_mentions.append('Web Server')
+            if 'mysql' in reasoning or 'postgresql' in reasoning:
+                tech_mentions.append('Database')
+        tech_stack = ', '.join(set(tech_mentions)) if tech_mentions else 'Web Application'
+        
+        prompt = f"""You are writing an EXECUTIVE PENETRATION TEST REPORT for {target}.
 
-CONFIRMED VULNERABILITIES WITH EXPLOITS:
+TARGET ANALYSIS:
+- Technology Stack: {tech_stack}
+- Risk Score: {risk_score}/100 (Calculated: {severity_counts['CRITICAL']} Critical, {severity_counts['HIGH']} High, {severity_counts['MEDIUM']} Medium, {severity_counts['LOW']} Low)
+- Exploitable Vulnerabilities: {has_exploits} of {len(confirmed)} confirmed vulnerabilities have working exploits
+
+CONFIRMED VULNERABILITIES:
 {vuln_list}
 
-WORKING EXPLOITS FOUND:
-{exploits_summary if exploits_summary else 'See individual vulnerability details'}
+WORKING EXPLOITS/POCs AVAILABLE:
+{exploits_summary if exploits_summary else 'Individual validation details contain PoC commands'}
 
-Generate a comprehensive report with:
+CROSS-VALIDATION ALERTS:
+{chr(10).join(contradictions) if contradictions else 'No logical inconsistencies detected'}
 
-1. EXECUTIVE SUMMARY: Write for C-level executives. Include:
-   - Overall risk rating (CRITICAL/HIGH/MEDIUM/LOW)
-   - Number of exploitable vulnerabilities
-   - Potential business impact (data breach, financial loss, reputation)
-   - Compliance implications (GDPR, PCI-DSS, HIPAA if applicable)
+INTELLIGENCE REQUIREMENTS:
+You MUST analyze vulnerabilities in context and identify:
+1. Attack chains (combining multiple vulns)
+2. Business impact (beyond technical details)
+3. Realistic exploit scenarios (not theoretical)
+4. Quick wins vs long-term fixes
 
-2. ATTACK SCENARIOS: Describe realistic attack chains that combine multiple vulnerabilities:
-   - How an attacker would discover and exploit these
-   - Step-by-step attack progression
-   - What data/access could be compromised
+Generate a comprehensive C-LEVEL REPORT with:
 
-3. REMEDIATION PRIORITY: Order by risk, not just severity:
-   - Quick wins (easy fixes, high impact)
-   - Critical fixes (may require more effort)
-   - Include specific commands or config changes
+1. EXECUTIVE SUMMARY (3 paragraphs for non-technical executives):
+   - Overall risk rating based on score: {risk_score}/100
+   - Business impact in terms of: revenue loss, reputation damage, legal liability, competitive disadvantage
+   - Key statistics: {len(confirmed)} vulnerabilities, {has_exploits} immediately exploitable
+   - Compliance risks: GDPR (€20M fine), PCI-DSS (card data), HIPAA (health data), SOC2
+   - Recommended timeline: Immediate (24h), Short-term (1 week), Long-term (1 month)
 
-RESPOND WITH VALID JSON ONLY:
+2. ATTACK SCENARIOS (Realistic exploit chains combining multiple vulnerabilities):
+   - Describe HOW an attacker would discover these (Google dorking, port scans, etc.)
+   - Step-by-step progression from reconnaissance to data theft
+   - What SPECIFIC data could be stolen (customer PII, credit cards, source code, database backups)
+   - Real-world examples: "Similar to [Notable Breach], where attackers..."
+   - Likelihood: HIGH (public exploits exist) / MEDIUM (requires skills) / LOW (complex chain)
+
+3. REMEDIATION PRIORITY (Order by RISK = Severity × Likelihood × Ease of Exploit):
+   - Quick Wins: High impact, low effort, fix in 24-48 hours (config changes, patches)
+   - Critical Fixes: May require code changes, 1 week timeline
+   - Long-term: Architectural changes, 1 month
+   - Include EXACT commands or config file changes when possible
+
+4. CVSS v3.1 SCORING JUSTIFICATION:
+   - Calculate aggregate CVSS score based on: Attack Vector (Network/Adjacent/Local), Attack Complexity, Privileges Required, User Interaction
+   - Justify the score based on confirmed exploits
+
+RESPOND WITH VALID JSON ONLY (no markdown, no code blocks):
 {{
-    "executive_summary": "3 paragraphs: risk overview, business impact, recommended action",
+    "executive_summary": {{
+        "risk_overview": "2-3 sentences: Overall security posture, risk score interpretation, immediate threats",
+        "business_impact": "2-3 sentences: Revenue/reputation/legal risks, real-world breach examples, compliance violations",
+        "recommended_action": "2-3 sentences: Timeline-based roadmap (24h/1week/1month), resource requirements, success criteria"
+    }},
     "attack_scenarios": [
         {{
-            "name": "Attack chain name",
-            "description": "Step 1: Attacker does X. Step 2: Using that access, attacker Y. Step 3: Result is Z.",
-            "impact": "Specific business impact: customer data theft, ransomware, etc.",
-            "likelihood": "HIGH/MEDIUM/LOW"
+            "name": "Descriptive attack chain name",
+            "steps": "Step 1: Discovery (Google dork/port scan). Step 2: Initial access (exploit X). Step 3: Lateral movement (use Y). Step 4: Data exfiltration (steal Z)",
+            "impact": "Specific business consequence: 100K customer records stolen, $2M ransomware demand, source code leaked to competitors",
+            "likelihood": "HIGH|MEDIUM|LOW",
+            "real_world_example": "Reference to actual breach (Equifax, SolarWinds, etc.) with similar attack pattern"
         }}
     ],
     "remediation_priority": [
         {{
             "priority": 1,
-            "vulnerability": "Vulnerability name",
-            "action": "Exact command or config change to fix",
-            "effort": "LOW/MEDIUM/HIGH",
-            "timeframe": "Immediate/24h/48h/1 week"
+            "category": "Quick Win|Critical Fix|Long-term",
+            "vulnerability": "Specific vulnerability name",
+            "action": "Exact command, config file change, or code patch with line numbers",
+            "effort": "2 hours|1 day|3 days|1 week|1 month",
+            "cost_estimate": "Developer hours × hourly rate",
+            "business_justification": "Prevents [specific breach scenario], reduces risk by X%"
         }}
-    ]
+    ],
+    "cvss_score": {{
+        "overall_score": "8.5",
+        "severity_rating": "HIGH|CRITICAL",
+        "vector_string": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:L",
+        "justification": "Why this score based on confirmed exploits and access level"
+    }}
 }}"""
 
         response = self.provider.generate_with_retry(prompt, self.SYSTEM_PROMPT)
@@ -714,12 +929,26 @@ RESPOND WITH VALID JSON ONLY:
             if cleaned.startswith("```"):
                 cleaned = re.sub(r'^```(?:json)?\n?', '', cleaned)
                 cleaned = re.sub(r'\n?```$', '', cleaned)
-            return json.loads(cleaned)
-        except:
+            
+            result = json.loads(cleaned)
+            result["risk_score"] = risk_score
+            result["severity_breakdown"] = severity_counts
+            result["exploitable_count"] = has_exploits
+            result["total_confirmed"] = len(confirmed)
+            result["contradictions_detected"] = contradictions
+            return result
+        except Exception as e:
+            print(f"    [!] Summary parse error: {e}")
             return {
-                "executive_summary": "AI analysis completed. Review individual vulnerability validations for details.",
+                "executive_summary": {
+                    "risk_overview": f"Risk Score: {risk_score}/100 - {len(confirmed)} confirmed vulnerabilities",
+                    "business_impact": "AI analysis completed. Review individual findings.",
+                    "recommended_action": "Prioritize by severity and exploitability."
+                },
                 "attack_scenarios": [],
-                "remediation_priority": []
+                "remediation_priority": [],
+                "risk_score": risk_score,
+                "contradictions_detected": contradictions
             }
 
 
