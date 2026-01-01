@@ -75,7 +75,7 @@ class OWASPAuditor:
     ):
         self.target = target
         self.domain = urlparse(target).netloc or target
-        self.output_dir = output_dir or f"audit_{self.domain}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        self.output_dir = os.path.abspath(output_dir) if output_dir else f"audit_{self.domain}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         self.results = {}
         self.tools_available = {}
         self.vulnerabilities = []  # Store vulnerabilities as instance attribute
@@ -1886,6 +1886,44 @@ class OWASPAuditor:
                             })
             except Exception as e:
                 print(f"[!] Error extracting Nuclei vulnerabilities: {e}")
+
+        # 17. Extract from Nmap port scan
+        nmap_file = os.path.join(self.output_dir, 'nmap_scan.txt')
+        if os.path.exists(nmap_file):
+            try:
+                with open(nmap_file, 'r', errors='ignore') as f:
+                    content = f.read()
+                    lines = content.split('\n')
+                    
+                    for line in lines:
+                        # Parse lines like: "80/tcp   open  http     Cloudflare http proxy"
+                        if '/tcp' in line and 'open' in line:
+                            parts = line.split()
+                            if len(parts) >= 3:
+                                port_info = parts[0]  # e.g., "80/tcp"
+                                state = parts[1]      # e.g., "open"
+                                
+                                # Extract port number
+                                port = port_info.split('/')[0]
+                                
+                                # Get service and version info (everything after "open")
+                                service_info = ' '.join(parts[2:]) if len(parts) > 2 else 'unknown service'
+                                
+                                # Only add if port is actually open
+                                if state == 'open':
+                                    vulnerabilities.append({
+                                        'type': 'Information: Open Port',
+                                        'severity': 'INFO',
+                                        'description': f"Port {port}/tcp is open - {service_info}",
+                                        'source': 'Nmap',
+                                        'port': port,
+                                        'service': service_info,
+                                        'verification': f"nmap -p {port} -sV {self.target.replace('https://', '').replace('http://', '').split('/')[0]}",
+                                        'file': nmap_file,
+                                        'emoji': '🔓'
+                                    })
+            except Exception as e:
+                print(f"[!] Error extracting Nmap port scan results: {e}")
 
         return vulnerabilities
 

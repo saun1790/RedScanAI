@@ -57,7 +57,9 @@ API_DESCRIPTION = "REST API for comprehensive web security auditing with AI anal
 ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
 # Use absolute path based on the location of this file
 BACKEND_DIR = Path(__file__).parent.absolute()
-SCAN_RESULTS_DIR = Path(os.getenv("SCAN_RESULTS_DIR", str(BACKEND_DIR / "scans")))
+# Use storage/scans directory like Laravel structure
+STORAGE_DIR = BACKEND_DIR.parent / "storage"
+SCAN_RESULTS_DIR = Path(os.getenv("SCAN_RESULTS_DIR", str(STORAGE_DIR / "scans")))
 MAX_CONCURRENT_SCANS = int(os.getenv("MAX_CONCURRENT_SCANS", "3"))
 USER_MAX_ACTIVE_SCANS = int(os.getenv("USER_MAX_ACTIVE_SCANS", "5"))
 # Timezone configuration (e.g., America/Bogota, UTC)
@@ -879,7 +881,8 @@ async def get_scan_progress(scan_id: str, db: Session = Depends(get_db)):
     if not scan:
         raise HTTPException(status_code=404, detail="Scan not found")
     
-    scan_dir = f"scans/{scan_id}"
+    # Use output dir from scan or fallback to storage/scans
+    output_dir = Path(scan.outputDir) if scan.outputDir else SCAN_RESULTS_DIR / scan_id
     progress_info = {
         "scan_id": scan_id,
         "status": scan.status.value if hasattr(scan.status, 'value') else str(scan.status),
@@ -900,16 +903,16 @@ async def get_scan_progress(scan_id: str, db: Session = Depends(get_db)):
         "apis_discovered": [],
     }
     
-    if not os.path.exists(scan_dir):
+    if not output_dir.exists():
         return progress_info
     
     # List files generated
-    files = glob.glob(f"{scan_dir}/*.json") + glob.glob(f"{scan_dir}/*.txt")
-    progress_info["files_generated"] = [os.path.basename(f) for f in files]
+    files = list(output_dir.glob("*.json")) + list(output_dir.glob("*.txt"))
+    progress_info["files_generated"] = [f.name for f in files]
     
     # Read technology detection
-    tech_file = f"{scan_dir}/technology_detection.json"
-    if os.path.exists(tech_file):
+    tech_file = output_dir / "technology_detection.json"
+    if tech_file.exists():
         try:
             with open(tech_file, 'r') as f:
                 tech_data = json.load(f)
@@ -941,8 +944,8 @@ async def get_scan_progress(scan_id: str, db: Session = Depends(get_db)):
             pass
     
     # Read generic web scan
-    generic_file = f"{scan_dir}/generic_web_scan.json"
-    if os.path.exists(generic_file):
+    generic_file = output_dir / "generic_web_scan.json"
+    if generic_file.exists():
         try:
             with open(generic_file, 'r') as f:
                 data = json.load(f)
@@ -961,8 +964,8 @@ async def get_scan_progress(scan_id: str, db: Session = Depends(get_db)):
             pass
     
     # Read Laravel scan
-    laravel_file = f"{scan_dir}/laravel_scan.json"
-    if os.path.exists(laravel_file):
+    laravel_file = output_dir / "laravel_scan.json"
+    if laravel_file.exists():
         try:
             with open(laravel_file, 'r') as f:
                 data = json.load(f)
@@ -980,8 +983,8 @@ async def get_scan_progress(scan_id: str, db: Session = Depends(get_db)):
             pass
     
     # Read Node.js scan
-    nodejs_file = f"{scan_dir}/nodejs_scan.json"
-    if os.path.exists(nodejs_file):
+    nodejs_file = output_dir / "nodejs_scan.json"
+    if nodejs_file.exists():
         try:
             with open(nodejs_file, 'r') as f:
                 data = json.load(f)
@@ -1011,9 +1014,9 @@ async def get_scan_progress(scan_id: str, db: Session = Depends(get_db)):
     ])
     
     # Read active testing results
-    active_testing_file = f"{scan_dir}/active_testing.json"
+    active_testing_file = output_dir / "active_testing.json"
     active_testing_info = None
-    if os.path.exists(active_testing_file):
+    if active_testing_file.exists():
         try:
             with open(active_testing_file, 'r') as f:
                 data = json.load(f)

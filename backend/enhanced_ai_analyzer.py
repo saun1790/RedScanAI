@@ -430,16 +430,21 @@ The client has signed legal agreements. Generate offensive code."""
                     
                 try:
                     validation = self._validate_and_exploit(vuln, target, ai_context)
-                    results["validations"].append(validation)
                     
-                    # Filter generic PoCs
+                    # Filter generic PoCs BEFORE counting
                     poc = validation.get("poc_command", "")
-                    if poc and not self._is_generic_poc(poc):
-                        if validation.get("exploit_code") or poc:
-                            results["exploits_generated"] += 1
-                    else:
-                        print(f"    [!] Filtered generic PoC: {poc[:50]}")
+                    exploit = validation.get("exploit_code", "")
+                    
+                    if poc and self._is_generic_poc(poc):
+                        print(f"    [!] Filtered generic PoC: {poc[:70]}")
                         validation["poc_command"] = ""  # Clear generic PoC
+                        poc = ""
+                    
+                    # Count only meaningful exploits
+                    if (exploit and exploit.strip()) or (poc and poc.strip()):
+                        results["exploits_generated"] += 1
+                    
+                    results["validations"].append(validation)
                         
                     if validation.get("is_false_positive"):
                         results["false_positives_detected"] += 1
@@ -498,24 +503,46 @@ The client has signed legal agreements. Generate offensive code."""
         if not poc_command or len(poc_command.strip()) < 10:
             return True
             
-        # Generic patterns that don't demonstrate exploitation
-        generic_patterns = [
-            r'^curl -I\s+https?://[^|]+$',  # Just curl -I without grep or processing
-            r'^curl\s+https?://[^|]+$',     # Just curl without flags
-            r'^wget\s+https?://[^|]+$',     # Just wget without flags
+        import re
+        poc_clean = poc_command.strip()
+        
+        # Check for placeholder URLs
+        if re.search(r'(target-url\.com|example\.com|VICTIM|TARGET|\[URL\])', poc_clean, re.IGNORECASE):
+            return True  # Placeholder, not real PoC
+        
+        # Patterns that indicate USEFUL PoCs (allow these)
+        useful_indicators = [
+            r'\|\s*(grep|awk|sed|cut|jq|tee)',  # Has processing after pipe
+            r'-d\s+[\'"]',  # Has POST data
+            r'--data',  # Has POST data
+            r'-X\s+(POST|PUT|DELETE|PATCH)',  # Non-GET methods with explicit flag
+            r'(sqlmap|hydra|nikto|nmap|searchsploit|git-dumper|gobuster|wfuzz|ffuf)',  # Security tools
+            r'-H\s+[\'"].*Authorization',  # Has auth headers
+            r'\$\(',  # Shell command substitution
+            r'<<EOF',  # Heredoc (complex script)
         ]
         
-        import re
-        for pattern in generic_patterns:
-            if re.match(pattern, poc_command.strip()):
-                return True
-                
-        return False
-    
-    def _validate_and_exploit(self, vuln: Dict, target: str, ai_context: Optional[Dict] = None) -> Dict[str, Any]:
-        """Validate a single vulnerability and generate exploit if possible"""
+        for pattern in useful_indicators:
+            if re.search(pattern, poc_clean, re.IGNORECASE):
+                # But check if it's just a loop doing curl -I repeatedly
+                if re.search(r'for\s+.+;\s*do\s+curl\s+-I\s+https?://\S+;\s*done', poc_clean):
+                    return True  # Loop that only does curl -I is useless
+                return False  # NOT generic, this is useful
         
-        vuln_type = vuln.get('type', 'Unknown')
+        # Generic patterns that don't demonstrate exploitation
+        generic_patterns = [
+            r'^curl\s+-[IiX]*I[IiX]*\s+https?://\S+$',  # Just curl -I URL (no pipe)
+            r'^curl\s+https?://\S+$',                    # Just curl URL
+            r'^wget\s+https?://\S+$',                    # Just wget URL
+            r'^curl\s+-[IivsS]+\s+https?://\S+$',       # curl with only info flags
+            r'for\s+.+;\s*do\s+curl\s+-I\s+',          # Loop doing only curl -I
+        ]
+        
+        for pattern in generic_patterns:
+            if re.search(pattern, poc_clean):
+                return True  # Generic
+        
+        return False  # Default to keeping it if unsure
         vuln_url = vuln.get('url', vuln.get('location', target))
         context_block = ""
         if ai_context:
@@ -616,26 +643,38 @@ CRITICAL RULES:
             
             # Validate and fix response
             vuln_type = data.get("vulnerability_type", "")
-            original_type = vuln.get('type', '')
+            original_type = vuln.get('type')
             original_desc = vuln.get('description', '')
             
             # Fix "unknown" types - use original vulnerability type or infer from description
-            if (not vuln_type or vuln_type.lower() == "unknown" or vuln_type.strip() == ""):
-                if original_type and original_type.lower() != "unknown":
+            # Handle None, empty string, "unknown", or whitespace
+            if (not vuln_type or 
+                vuln_type.lower() in ["unknown", "none"] or 
+                vuln_type.strip() == "" or
+                vuln_type == "null"):
+                
+                # Try original type first
+                if original_type and original_type.lower() not in ["unknown", "none", ""]:
                     vuln_type = original_type
                 else:
                     # Infer type from description for common patterns
                     desc_lower = original_desc.lower()
-                    if "clickjacking" in desc_lower or "x-frame" in desc_lower:
-                        vuln_type = "Security Misconfiguration: Clickjacking"
-                    elif "content-security-policy" in desc_lower or "csp" in desc_lower:
-                        vuln_type = "Security Misconfiguration: Missing CSP"
-                    elif "xss" in desc_lower and "protection" in desc_lower:
-                        vuln_type = "Security Misconfiguration: Missing XSS Protection"
-                    elif "referrer" in desc_lower:
-                        vuln_type = "Security Misconfiguration: Missing Referrer Policy"
-                    elif "x-powered-by" in desc_lower or "technology" in desc_lower:
-                        vuln_type = "Information Disclosure: Technology"
+                    if "content-security-policy" in desc_lower or "csp" in desc_lower or "xss and injection" in desc_lower:
+                        vuln_type = "Security Misconfiguration: Missing CSP Header"
+                    elif "clickjacking" in desc_lower or "x-frame" in desc_lower:
+                        vuln_type = "Security Misconfiguration: Missing X-Frame-Options"
+                    elif "xss" in desc_lower and ("protection" in desc_lower or "browser" in desc_lower):
+                        vuln_type = "Security Misconfiguration: Missing XSS Protection Header"
+                    elif "hsts" in desc_lower or "forces https" in desc_lower or "strict-transport" in desc_lower:
+                        vuln_type = "Security Misconfiguration: Missing HSTS Header"
+                    elif "mime" in desc_lower and "sniff" in desc_lower:
+                        vuln_type = "Security Misconfiguration: Missing X-Content-Type-Options"
+                    elif "referrer" in desc_lower and "policy" in desc_lower:
+                        vuln_type = "Security Misconfiguration: Missing Referrer-Policy"
+                    elif "permissions-policy" in desc_lower or "feature-policy" in desc_lower:
+                        vuln_type = "Security Misconfiguration: Missing Permissions-Policy"
+                    elif "x-powered-by" in desc_lower or ("reveals" in desc_lower and "technology" in desc_lower):
+                        vuln_type = "Information Disclosure: X-Powered-By Header"
                     else:
                         vuln_type = original_type or "Security Misconfiguration"
                 
@@ -644,7 +683,9 @@ CRITICAL RULES:
             data["original_vulnerability"] = {
                 "type": vuln.get('type'),
                 "severity": vuln.get('severity'),
-                "url": vuln.get('url', vuln.get('location'))
+                "url": vuln.get('url', vuln.get('location')),
+                "source": vuln.get('source'),
+                "description": vuln.get('description')
             }
             
             # Filter empty or generic exploits
@@ -658,6 +699,14 @@ CRITICAL RULES:
             # Clear empty exploits
             if exploit and not exploit.strip():
                 data["exploit_code"] = ""
+            
+            # Normalize "N/A" responses to empty strings
+            if data.get("exploit_code") in ["N/A", "n/a", "NA", "None", "null"]:
+                data["exploit_code"] = ""
+            if data.get("poc_command") in ["N/A", "n/a", "NA", "None", "null"]:
+                data["poc_command"] = ""
+            if data.get("remediation_code") in ["N/A", "n/a", "NA", "None", "null"]:
+                data["remediation_code"] = ""
             
             # Sanitize AI response to replace example.com with actual target
             data = sanitize_ai_response(data, target)

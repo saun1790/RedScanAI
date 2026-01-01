@@ -1,0 +1,18 @@
+{
+  "by_cwe": {
+    "unknown": [
+      "example-1",
+      "example-2",
+      "Web Server Vulnerability",
+      "Web Security: Missing Security Headers",
+      "Web Security: Insecure Cookie Configuration",
+      "WAF/Firewall: WAF Detected",
+      "example-7",
+      "example-8",
+      "example-9",
+      "example-10",
+      "Information: Open Port"
+    ]
+  },
+  "total": 15
+}

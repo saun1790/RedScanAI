@@ -168,7 +168,7 @@ export default function AIStatusPage() {
             <p className="font-semibold">Administrator Configuration</p>
             <p className="text-sm mt-1">
               Global AI API keys are configured in the .env file on the server. 
-              To modify keys, edit <code className="bg-blue-100 dark:bg-blue-800 px-1 rounded">/backend/.env</code> and restart services.
+              To modify keys, edit <code className="bg-blue-100 dark:bg-blue-800 px-1 rounded">/.env</code> and restart services.
             </p>
           </div>
         </div>

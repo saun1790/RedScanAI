@@ -1,0 +1,12 @@
+{
+  "cwe": null,
+  "vuln_type": "Information: Open Port",
+  "finding_summary": "Port 80/tcp is open - http Cloudflare http proxy",
+  "analysis": {
+    "is_false_positive": false,
+    "confidence": 0.4,
+    "explanation": "",
+    "poc": "To verify the open port, use Nmap to scan the target and confirm the presence of an open port 80. Additionally, check the HTTP response headers for any sensitive information disclosure."
+  },
+  "timestamp": "2026-01-01T22:23:19.956157+00:00"
+}

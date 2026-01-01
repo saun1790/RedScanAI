@@ -6,7 +6,7 @@
     "is_false_positive": false,
     "confidence": 0.9,
     "explanation": "",
-    "poc": "Perform a request to the target URL 'http://encuestas.bauprespilotos.com/' and inspect the HTTP response headers. Verify the presence of the 'Server' header showing 'Apache/2.2.15 (CentOS)'."
+    "poc": "Send a request to the target URL (http://encuestas.bauprespilotos.com/) and check the response headers for the presence of the 'Server' header. It should reveal 'Apache/2.2.15 (CentOS)'."
   },
-  "timestamp": "2026-01-01T17:55:31.319459+00:00"
+  "timestamp": "2026-01-01T18:15:00.086848+00:00"
 }

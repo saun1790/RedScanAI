@@ -6,7 +6,7 @@ import { Providers } from './providers'
 const inter = Inter({ subsets: ['latin'] })
 
 export const metadata: Metadata = {
-  title: 'OPT - OpenPenTest',
+  title: 'OpenPenTest',
   description: 'Comprehensive security auditing platform with AI analysis',
 }
 

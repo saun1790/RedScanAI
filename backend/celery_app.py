@@ -918,8 +918,9 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
 
             abort_if_revoked("initializing")
 
-            # Create output directory
-            output_dir = Path('./scans') / scan_id
+            # Create output directory (use absolute path in storage/ like Laravel)
+            storage_path = Path(__file__).parent.parent / 'storage' / 'scans'
+            output_dir = storage_path / scan_id
             output_dir.mkdir(parents=True, exist_ok=True)
 
             update_scan(db, scan_id, {'outputDir': str(output_dir)})
@@ -1119,6 +1120,34 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
             if active_testing_results and not active_testing_results.get('error'):
                 active_vulns = active_testing_results.get('results', {}).get('vulnerabilities', [])
                 for av in active_vulns:
+                    # Infer type from description if not provided
+                    vuln_type = av.get('type', None)
+                    if not vuln_type:
+                        desc = av.get('description', '').lower()
+                        title = av.get('title', '').lower()
+                        
+                        # Map common patterns to specific types
+                        if 'xss' in desc or 'xss' in title or 'injection' in desc:
+                            vuln_type = 'Security Misconfiguration: Missing CSP Header'
+                        elif 'https' in desc or 'hsts' in desc or 'hsts' in title:
+                            vuln_type = 'Security Misconfiguration: Missing HSTS Header'
+                        elif 'mime' in desc or 'sniff' in desc or 'content-type-options' in title:
+                            vuln_type = 'Security Misconfiguration: Missing X-Content-Type-Options'
+                        elif 'clickjacking' in desc or 'frame' in desc or 'x-frame-options' in title:
+                            vuln_type = 'Security Misconfiguration: Missing X-Frame-Options'
+                        elif 'referrer' in desc or 'referrer-policy' in title:
+                            vuln_type = 'Security Misconfiguration: Missing Referrer-Policy'
+                        elif 'permissions' in desc or 'permissions-policy' in title:
+                            vuln_type = 'Security Misconfiguration: Missing Permissions-Policy'
+                        elif 'powered' in desc or 'x-powered-by' in title or 'reveals' in desc:
+                            vuln_type = 'Information Disclosure: X-Powered-By Header'
+                        elif 'version' in desc or 'version' in title:
+                            vuln_type = 'Information Disclosure: Server Version'
+                        elif 'auth' in title or 'auth' in desc:
+                            vuln_type = 'Authentication: Weak Credentials'
+                        else:
+                            vuln_type = av.get('category', 'Web Security: Active Test Finding')
+                    
                     raw_vulnerabilities.append({
                         'title': av.get('title', 'Active Test Finding'),
                         'severity': av.get('severity', 'medium').upper(),
@@ -1126,6 +1155,7 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
                         'evidence': json.dumps(av.get('evidence', {})),
                         'remediation': av.get('recommendation', ''),
                         'source': 'active_testing',
+                        'type': vuln_type,  # Now with proper type
                         'category': 'authentication' if 'auth' in av.get('test_name', '').lower() else 'configuration'
                     })
                 print(f"[SCAN {scan_id}] Added {len(active_vulns)} findings from active testing")
