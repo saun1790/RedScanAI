@@ -2,11 +2,22 @@
 
 import Link from 'next/link'
 import { useEffect, useState, useRef } from 'react'
+import { useSession } from 'next-auth/react'
+import { useRouter } from 'next/navigation'
 import { Shield, Lock, Terminal, Zap, Eye, Bug } from 'lucide-react'
 
 export default function Home() {
+  const { data: session, status } = useSession()
+  const router = useRouter()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [mousePosition, setMousePosition] = useState({ x: 0, y: 0 })
+
+  // Redirect to dashboard if already authenticated
+  useEffect(() => {
+    if (status === 'authenticated') {
+      router.push('/dashboard')
+    }
+  }, [status, router])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -91,6 +102,18 @@ export default function Home() {
       window.removeEventListener('resize', handleResize)
     }
   }, [])
+
+  // Show loading state while checking authentication
+  if (status === 'loading') {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-black">
+        <div className="text-center">
+          <div className="inline-block h-12 w-12 animate-spin rounded-full border-4 border-solid border-green-500 border-r-transparent"></div>
+          <p className="mt-4 text-green-500">Loading...</p>
+        </div>
+      </main>
+    )
+  }
 
   return (
     <main className="relative flex min-h-screen flex-col items-center justify-center p-6 md:p-24 overflow-hidden bg-black">

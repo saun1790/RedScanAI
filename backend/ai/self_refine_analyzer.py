@@ -150,6 +150,8 @@ class SelfRefineAnalyzer:
         critique_counts: List[int] = []
         tokens_used_total = 0
         improvements: List[float] = []
+        exploits_generated = 0
+        false_positives_detected = 0
 
         context_payload = ai_context or {}
 
@@ -171,6 +173,17 @@ class SelfRefineAnalyzer:
             critique_counts.append(len(result.critiques))
             tokens_used_total += result.tokens_used
             improvements.append(result.improvement_delta)
+            
+            # Count exploits and false positives
+            poc = result.validation.get("poc_command", "")
+            exploit = result.validation.get("exploit_code", "")
+            if (exploit and exploit.strip() and exploit.strip() not in ["N/A", "n/a", "NA", "None", "null"]) or \
+               (poc and poc.strip() and poc.strip() not in ["N/A", "n/a", "NA", "None", "null"]):
+                exploits_generated += 1
+            
+            if result.validation.get("is_false_positive"):
+                false_positives_detected += 1
+            
             if self.scan_token_budget and tokens_used_total >= self.scan_token_budget:
                 break
 
@@ -212,6 +225,8 @@ class SelfRefineAnalyzer:
             "total_analyzed": len(validations),
             "tokens_used": tokens_used_total,
             "token_budget": self.scan_token_budget,
+            "exploits_generated": exploits_generated,
+            "false_positives_detected": false_positives_detected,
             "findings_summary": {
                 "total_findings": len(limited),
                 "total_analyzed": len(validations),

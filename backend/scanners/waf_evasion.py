@@ -79,7 +79,7 @@ class WAFEvasion:
                 'Sucuri': ['sucuri', 'x-sucuri'],
                 'Imperva': ['incapsula', 'x-cdn', '_incap_'],
                 'ModSecurity': ['mod_security', 'NOYB'],
-                'F5 BIG-IP': ['BigIP', 'F5', 'TS'],
+                'F5 BIG-IP': ['BigIP', 'F5-TrafficShield', 'X-WA-Info', 'MRHSession'],  # More specific signatures
                 'Barracuda': ['barracuda', 'barra_counter'],
                 'Fortinet FortiWeb': ['fortigate', 'fortiweb'],
                 'Wordfence': ['wordfence', 'wfwaf'],

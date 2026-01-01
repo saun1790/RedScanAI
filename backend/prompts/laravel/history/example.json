@@ -1,12 +1,12 @@
 {
   "cwe": null,
   "vuln_type": "Web Security: Server Version Disclosure",
-  "finding_summary": "Server header exposes: Apache/2.2.15 (CentOS)",
+  "finding_summary": "Server header exposes: Apache/2.4.62 (Rocky Linux) OpenSSL/3.5.1",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.9,
+    "confidence": 0.8,
     "explanation": "",
-    "poc": "Send a request to the target URL (http://encuestas.bauprespilotos.com/) and check the response headers for the presence of the 'Server' header. It should reveal 'Apache/2.2.15 (CentOS)'."
+    "poc": "Use a tool like curl to send a request to the server and observe the Server header in the response. For example: `curl -I https://sijec.cajamag.com.co`."
   },
-  "timestamp": "2026-01-01T18:15:00.086848+00:00"
+  "timestamp": "2026-01-01T22:59:51.509840+00:00"
 }

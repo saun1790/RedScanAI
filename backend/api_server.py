@@ -1089,16 +1089,18 @@ async def get_scan_status(
             output_dir = Path(scan.outputDir) if scan.outputDir else Path("scans") / scan_id
             if output_dir.exists():
                 all_vulns = []
-                for json_file in output_dir.glob("*.json"):
-                    if json_file.name == "ai_vulnerability_analysis.json":
-                        continue
+                # Only read the final_vulnerabilities.json file to avoid counting duplicates
+                final_vulns_file = output_dir / "final_vulnerabilities.json"
+                if final_vulns_file.exists():
                     try:
-                        with open(json_file, 'r') as f:
+                        with open(final_vulns_file, 'r') as f:
                             data = json.load(f)
                             if "vulnerabilities" in data:
-                                all_vulns.extend(data["vulnerabilities"])
+                                all_vulns = data["vulnerabilities"]
+                            elif isinstance(data, list):
+                                all_vulns = data
                     except:
-                        continue
+                        pass
 
                 # Enhance, group, and count
                 if all_vulns:
