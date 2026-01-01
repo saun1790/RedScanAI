@@ -281,25 +281,38 @@ async def root():
 @app.get("/health")
 async def health_check(db: Session = Depends(get_db)):
     """Health check endpoint"""
-    # Get total scans from database
-    total_scans = db.query(DBScan).count()
+    # Check database connection explicitly
+    database_connected = False
+    total_scans = 0
+    active_scans_count = 0
+    
+    try:
+        total_scans = db.query(DBScan).count()
+        active_scans_count = db.query(DBScan).filter(
+            DBScan.status.in_(['RUNNING', 'QUEUED'])
+        ).count()
+        database_connected = True
+    except Exception:
+        pass
 
-    # Get active scans (RUNNING or QUEUED) from database
-    active_scans_count = db.query(DBScan).filter(
-        DBScan.status.in_(['RUNNING', 'QUEUED'])
-    ).count()
-
-    # Get Celery stats
-    celery_stats = celery_app.control.inspect().stats()
-    active_workers = len(celery_stats) if celery_stats else 0
+    # Check Redis connection via Celery
+    redis_connected = False
+    active_workers = 0
+    try:
+        celery_stats = celery_app.control.inspect().stats()
+        active_workers = len(celery_stats) if celery_stats else 0
+        redis_connected = True  # If inspect() works, Redis is connected
+    except Exception:
+        pass
 
     return {
-        "status": "healthy",
+        "status": "healthy" if database_connected and redis_connected else "degraded",
         "timestamp": datetime.now().isoformat(),
+        "database_connected": database_connected,
+        "redis_connected": redis_connected,
         "active_scans": active_scans_count,
         "total_scans": total_scans,
-        "celery_workers": active_workers,
-        "redis_connected": True  # If we get here, Redis is working
+        "celery_workers": active_workers
     }
 
 

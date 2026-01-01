@@ -12,7 +12,7 @@ from typing import Dict, List, Optional, Tuple
 
 from ai.cost_control import TokenBudgetManager
 from ai.prompt_manager import PromptManager, FewShotExample, ensure_prompts_dir
-from enhanced_ai_analyzer import OpenAIProvider, AnthropicProvider, GeminiProvider
+from enhanced_ai_analyzer import OpenAIProvider, AnthropicProvider, GeminiProvider, sanitize_ai_response
 
 
 logger = logging.getLogger(__name__)
@@ -202,13 +202,8 @@ class SelfRefineAnalyzer:
         findings_improved = sum(1 for imp in improvement_non_null if imp > 0)
         findings_no_improvement = sum(1 for imp in improvement_non_null if imp <= 0)
 
+        # DISABLED: Additional findings were generating false positives for non-existent endpoints
         additional: List[Dict] = []
-        try:
-            additional = self._suggest_additional_findings(context_payload, target)
-            if additional:
-                validations.extend(additional)
-        except Exception:
-            logger.debug("Failed to suggest additional findings", exc_info=True)
 
         return {
             "target": target,
@@ -255,7 +250,8 @@ class SelfRefineAnalyzer:
             return AnalysisResult(validation=validation, raw_generation="", critiques=[], iterations=0, tokens_used=0)
 
         raw_generation = self._call_llm(generation_prompt, system_prompt="You are a meticulous security validator.")
-        current = self._parse_validation(raw_generation, finding)
+        target = scan_context.get("target") or scan_context.get("url") or finding.get("url") or ""
+        current = self._parse_validation(raw_generation, finding, target)
         best = current
         start_conf = float(current.get("confidence", 0) or 0)
         critiques: List[Critique] = []
@@ -278,14 +274,14 @@ class SelfRefineAnalyzer:
             if remaining_tokens is not None and (tokens_used + refine_tokens) > remaining_tokens:
                 break
             refined_raw = self._call_llm(refine_prompt, system_prompt="Refine the previous assessment with the critique provided.")
-            refined = self._parse_validation(refined_raw, finding)
+            refined = self._parse_validation(refined_raw, finding, target)
             tokens_used += refine_tokens
             if refined:
                 current = refined
                 if float(refined.get("confidence", 0)) > float(best.get("confidence", 0)):
                     best = refined
 
-        validation = self._to_validation_payload(finding, best)
+        validation = self._to_validation_payload(finding, best, target)
         if not validation.get("is_false_positive"):
             try:
                 self.prompt_manager.save_to_history(finding, validation, sanitized=True)
@@ -442,7 +438,12 @@ class SelfRefineAnalyzer:
         )
 
     def _suggest_additional_findings(self, context_payload: Dict, target: str, limit: int = 5) -> List[Dict]:
-        """Ask the LLM for extra vulnerabilities based on tech stack and earlier phases."""
+        """Ask the LLM for extra vulnerabilities based on tech stack and earlier phases.
+        
+        IMPORTANT: These are HYPOTHETICAL suggestions that need manual verification.
+        They are marked as unvalidated with low confidence since the endpoints
+        may not even exist.
+        """
 
         tech_stack = context_payload.get("tech_stack") or self.tech_stack
         context_block = json.dumps(
@@ -459,6 +460,8 @@ class SelfRefineAnalyzer:
             f"Act as a senior offensive security tester performing a second-pass review. "
             f"Given the context, propose up to {limit} additional vulnerabilities that were not in the initial list. "
             "Focus on stack-specific risks and provide a reproducible PoC. "
+            "IMPORTANT: Only suggest vulnerabilities for endpoints that are LIKELY to exist based on the detected technologies and previous findings. "
+            "Do NOT invent random endpoints like /file, /search, /user/update unless there's evidence they exist. "
             "Respond in JSON with a 'findings' array of objects: "
             "{vulnerability_type, validated (bool), is_false_positive (bool), confidence (0-1), validation_reasoning, "
             "poc_command, exploit_code, remediation_code, severity_adjustment, url}."
@@ -477,25 +480,31 @@ class SelfRefineAnalyzer:
 
         findings: List[Dict] = []
         for item in data.get("findings", [])[:limit]:
-            findings.append(
-                {
-                    "vulnerability_type": item.get("vulnerability_type", "AI-suggested finding"),
-                    "validated": bool(item.get("validated", True)),
-                    "is_false_positive": bool(item.get("is_false_positive", False)),
-                    "confidence": float(item.get("confidence", 0.55) or 0),
-                    "validation_reasoning": item.get("validation_reasoning", "Suggested by AI second-pass"),
-                    "poc_command": item.get("poc_command"),
-                    "exploit_code": item.get("exploit_code"),
-                    "remediation_code": item.get("remediation_code"),
-                    "severity_adjustment": item.get("severity_adjustment", "MEDIUM"),
-                    "ai_notes": "AI suggested new finding based on context",
-                    "original_vulnerability": {
-                        "type": item.get("vulnerability_type"),
-                        "severity": item.get("severity_adjustment", "MEDIUM"),
-                        "url": item.get("url", target),
-                    },
-                }
-            )
+            finding = {
+                "vulnerability_type": item.get("vulnerability_type", "AI-suggested finding"),
+                # Mark as NOT validated - these are hypothetical suggestions
+                "validated": False,
+                "is_false_positive": False,
+                # Cap confidence at 0.4 since these are unverified suggestions
+                "confidence": min(float(item.get("confidence", 0.3) or 0), 0.4),
+                "validation_reasoning": item.get("validation_reasoning", "Suggested by AI second-pass"),
+                "poc_command": item.get("poc_command"),
+                "exploit_code": item.get("exploit_code"),
+                "remediation_code": item.get("remediation_code"),
+                "severity_adjustment": item.get("severity_adjustment", "MEDIUM"),
+                # Clearly mark these as hypothetical
+                "ai_notes": "⚠️ HYPOTHETICAL: AI-suggested finding based on tech stack. Endpoint existence NOT verified. Manual testing required.",
+                "hypothetical": True,
+                "requires_manual_verification": True,
+                "original_vulnerability": {
+                    "type": item.get("vulnerability_type"),
+                    "severity": item.get("severity_adjustment", "MEDIUM"),
+                    "url": item.get("url", target),
+                },
+            }
+            # Sanitize to replace example.com with actual target
+            finding = sanitize_ai_response(finding, target)
+            findings.append(finding)
 
         return findings
 
@@ -523,13 +532,17 @@ class SelfRefineAnalyzer:
     def _call_llm(self, prompt: str, system_prompt: Optional[str] = None) -> str:
         return self.llm.generate_with_retry(prompt, system_prompt=system_prompt)
 
-    def _parse_validation(self, raw: str, finding: Dict) -> Dict:
+    def _parse_validation(self, raw: str, finding: Dict, target: str = "") -> Dict:
         cleaned = raw.strip()
         if cleaned.startswith("```"):
             cleaned = cleaned.strip("`\n")
             cleaned = cleaned.replace("json", "", 1).strip()
         try:
-            return json.loads(cleaned)
+            data = json.loads(cleaned)
+            # Sanitize to replace example.com with actual target
+            if target:
+                data = sanitize_ai_response(data, target)
+            return data
         except Exception:
             # Fallback minimal structure
             return {
@@ -557,11 +570,11 @@ class SelfRefineAnalyzer:
         except Exception:
             return Critique(needs_refinement=False, confidence=0.0, notes=cleaned[:500])
 
-    def _to_validation_payload(self, finding: Dict, current: Dict) -> Dict:
+    def _to_validation_payload(self, finding: Dict, current: Dict, target: str = "") -> Dict:
         is_fp = bool(current.get("is_false_positive", False))
         severity_adj = (current.get("severity_adjustment") or finding.get("severity") or "MEDIUM").upper()
         poc_command = current.get("poc_command") or current.get("poc")
-        return {
+        payload = {
             "vulnerability_id": finding.get("id") or finding.get("fingerprint") or "",
             "vulnerability_type": finding.get("type") or "unknown",
             "original_vulnerability": {
@@ -579,6 +592,10 @@ class SelfRefineAnalyzer:
             "ai_notes": current.get("ai_notes"),
             "severity_adjustment": severity_adj,
         }
+        # Sanitize to replace example.com with actual target
+        if target:
+            payload = sanitize_ai_response(payload, target)
+        return payload
 
 
 __all__ = ["SelfRefineAnalyzer", "AnalysisResult", "Critique"]

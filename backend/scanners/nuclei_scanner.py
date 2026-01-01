@@ -10,6 +10,15 @@ import json
 import os
 import re
 
+# Import safe subprocess helper to avoid Celery file descriptor issues
+try:
+    from . import safe_subprocess_run
+except ImportError:
+    # Fallback if running standalone
+    def safe_subprocess_run(cmd, timeout=60, cwd=None):
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd)
+        return result.returncode, result.stdout or '', result.stderr or ''
+
 class NucleiScanner:
     """Nuclei integration for comprehensive vulnerability scanning"""
 
@@ -53,8 +62,8 @@ class NucleiScanner:
     def check_nuclei_available(self):
         """Check if Nuclei is installed"""
         try:
-            result = subprocess.run(['which', 'nuclei'], capture_output=True, timeout=5)
-            return result.returncode == 0
+            returncode, _, _ = safe_subprocess_run(['which', 'nuclei'], timeout=5)
+            return returncode == 0
         except:
             return False
 
@@ -64,9 +73,9 @@ class NucleiScanner:
 
         try:
             cmd = ['nuclei', '-update-templates', '-silent']
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=120)
 
-            if result.returncode == 0:
+            if returncode == 0:
                 print("[+] Nuclei templates updated successfully")
             else:
                 print("[!] Warning: Could not update templates, using existing ones")
@@ -94,7 +103,7 @@ class NucleiScanner:
 
         try:
             print(f"[*] Command: nuclei -u {self.url} -severity {severity}")
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=600)
 
             if os.path.exists(output_file):
                 print(f"[+] Basic scan completed, results saved")
@@ -131,7 +140,7 @@ class NucleiScanner:
         ]
 
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+            returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=300)
 
             if os.path.exists(output_file):
                 print(f"[+] Technology scan completed")
@@ -158,7 +167,7 @@ class NucleiScanner:
         ]
 
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+            returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=300)
 
             if os.path.exists(output_file):
                 # Count CVEs
@@ -193,7 +202,7 @@ class NucleiScanner:
         ]
 
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+            returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=180)
 
             if os.path.exists(output_file):
                 print(f"[+] Panel scan completed")
@@ -219,7 +228,7 @@ class NucleiScanner:
         ]
 
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+            returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=180)
 
             if os.path.exists(output_file):
                 print(f"[+] Misconfiguration scan completed")

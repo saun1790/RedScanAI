@@ -13,8 +13,12 @@
       "Web Security: Exposed Backup File",
       "Laravel/PHP: Information Disclosure",
       "Web Security: Clickjacking Vulnerability",
-      "Node.js/JS: Exposed Source Map"
+      "Node.js/JS: Exposed Source Map",
+      "Web Security: Insecure Cookie Configuration",
+      "WAF/Firewall: Dangerous HTTP Method Enabled",
+      "Web Security: Technology Disclosure",
+      "example-105"
     ]
   },
-  "total": 40
+  "total": 112
 }

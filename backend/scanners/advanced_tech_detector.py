@@ -525,22 +525,29 @@ class TechDetector:
                 })
 
     def detect_cms(self, html, headers):
-        """Detect CMS by fingerprinting"""
+        """Detect CMS by fingerprinting - more strict detection"""
 
-        # WordPress detection
-        wordpress_signs = [
+        # WordPress detection - require multiple signs for high confidence
+        wordpress_strong_signs = [
             '/wp-content/',
             '/wp-includes/',
             '/wp-json/',
             'wp-embed.min.js',
-            'wordpress',
+        ]
+        wordpress_weak_signs = [
+            'wp-',
+            '/xmlrpc.php',
         ]
 
-        if any(sign in html.lower() for sign in wordpress_signs):
+        # Need at least 2 strong signs OR 1 strong + 2 weak
+        strong_count = sum(1 for sign in wordpress_strong_signs if sign in html.lower())
+        weak_count = sum(1 for sign in wordpress_weak_signs if sign in html.lower())
+        
+        if strong_count >= 2 or (strong_count >= 1 and weak_count >= 2):
             if not any(tech.get('name') == 'WordPress' for tech in self.technologies['cms']):
                 self.technologies['cms'].append({
                     'name': 'WordPress',
-                    'confidence': 'high',
+                    'confidence': 'high' if strong_count >= 2 else 'medium',
                     'source': 'content fingerprinting'
                 })
 
@@ -552,6 +559,7 @@ class TechDetector:
         ]
 
         if any(sign in html.lower() for sign in laravel_signs):
+            # If Laravel is detected, DON'T add WordPress/Joomla (they're incompatible)
             self.technologies['frameworks'].append({
                 'name': 'Laravel',
                 'confidence': 'high',
@@ -561,9 +569,10 @@ class TechDetector:
                 'name': 'PHP',
                 'confidence': 'high'
             })
+            return  # Exit early - Laravel is the framework, not a CMS
 
         # Django detection
-        if 'csrfmiddlewaretoken' in html.lower() or 'django' in html.lower():
+        if 'csrfmiddlewaretoken' in html.lower():
             self.technologies['frameworks'].append({
                 'name': 'Django',
                 'confidence': 'high'
@@ -572,51 +581,102 @@ class TechDetector:
                 'name': 'Python',
                 'confidence': 'high'
             })
+            return  # Exit early - Django is the framework
 
-        # Check for common CMS paths
-        cms_paths = {
-            '/wp-admin/': 'WordPress',
-            '/administrator/': 'Joomla',
-            '/admin/': 'Generic Admin',
-            '/ghost/': 'Ghost',
-        }
+        # Joomla - require specific Joomla markers, not just /administrator/
+        joomla_signs = [
+            'joomla',
+            '/components/com_',
+            '/modules/mod_',
+            'option=com_',
+            'Itemid=',
+        ]
+        if sum(1 for sign in joomla_signs if sign.lower() in html.lower()) >= 2:
+            if not any(tech.get('name') == 'Joomla' for tech in self.technologies['cms']):
+                self.technologies['cms'].append({
+                    'name': 'Joomla',
+                    'confidence': 'medium',
+                    'source': 'content fingerprinting'
+                })
 
-        for path, cms in cms_paths.items():
-            try:
-                resp = self.session.head(urljoin(self.url, path), timeout=5)
-                if resp.status_code in [200, 301, 302, 403]:
-                    if not any(tech.get('name') == cms for tech in self.technologies['cms']):
-                        self.technologies['cms'].append({
-                            'name': cms,
-                            'confidence': 'medium',
-                            'source': f'admin path {path}'
-                        })
-            except:
-                pass
+        # Ghost CMS - require specific Ghost markers
+        ghost_signs = [
+            'ghost.org',
+            'ghost-',
+            'content="Ghost',
+            '/ghost/api/',
+        ]
+        if sum(1 for sign in ghost_signs if sign.lower() in html.lower()) >= 2:
+            if not any(tech.get('name') == 'Ghost' for tech in self.technologies['cms']):
+                self.technologies['cms'].append({
+                    'name': 'Ghost',
+                    'confidence': 'medium',
+                    'source': 'content fingerprinting'
+                })
+
+        # REMOVED: Generic path detection (/admin/, /administrator/, /ghost/)
+        # These are too generic and cause false positives
 
     def detect_js_frameworks(self, html):
-        """Detect JavaScript frameworks"""
+        """Detect JavaScript frameworks - with stricter patterns"""
 
+        # Each framework needs multiple indicators for high confidence
         frameworks = {
-            'React': [r'react\.', r'_react', r'reactdom', r'__REACT'],
-            'Vue.js': [r'vue\.js', r'vue\.min\.js', r'__VUE__'],
-            'Angular': [r'angular\.', r'ng-', r'__ANGULAR__'],
-            'jQuery': [r'jquery', r'\$\.'],
-            'Next.js': [r'_next/', r'__NEXT_DATA__'],
-            'Nuxt.js': [r'__NUXT__'],
-            'Svelte': [r'svelte'],
+            # React - needs actual React references
+            'React': {
+                'strong': [r'react-dom', r'__REACT_DEVTOOLS', r'data-reactroot', r'data-reactid'],
+                'weak': [r'react\.production\.min\.js', r'react\.development\.js'],
+                'min_strong': 1,
+            },
+            # Vue.js - needs Vue-specific patterns
+            'Vue.js': {
+                'strong': [r'__VUE__', r'Vue\.createApp', r'v-cloak', r'v-if=', r'v-for=', r':is='],
+                'weak': [r'vue\.js', r'vue\.min\.js', r'vue@'],
+                'min_strong': 1,
+            },
+            # Angular - needs Angular-specific patterns (not just ng-)
+            'Angular': {
+                'strong': [r'ng-version=', r'<app-root', r'angular\.json', r'__ANGULAR_DEVTOOLS', r'\*ngFor', r'\*ngIf', r'ngModel'],
+                'weak': [r'angular\.min\.js', r'@angular/core', r'zone\.js'],
+                'min_strong': 1,
+            },
+            # jQuery - common
+            'jQuery': {
+                'strong': [r'jquery\.min\.js', r'jquery-\d', r'jQuery\.fn'],
+                'weak': [r'jquery'],
+                'min_strong': 1,
+            },
+            # Next.js
+            'Next.js': {
+                'strong': [r'__NEXT_DATA__', r'/_next/static', r'next/head'],
+                'weak': [r'_next/'],
+                'min_strong': 1,
+            },
+            # Nuxt.js
+            'Nuxt.js': {
+                'strong': [r'__NUXT__', r'nuxt\.config'],
+                'weak': [r'/_nuxt/'],
+                'min_strong': 1,
+            },
+            # Svelte
+            'Svelte': {
+                'strong': [r'__svelte', r'svelte-'],
+                'weak': [r'svelte'],
+                'min_strong': 1,
+            },
         }
 
         for framework, patterns in frameworks.items():
-            for pattern in patterns:
-                if re.search(pattern, html, re.IGNORECASE):
-                    if not any(tech.get('name') == framework for tech in self.technologies['frameworks']):
-                        self.technologies['frameworks'].append({
-                            'name': framework,
-                            'confidence': 'high',
-                            'source': 'JavaScript detection'
-                        })
-                    break
+            strong_count = sum(1 for p in patterns['strong'] if re.search(p, html, re.IGNORECASE))
+            weak_count = sum(1 for p in patterns['weak'] if re.search(p, html, re.IGNORECASE))
+            
+            if strong_count >= patterns['min_strong'] or (strong_count > 0 and weak_count >= 2):
+                if not any(tech.get('name') == framework for tech in self.technologies['frameworks']):
+                    self.technologies['frameworks'].append({
+                        'name': framework,
+                        'confidence': 'high' if strong_count >= patterns['min_strong'] else 'medium',
+                        'source': 'JavaScript detection'
+                    })
 
         # Detect bundlers
         if 'webpack' in html.lower():

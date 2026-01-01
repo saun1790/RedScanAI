@@ -10,6 +10,15 @@ import time
 import os
 import xml.etree.ElementTree as ET
 
+# Import safe subprocess helper to avoid Celery file descriptor issues
+try:
+    from . import safe_subprocess_run
+except ImportError:
+    # Fallback if running standalone
+    def safe_subprocess_run(cmd, timeout=60, cwd=None):
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd)
+        return result.returncode, result.stdout or '', result.stderr or ''
+
 class OpenVASScanner:
     """OpenVAS/GVM integration for comprehensive vulnerability scanning"""
 
@@ -54,13 +63,13 @@ class OpenVASScanner:
         """Check if OpenVAS/GVM is installed and running"""
         try:
             # Try gvm-cli
-            result = subprocess.run(['which', 'gvm-cli'], capture_output=True, timeout=5)
-            if result.returncode == 0:
+            returncode, _, _ = safe_subprocess_run(['which', 'gvm-cli'], timeout=5)
+            if returncode == 0:
                 return True
 
             # Try docker
-            result = subprocess.run(['docker', 'ps'], capture_output=True, timeout=5)
-            if 'openvas' in result.stdout.decode().lower():
+            returncode, stdout, _ = safe_subprocess_run(['docker', 'ps'], timeout=5)
+            if 'openvas' in stdout.lower():
                 return True
 
             return False
@@ -84,11 +93,11 @@ class OpenVASScanner:
         ]
 
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=30)
 
-            if result.returncode == 0:
+            if returncode == 0:
                 # Parse XML response to get target ID
-                root = ET.fromstring(result.stdout)
+                root = ET.fromstring(stdout)
                 self.target_id = root.attrib.get('id')
                 print(f"[+] Target created: {self.target_id}")
             else:
@@ -116,10 +125,10 @@ class OpenVASScanner:
         ]
 
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=30)
 
-            if result.returncode == 0:
-                root = ET.fromstring(result.stdout)
+            if returncode == 0:
+                root = ET.fromstring(stdout)
                 self.task_id = root.attrib.get('id')
                 print(f"[+] Task created: {self.task_id}")
 
@@ -142,9 +151,9 @@ class OpenVASScanner:
         ]
 
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=30)
 
-            if result.returncode == 0:
+            if returncode == 0:
                 print(f"[+] Scan started")
             else:
                 print(f"[!] Failed to start scan")
@@ -170,10 +179,10 @@ class OpenVASScanner:
                     f'<get_tasks task_id="{self.task_id}"/>'
                 ]
 
-                result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=30)
 
-                if result.returncode == 0:
-                    root = ET.fromstring(result.stdout)
+                if returncode == 0:
+                    root = ET.fromstring(stdout)
                     task = root.find('.//task')
 
                     if task is not None:
@@ -210,15 +219,15 @@ class OpenVASScanner:
         ]
 
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=60)
 
-            if result.returncode == 0:
-                self.parse_results(result.stdout)
+            if returncode == 0:
+                self.parse_results(stdout)
 
                 # Save raw XML
                 xml_file = os.path.join(self.output_dir, 'openvas_results.xml')
                 with open(xml_file, 'w') as f:
-                    f.write(result.stdout)
+                    f.write(stdout)
 
                 print(f"[+] Results saved: {xml_file}")
 

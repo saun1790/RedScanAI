@@ -133,24 +133,35 @@ class AdvancedSQLMap:
             # OPTIMIZED: Reduced timeout significantly
             timeout_seconds = self.time_per_target  # 60 seconds (was 120-180)
 
-            result = subprocess.run(
+            # FIX: Use Popen with explicit pipes to avoid "Bad file descriptor" error in Celery
+            # The issue occurs because Celery workers don't have proper stdin/stdout
+            process = subprocess.Popen(
                 cmd,
-                capture_output=True,
+                stdin=subprocess.DEVNULL,  # Prevents stdin issues
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
-                timeout=timeout_seconds
+                env={**os.environ, 'PYTHONUNBUFFERED': '1'}  # Ensure Python output is not buffered
             )
+            
+            try:
+                stdout, stderr = process.communicate(timeout=timeout_seconds)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                stdout, stderr = process.communicate()
+                raise
 
             # Save output
             with open(output_file, 'w') as f:
                 f.write(f"TARGET: {target}\n\n")
-                f.write(result.stdout)
+                f.write(stdout or '')
                 f.write("\n\nSTDERR:\n")
-                f.write(result.stderr)
+                f.write(stderr or '')
 
             # Quick check for vulnerability
-            if 'vulnerable' in result.stdout.lower():
+            if stdout and 'vulnerable' in stdout.lower():
                 print(f"[+] ✓ SQL INJECTION FOUND in parameter: {target['parameter']}")
-            elif 'not injectable' in result.stdout.lower():
+            elif stdout and 'not injectable' in stdout.lower():
                 print(f"[-] ✗ Not vulnerable: {target['parameter']}")
             else:
                 print(f"[?] ~ Inconclusive: {target['parameter']}")

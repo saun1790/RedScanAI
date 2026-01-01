@@ -88,6 +88,53 @@ def get_model_cost_per_1k(model: str, provider: str = None) -> float:
     return 0.0
 
 
+def sanitize_ai_response(data: Any, target_url: str) -> Any:
+    """
+    Recursively sanitize AI responses to replace example.com with actual target URL.
+    The AI often generates example.com despite explicit instructions not to.
+    """
+    from urllib.parse import urlparse
+    
+    # Parse target to get base URL
+    parsed = urlparse(target_url)
+    target_base = f"{parsed.scheme}://{parsed.netloc}" if parsed.netloc else target_url.rstrip('/')
+    
+    # Placeholder patterns to replace
+    placeholders = [
+        'http://example.com',
+        'https://example.com',
+        'http://www.example.com',
+        'https://www.example.com',
+        'example.com',
+        'http://target.com',
+        'https://target.com',
+        'target.com',
+        '<target_url>',
+        '<TARGET_URL>',
+        '{target}',
+        '{TARGET}',
+        '<target>',
+        '<TARGET>',
+    ]
+    
+    if isinstance(data, str):
+        result = data
+        for placeholder in placeholders:
+            if placeholder in result:
+                # Replace with actual target
+                if placeholder.startswith('http'):
+                    result = result.replace(placeholder, target_base)
+                else:
+                    result = result.replace(placeholder, parsed.netloc or target_url)
+        return result
+    elif isinstance(data, dict):
+        return {k: sanitize_ai_response(v, target_url) for k, v in data.items()}
+    elif isinstance(data, list):
+        return [sanitize_ai_response(item, target_url) for item in data]
+    else:
+        return data
+
+
 class BaseAIProvider(ABC):
     """Base class for AI providers"""
     
@@ -479,6 +526,8 @@ CRITICAL RULES:
                 "severity": vuln.get('severity'),
                 "url": vuln.get('url', vuln.get('location'))
             }
+            # Sanitize AI response to replace example.com with actual target
+            data = sanitize_ai_response(data, target)
             return data
         except json.JSONDecodeError as e:
             return {
@@ -553,7 +602,7 @@ CRITICAL RULES:
             for analysis in data.get("analyses", []):
                 idx = analysis.get("index", 1) - 1
                 if 0 <= idx < len(vulns):
-                    results.append({
+                    result = {
                         "vulnerability_type": vulns[idx].get('type'),
                         "validated": analysis.get("likely_real", True),
                         "is_false_positive": not analysis.get("likely_real", True),
@@ -565,7 +614,10 @@ CRITICAL RULES:
                             "severity": vulns[idx].get('severity'),
                             "url": vulns[idx].get('url', vulns[idx].get('location'))
                         }
-                    })
+                    }
+                    # Sanitize to replace example.com with actual target
+                    result = sanitize_ai_response(result, target)
+                    results.append(result)
             return results
         except Exception as e:
             print(f"    [!] Batch parse error: {e}")

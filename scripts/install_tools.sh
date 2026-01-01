@@ -556,8 +556,9 @@ echo -e "${CYAN}${BOLD}🚀 Quick Start:${NC}"
 echo ""
 echo -e "  ${GREEN}1.${NC} Configure environment:  ${BOLD}cp .env.example .env${NC}"
 echo -e "  ${GREEN}2.${NC} Install Python deps:    ${BOLD}cd backend && pip install -r requirements.txt${NC}"
-echo -e "  ${GREEN}3.${NC} Start services:         ${BOLD}./scripts/run_services.sh${NC}"
-echo -e "  ${GREEN}4.${NC} Check documentation:   ${BOLD}cat README.md${NC}"
+echo -e "  ${GREEN}3.${NC} Install Playwright:     ${BOLD}cd backend && playwright install chromium${NC}"
+echo -e "  ${GREEN}4.${NC} Start services:         ${BOLD}./scripts/run_services.sh${NC}"
+echo -e "  ${GREEN}5.${NC} Check documentation:    ${BOLD}cat README.md${NC}"
 echo ""
 
 if [ "$PKG_MGR" = "brew" ]; then

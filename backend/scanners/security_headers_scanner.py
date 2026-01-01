@@ -31,9 +31,10 @@ class HeaderFinding:
 SECURITY_HEADERS = {
     'Strict-Transport-Security': {
         'description': 'Forces HTTPS connections',
-        'severity_missing': 'high',
+        'severity_missing': 'medium',
         'recommended': 'max-age=31536000; includeSubDomains; preload',
-        'check': lambda v: 'max-age=' in v.lower() and int(v.split('max-age=')[1].split(';')[0]) >= 31536000
+        'check': lambda v: 'max-age=' in v.lower() and int(v.split('max-age=')[1].split(';')[0]) >= 31536000,
+        'severity_misconfigured': 'info'  # Having HSTS with shorter max-age is a recommendation, not a vulnerability
     },
     'Content-Security-Policy': {
         'description': 'Prevents XSS and injection attacks',
@@ -190,10 +191,12 @@ class SecurityHeadersScanner:
                     is_valid = True  # If check fails, assume OK
                 
                 if not is_valid:
+                    # Use custom severity for misconfigured if defined, otherwise default to medium
+                    misconfig_severity = config.get('severity_misconfigured', 'medium')
                     self.findings.append(HeaderFinding(
                         header=header,
                         status='misconfigured',
-                        severity='medium',
+                        severity=misconfig_severity,
                         current_value=value,
                         description=config['description'],
                         recommendation=f"Update to: {config['recommended']}"
@@ -293,13 +296,20 @@ class SecurityHeadersScanner:
             if key.lower() == 'set-cookie':
                 set_cookies.append(value)
         
+        # CSRF tokens that JavaScript MUST read - these should NOT have HttpOnly
+        csrf_token_names = ['xsrf-token', 'csrf-token', 'csrf_token', '_token', 'x-csrf-token']
+        
         for cookie in set_cookies:
             cookie_lower = cookie.lower()
             cookie_name = cookie.split('=')[0] if '=' in cookie else 'unknown'
+            cookie_name_lower = cookie_name.lower().strip()
+            
+            # Skip HttpOnly check for CSRF tokens - they MUST be readable by JavaScript
+            is_csrf_token = any(csrf in cookie_name_lower for csrf in csrf_token_names)
             
             issues = []
             
-            if 'httponly' not in cookie_lower:
+            if 'httponly' not in cookie_lower and not is_csrf_token:
                 issues.append('Missing HttpOnly flag')
             
             if 'secure' not in cookie_lower:

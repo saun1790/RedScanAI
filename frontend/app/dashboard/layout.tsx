@@ -18,7 +18,8 @@ import {
   Moon,
   Sun,
   BookOpen,
-  Wrench
+  Wrench,
+  Activity
 } from 'lucide-react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -40,6 +41,7 @@ const adminItems = [
 const infoItems = [
   { href: '/dashboard/info/guide', icon: BookOpen, label: 'User Guide' },
   { href: '/dashboard/info/tools', icon: Wrench, label: 'Security Tools' },
+  { href: '/dashboard/info/services', icon: Activity, label: 'Services' },
 ]
 
 export default function DashboardLayout({

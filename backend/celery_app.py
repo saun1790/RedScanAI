@@ -7,7 +7,6 @@ Handles background tasks for security scanning with retry logic and monitoring
 import json
 import os
 import signal
-import sqlite3
 import time
 from pathlib import Path
 from datetime import datetime
@@ -107,6 +106,64 @@ def kill_registered_process_groups(scan_id: str, reason: str = "cancel", sig: in
     return killed
 
 
+def _classify_ai_vulnerability_type(leftover: dict) -> str:
+    """
+    Classify AI-generated vulnerability type based on its content.
+    Fixes the bug where AI returns 'unknown' type and it gets misclassified as SQL Injection.
+    """
+    vuln_type = leftover.get("vulnerability_type", "")
+    description = leftover.get("validation_reasoning", "") or ""
+    original_desc = leftover.get("original_vulnerability", {}).get("description", "") or ""
+    
+    # Combine all text for matching
+    all_text = f"{vuln_type} {description} {original_desc}".lower()
+    
+    # If type is already specific (not 'unknown'), use it
+    if vuln_type and vuln_type.lower() not in ['unknown', 'ai-detected issue', '']:
+        return vuln_type
+    
+    # Classify based on content - Security Headers (most common AI finding)
+    security_header_terms = [
+        'content-security-policy', 'csp', 'strict-transport-security', 'hsts',
+        'x-frame-options', 'x-content-type-options', 'x-xss-protection',
+        'referrer-policy', 'permissions-policy', 'security header', 'missing header',
+        'header missing', 'no csp', 'csp header'
+    ]
+    if any(term in all_text for term in security_header_terms):
+        return "Security Misconfiguration: Missing Security Headers"
+    
+    # SQL Injection
+    if any(term in all_text for term in ['sql injection', 'sqli', 'sql query', 'database injection']):
+        return "SQL Injection"
+    
+    # XSS
+    if any(term in all_text for term in ['xss', 'cross-site scripting', 'script injection']):
+        return "Cross-Site Scripting (XSS)"
+    
+    # CSRF
+    if any(term in all_text for term in ['csrf', 'cross-site request forgery']):
+        return "Cross-Site Request Forgery (CSRF)"
+    
+    # Sensitive Data Exposure
+    if any(term in all_text for term in ['.git', 'exposed', 'disclosure', 'sensitive file', 'credentials']):
+        return "Sensitive Data Exposure"
+    
+    # Information Disclosure
+    if any(term in all_text for term in ['version disclosure', 'server version', 'x-powered-by']):
+        return "Information Disclosure"
+    
+    # Authentication issues
+    if any(term in all_text for term in ['authentication', 'login', 'brute force', 'password']):
+        return "Authentication Issue"
+    
+    # Generic security misconfiguration
+    if any(term in all_text for term in ['misconfiguration', 'configuration', 'insecure']):
+        return "Security Misconfiguration"
+    
+    # Default to AI-detected issue (not SQL injection!)
+    return "AI-detected Security Issue"
+
+
 def merge_ai_validations(vulnerabilities: list[dict], ai_analysis: dict | None) -> list[dict]:
     """Merge AI validation results into scanner vulnerabilities and return a unified list."""
 
@@ -126,19 +183,44 @@ def merge_ai_validations(vulnerabilities: list[dict], ai_analysis: dict | None) 
         clean = str(raw).split("?")[0].split("#")[0].strip()
         return clean.lower()
 
+    def normalize_text(text: str | None) -> str:
+        """Normalize text for fuzzy matching"""
+        if not text:
+            return ""
+        return text.lower().strip()
+
     for vuln in vulnerabilities:
         candidate = vuln.copy()
         match = None
         vuln_url = normalize_url(candidate.get("url") or candidate.get("location"))
-        vuln_type = (candidate.get("type") or "").lower().strip()
+        vuln_type = normalize_text(candidate.get("type"))
+        vuln_title = normalize_text(candidate.get("title"))
+        vuln_desc = normalize_text(candidate.get("description"))
 
         for val in list(remaining_validations):
-            val_type = (val.get("vulnerability_type") or "").lower().strip()
-            if val_type and val_type != vuln_type:
+            val_type = normalize_text(val.get("vulnerability_type"))
+            val_desc = normalize_text(val.get("original_vulnerability", {}).get("description"))
+            
+            # Skip if types don't match (unless val_type is 'unknown' which means AI couldn't classify)
+            if val_type and val_type != "unknown" and vuln_type and val_type != vuln_type:
                 continue
 
             ai_url = normalize_url(val.get("original_vulnerability", {}).get("url"))
             if ai_url and vuln_url and ai_url != vuln_url:
+                continue
+
+            # For "unknown" type validations, try to match by description
+            if val_type == "unknown" and val_desc:
+                # Check if the AI's description matches the vuln's description or title
+                if val_desc in vuln_desc or val_desc in vuln_title:
+                    match = val
+                    remaining_validations.remove(val)
+                    break
+                # Also check if vuln description is in AI description
+                if vuln_desc and vuln_desc in val_desc:
+                    match = val
+                    remaining_validations.remove(val)
+                    break
                 continue
 
             match = val
@@ -184,7 +266,7 @@ def merge_ai_validations(vulnerabilities: list[dict], ai_analysis: dict | None) 
             pass
 
         merged.append({
-            "type": leftover.get("vulnerability_type", "AI-detected issue"),
+            "type": _classify_ai_vulnerability_type(leftover),
             "severity": str(leftover.get("severity_adjustment") or "MEDIUM").upper(),
             "description": leftover.get("validation_reasoning") or "AI detected potential risk",
             "source": "ai_analysis",
@@ -218,24 +300,6 @@ AI_SELF_REFINE_MAX_ITER = int(os.getenv("AI_SELF_REFINE_MAX_ITER", "2"))
 AI_TOKEN_BUDGET_PER_FINDING = int(os.getenv("AI_TOKEN_BUDGET_PER_FINDING", "4000"))
 
 ensure_prompts_dir()
-
-
-def _ensure_beat_schedule_file():
-    """Ensure Celery Beat schedule file is healthy; delete if corrupted."""
-    schedule_path = LOGS_DIR / "celerybeat-schedule.db"
-    try:
-        conn = sqlite3.connect(schedule_path)
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.close()
-    except Exception:
-        try:
-            schedule_path.unlink(missing_ok=True)
-        except Exception:
-            pass
-    return schedule_path
-
-
-BEAT_SCHEDULE_FILE = _ensure_beat_schedule_file()
 
 # Create Celery app
 celery_app = Celery(
@@ -293,9 +357,10 @@ celery_app.conf.update(
     worker_send_task_events=True,
     task_send_sent_event=True,
 
-    # Beat schedule storage
-    beat_scheduler='celery.beat:PersistentScheduler',
-    beat_schedule_filename=str(BEAT_SCHEDULE_FILE),
+    # Beat schedule storage (Redis via redbeat - no SQLite needed)
+    beat_scheduler='redbeat.RedBeatScheduler',
+    redbeat_redis_url=BROKER_URL,
+    redbeat_key_prefix='celery-beat:',
 
     # Beat schedule (periodic tasks)
     beat_schedule={
@@ -1125,6 +1190,18 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
             merged_vulnerabilities = merge_ai_validations(vulnerabilities, ai_analysis)
             if merged_vulnerabilities:
                 vulnerabilities = merged_vulnerabilities
+            
+            # Second deduplication pass after AI merge to remove semantic duplicates
+            # This catches cases where scanner + active_testing found the same issue
+            # with different titles but AI validated both
+            try:
+                from vulnerability_deduplicator import deduplicate_vulnerabilities
+                pre_dedup_count = len(vulnerabilities)
+                vulnerabilities, final_dedup_stats = deduplicate_vulnerabilities(vulnerabilities)
+                if final_dedup_stats['duplicates_removed'] > 0:
+                    print(f"[SCAN {scan_id}] Final deduplication: removed {final_dedup_stats['duplicates_removed']} semantic duplicates (from {pre_dedup_count} to {len(vulnerabilities)})")
+            except ImportError:
+                pass
 
             try:
                 final_report_path = output_dir / "final_vulnerabilities.json"

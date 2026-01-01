@@ -10,6 +10,15 @@ import time
 import os
 import requests
 
+# Import safe subprocess helper to avoid Celery file descriptor issues
+try:
+    from . import safe_subprocess_run
+except ImportError:
+    # Fallback if running standalone
+    def safe_subprocess_run(cmd, timeout=60, cwd=None):
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd)
+        return result.returncode, result.stdout or '', result.stderr or ''
+
 class ZAPScanner:
     """OWASP ZAP integration for automated scanning"""
 
@@ -50,19 +59,18 @@ class ZAPScanner:
         """Check if OWASP ZAP is installed"""
         try:
             # Try zap.sh (Linux/Mac)
-            result = subprocess.run(['which', 'zap.sh'], capture_output=True, timeout=5)
-            if result.returncode == 0:
+            returncode, _, _ = safe_subprocess_run(['which', 'zap.sh'], timeout=5)
+            if returncode == 0:
                 return True
 
             # Try zap-cli
-            result = subprocess.run(['which', 'zap-cli'], capture_output=True, timeout=5)
-            if result.returncode == 0:
+            returncode, _, _ = safe_subprocess_run(['which', 'zap-cli'], timeout=5)
+            if returncode == 0:
                 return True
 
             # Try docker
-            result = subprocess.run(['docker', 'images', 'owasp/zap2docker-stable'],
-                                  capture_output=True, timeout=5)
-            if 'owasp/zap2docker' in result.stdout.decode():
+            returncode, stdout, _ = safe_subprocess_run(['docker', 'images', 'owasp/zap2docker-stable'], timeout=5)
+            if 'owasp/zap2docker' in stdout:
                 return True
 
             return False
@@ -90,13 +98,13 @@ class ZAPScanner:
             ]
 
             print(f"[*] Running: {' '.join(cmd[:6])}...")
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=600)
 
-            if result.returncode in [0, 1, 2]:  # ZAP returns 1-2 for vulnerabilities found
+            if returncode in [0, 1, 2]:  # ZAP returns 1-2 for vulnerabilities found
                 print(f"[+] ZAP baseline scan completed")
                 self.parse_zap_report(json_file)
             else:
-                print(f"[!] ZAP scan failed with code {result.returncode}")
+                print(f"[!] ZAP scan failed with code {returncode}")
 
         except subprocess.TimeoutExpired:
             print("[!] ZAP scan timed out (>10 minutes)")
@@ -119,9 +127,9 @@ class ZAPScanner:
                 '-r', output_file
             ]
 
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=600)
 
-            if result.returncode in [0, 1, 2]:
+            if returncode in [0, 1, 2]:
                 print(f"[+] ZAP baseline scan completed")
                 self.parse_html_report(output_file)
 
@@ -147,9 +155,9 @@ class ZAPScanner:
             ]
 
             print(f"[*] Running full ZAP scan...")
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=2400)  # 40 min
+            returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=2400)  # 40 min
 
-            if result.returncode in [0, 1, 2]:
+            if returncode in [0, 1, 2]:
                 print(f"[+] ZAP full scan completed")
                 self.parse_zap_report(json_file)
 

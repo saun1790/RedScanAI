@@ -125,10 +125,7 @@ class AuthTester:
         if form.has_csrf:
             await self._test_csrf_validation(form)
         
-        # 7. SQL Injection Test
-        await self._test_sql_injection(form)
-        
-        # 8. XSS Test
+        # 7. XSS Test (SQL Injection is handled by SQLMap scanner)
         await self._test_xss(form)
     
     async def _test_register_form(self, form: FormConfig):
@@ -150,10 +147,7 @@ class AuthTester:
         if form.has_csrf:
             await self._test_csrf_validation(form)
         
-        # 6. SQL Injection Test
-        await self._test_sql_injection(form)
-        
-        # 7. XSS Test
+        # 6. XSS Test (SQL Injection is handled by SQLMap scanner)
         await self._test_xss(form)
     
     async def _test_password_reset_form(self, form: FormConfig):
@@ -177,13 +171,17 @@ class AuthTester:
         num_requests = 15
         results = []
         
-        # Prepare test data
-        test_data = self._build_form_data(form, 'test@example.com', 'wrongpassword123')
-        
         start_time = time.time()
         
         for i in range(num_requests):
             try:
+                # Get fresh CSRF token for each request if needed
+                fresh_csrf = None
+                if form.has_csrf and form.csrf_field:
+                    fresh_csrf = await self._get_fresh_csrf_token(form)
+                
+                test_data = self._build_form_data(form, 'test@example.com', 'wrongpassword123', fresh_csrf)
+                
                 async with self.session.request(
                     form.method,
                     form.action,
@@ -399,10 +397,55 @@ class AuthTester:
     
     async def _test_mass_registration(self, form: FormConfig):
         """
-        Test if mass registration is possible (spam accounts)
+        Test if mass registration is possible using smart form filling
+        Uses MassRegistrationTester for intelligent field detection
         """
         logger.info(f"Testing mass registration on {form.action}")
         
+        try:
+            from .mass_registration_tester import MassRegistrationTester
+            from urllib.parse import urlparse
+            
+            # Obtener URL base
+            parsed = urlparse(form.url)
+            base_url = f"{parsed.scheme}://{parsed.netloc}"
+            
+            tester = MassRegistrationTester(base_url, timeout=30)
+            result = await tester.test_mass_registration(attempts=5, parallel=False)
+            
+            if result.vulnerability_found:
+                self.results.append(TestResult(
+                    test_name='mass_registration',
+                    vulnerable=True,
+                    severity=result.severity,
+                    title='Mass Registration Vulnerability',
+                    description=f'Successfully created {result.successful}/{result.total_attempts} accounts in {result.total_time:.1f}s without rate limiting',
+                    evidence={
+                        'accounts_created': result.successful,
+                        'attempts': result.total_attempts,
+                        'time_seconds': round(result.total_time, 2),
+                        'avg_response_time': round(result.avg_response_time, 2),
+                        'form_fields_detected': list(result.form_analysis.get('field_types', {}).keys())
+                    },
+                    recommendation='Implement CAPTCHA (reCAPTCHA/hCaptcha), rate limiting, email verification, and IP-based throttling for registration.'
+                ))
+            elif result.rate_limited > 0:
+                self.results.append(TestResult(
+                    test_name='mass_registration',
+                    vulnerable=False,
+                    severity='info',
+                    title='Rate Limiting Active on Registration',
+                    description=f'Registration rate limiting detected: {result.rate_limited}/{result.total_attempts} requests blocked',
+                    evidence={'rate_limited': result.rate_limited},
+                    recommendation='Rate limiting is working. Consider also adding CAPTCHA for additional protection.'
+                ))
+        except Exception as e:
+            logger.error(f"Error in mass registration test: {e}")
+            # Fallback to simple test
+            await self._test_mass_registration_simple(form)
+    
+    async def _test_mass_registration_simple(self, form: FormConfig):
+        """Fallback simple mass registration test"""
         num_attempts = 5
         successful = 0
         
@@ -568,7 +611,12 @@ class AuthTester:
     
     async def _submit_form(self, form: FormConfig, email: str, password: Optional[str]) -> Optional[Dict]:
         """Submit a form with given credentials"""
-        test_data = self._build_form_data(form, email, password)
+        # Get fresh CSRF token if form has CSRF protection
+        fresh_csrf = None
+        if form.has_csrf and form.csrf_field:
+            fresh_csrf = await self._get_fresh_csrf_token(form)
+        
+        test_data = self._build_form_data(form, email, password, fresh_csrf)
         
         try:
             async with self.session.request(
@@ -589,8 +637,38 @@ class AuthTester:
             logger.debug(f"Form submission error: {e}")
             return None
     
-    def _build_form_data(self, form: FormConfig, email: str, password: Optional[str]) -> Dict:
-        """Build form data for submission"""
+    async def _get_fresh_csrf_token(self, form: FormConfig) -> Optional[str]:
+        """Fetch the form page and extract a fresh CSRF token"""
+        try:
+            # GET the form page to get fresh CSRF
+            page_url = form.action if form.action.startswith('http') else self.base_url
+            
+            async with self.session.get(page_url, ssl=False) as response:
+                if response.status == 200:
+                    html = await response.text()
+                    from bs4 import BeautifulSoup
+                    soup = BeautifulSoup(html, 'html.parser')
+                    
+                    # Look for CSRF token in hidden input
+                    if form.csrf_field:
+                        csrf_input = soup.find('input', {'name': form.csrf_field})
+                        if csrf_input and csrf_input.get('value'):
+                            logger.debug(f"Got fresh CSRF token: {csrf_input['value'][:20]}...")
+                            return csrf_input['value']
+                    
+                    # Try common CSRF field patterns
+                    csrf_patterns = ['_token', 'csrf', 'csrfmiddlewaretoken', '_csrf', 'authenticity_token']
+                    for pattern in csrf_patterns:
+                        csrf_input = soup.find('input', {'name': lambda x: x and pattern in x.lower()})
+                        if csrf_input and csrf_input.get('value'):
+                            return csrf_input['value']
+                            
+        except Exception as e:
+            logger.debug(f"Failed to get fresh CSRF: {e}")
+        return None
+    
+    def _build_form_data(self, form: FormConfig, email: str, password: Optional[str], fresh_csrf: Optional[str] = None) -> Dict:
+        """Build form data for submission with optional fresh CSRF token"""
         data = {}
         
         for field in form.fields:
@@ -603,8 +681,11 @@ class AuthTester:
                 if password:
                     data[name] = password
             elif field_type == 'hidden':
-                # Preserve hidden fields (might include CSRF)
-                data[name] = field.get('value', '')
+                # Use fresh CSRF if available for CSRF fields
+                if form.csrf_field and name == form.csrf_field and fresh_csrf:
+                    data[name] = fresh_csrf
+                else:
+                    data[name] = field.get('value', '')
             else:
                 # Generic text field
                 data[name] = 'test'
@@ -714,132 +795,43 @@ class AuthTester:
         }
 
     # ==================== INJECTION TESTS ====================
-    
-    async def _test_sql_injection(self, form: FormConfig):
-        """
-        Test for SQL injection vulnerabilities in form fields
-        """
-        logger.info(f"Testing SQL injection on {form.action}")
-        
-        sqli_payloads = [
-            ("' OR '1'='1", "Classic OR bypass"),
-            ("' OR '1'='1'--", "Comment bypass"),
-            ("' OR 1=1#", "MySQL comment"),
-            ("admin'--", "Username bypass"),
-            ("1' AND '1'='1", "AND based"),
-            ("1' UNION SELECT NULL--", "UNION based"),
-            ("'; WAITFOR DELAY '0:0:5'--", "Time-based blind (MSSQL)"),
-            ("' AND SLEEP(3)--", "Time-based blind (MySQL)"),
-        ]
-        
-        vulnerable_payloads = []
-        
-        for payload, description in sqli_payloads:
-            response = await self._submit_form(form, payload, 'test')
-            
-            if response:
-                body = response.get('body', '').lower()
-                status = response.get('status')
-                elapsed = response.get('elapsed', 0)
-                
-                # Indicators of SQL injection
-                sql_errors = [
-                    'sql syntax', 'mysql', 'sqlite', 'postgresql', 'oracle',
-                    'unclosed quotation', 'sqlstate', 'syntax error',
-                    'microsoft ole db', 'odbc', 'jdbc'
-                ]
-                
-                is_vulnerable = False
-                indicator = None
-                
-                # Check for SQL error messages
-                for error in sql_errors:
-                    if error in body:
-                        is_vulnerable = True
-                        indicator = f"SQL error detected: {error}"
-                        break
-                
-                # Check for time-based (if response took significantly longer)
-                if 'SLEEP' in payload or 'WAITFOR' in payload:
-                    if elapsed > 2.5:  # If delay worked
-                        is_vulnerable = True
-                        indicator = f"Time-based: response took {elapsed:.2f}s"
-                
-                # Check for successful bypass (logged in without credentials)
-                if status == 302 or 'dashboard' in body or 'welcome' in body or 'logout' in body:
-                    is_vulnerable = True
-                    indicator = "Possible authentication bypass"
-                
-                if is_vulnerable:
-                    vulnerable_payloads.append({
-                        'payload': payload,
-                        'description': description,
-                        'indicator': indicator
-                    })
-            
-            await asyncio.sleep(0.2)
-        
-        if vulnerable_payloads:
-            self.results.append(TestResult(
-                test_name='sql_injection',
-                vulnerable=True,
-                severity='critical',
-                title='SQL Injection Vulnerability',
-                description='Form is vulnerable to SQL injection attacks',
-                evidence={
-                    'vulnerable_payloads': vulnerable_payloads,
-                    'tested_url': form.action
-                },
-                recommendation='Use parameterized queries or ORM. Never concatenate user input into SQL. Implement input validation and WAF.'
-            ))
-        else:
-            self.results.append(TestResult(
-                test_name='sql_injection',
-                vulnerable=False,
-                severity='info',
-                title='SQL Injection Not Detected',
-                description='No obvious SQL injection vulnerabilities found',
-                evidence={'payloads_tested': len(sqli_payloads)},
-                recommendation='Continue using parameterized queries and input validation.'
-            ))
+    # NOTE: SQL Injection testing is handled by SQLMap scanner (advanced_sqlmap.py)
+    # which provides more comprehensive testing with 100+ techniques
     
     async def _test_xss(self, form: FormConfig):
         """
         Test for Cross-Site Scripting (XSS) vulnerabilities
+        Uses unique markers to detect reflection
         """
         logger.info(f"Testing XSS on {form.action}")
         
+        # Use unique markers to detect exact reflection
+        import random
+        import string
+        marker = ''.join(random.choices(string.ascii_lowercase, k=8))
+        
         xss_payloads = [
-            ("<script>alert('XSS')</script>", "Basic script tag"),
-            ("<img src=x onerror=alert('XSS')>", "Image onerror"),
-            ("javascript:alert('XSS')", "JavaScript URI"),
-            ("<svg onload=alert('XSS')>", "SVG onload"),
-            ("'\"><script>alert('XSS')</script>", "Quote break + script"),
-            ("<body onload=alert('XSS')>", "Body onload"),
-            ("{{constructor.constructor('alert(1)')()}}", "Angular template injection"),
+            (f"<script>alert('{marker}')</script>", "Basic script tag", f"alert('{marker}')"),
+            (f"<img src=x onerror=alert('{marker}')>", "Image onerror", f"onerror=alert('{marker}')"),
+            (f"<svg onload=alert('{marker}')>", "SVG onload", f"onload=alert('{marker}')"),
+            (f"'\"><script>alert('{marker}')</script>", "Quote break + script", f"alert('{marker}')"),
         ]
         
         reflected_payloads = []
         
-        for payload, description in xss_payloads:
+        for payload, description, detection_pattern in xss_payloads:
             response = await self._submit_form(form, payload, 'test')
             
             if response:
                 body = response.get('body', '')
                 
-                # Check if payload is reflected without encoding
-                if payload in body:
+                # Check if OUR unique payload is reflected (not just any script tag)
+                if detection_pattern in body:
                     reflected_payloads.append({
                         'payload': payload,
                         'description': description,
-                        'reflected': True
-                    })
-                # Check for partial reflection (without proper encoding)
-                elif '<script>' in body or 'onerror=' in body or 'onload=' in body:
-                    reflected_payloads.append({
-                        'payload': payload,
-                        'description': description,
-                        'reflected': 'partial'
+                        'reflected': True,
+                        'detection': detection_pattern
                     })
             
             await asyncio.sleep(0.1)
