@@ -11,8 +11,16 @@
       "example-8",
       "example-9",
       "example-10",
-      "Information: Open Port"
+      "Information: Open Port",
+      "Node.js/JS: Exposed Git Repository",
+      "Sensitive Path Exposure",
+      "Web Security: Exposed Sensitive File",
+      "Web Security: Exposed Backup File",
+      "Security Misconfiguration: Missing CSP Header",
+      "Web Security: Clickjacking Vulnerability",
+      "Security Misconfiguration: Missing X-Frame-Options",
+      "Node.js/JS: Exposed Source Map"
     ]
   },
-  "total": 15
+  "total": 59
 }

@@ -659,9 +659,18 @@ async def create_scan(
     # Get AI API key from global env if AI is enabled
     ai_api_key = request.ai_api_key  # Use provided key if given (backward compatibility)
     if request.use_ai and request.ai_provider and request.ai_provider != AIProvider.NONE:
-        # Check if user has AI analysis enabled
+        # Check if user has AI access permissions
+        if not user.canUseAI:
+            raise HTTPException(
+                status_code=403, 
+                detail="AI analysis is not permitted for this user. Contact your administrator."
+            )
+        
         if not user.aiAnalysisEnabled:
-            raise HTTPException(status_code=403, detail="AI analysis is disabled for this user")
+            raise HTTPException(
+                status_code=403, 
+                detail="AI analysis is disabled for this user. Contact your administrator."
+            )
         
         if not ai_api_key:
             # Get global API key from environment
@@ -2268,13 +2277,22 @@ async def schedule_new_scan(
         if not request.aiModel:
             raise HTTPException(status_code=400, detail="AI model is required when AI analysis is enabled")
         
-        # Check if user has AI analysis enabled
+        # Check if user has AI analysis permissions
         user = db.query(DBUser).filter(DBUser.id == user_id).first()
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
         
+        if not user.canUseAI:
+            raise HTTPException(
+                status_code=403, 
+                detail="AI analysis is not permitted for this user. Contact your administrator."
+            )
+        
         if not user.aiAnalysisEnabled:
-            raise HTTPException(status_code=403, detail="AI analysis is disabled for this user")
+            raise HTTPException(
+                status_code=403, 
+                detail="AI analysis is disabled for this user. Contact your administrator."
+            )
         
         # Get global API key from environment
         if request.aiProvider == "openai":

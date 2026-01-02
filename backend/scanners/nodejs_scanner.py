@@ -563,22 +563,56 @@ class NodeJSScanner:
                 resp = self.session.get(url, timeout=5, verify=False)
 
                 if resp.status_code == 200:
-                    print(f"[!] CRITICAL: Found exposed .git file: {git_file}")
+                    content = resp.text.lower()
+                    
+                    # Validate it's actually a .git file and not HTML/SPA fallback
+                    # Check for common HTML patterns that indicate SPA fallback
+                    is_html = any([
+                        '<html' in content,
+                        '<!doctype html>' in content,
+                        '<head>' in content,
+                        '<body>' in content,
+                        '<script' in content and '<app-root>' in content,  # Angular
+                        '<div id="root">' in content,  # React
+                        '<div id="app">' in content,   # Vue
+                    ])
+                    
+                    if is_html:
+                        print(f"[*] {git_file} returns HTML (SPA fallback) - not vulnerable")
+                        continue
+                    
+                    # Verify content looks like actual .git file
+                    is_git_file = False
+                    if git_file.endswith('/config'):
+                        # .git/config contains [core], [remote], [branch] sections
+                        is_git_file = '[core]' in content or '[remote' in content
+                    elif git_file.endswith('/HEAD'):
+                        # .git/HEAD contains "ref: refs/heads/..."
+                        is_git_file = 'ref: refs/heads/' in content
+                    elif git_file.endswith('/index'):
+                        # .git/index is binary, starts with 'DIRC'
+                        is_git_file = resp.content[:4] == b'DIRC'
+                    
+                    if is_git_file:
+                        print(f"[!] CRITICAL: Found exposed .git file: {git_file}")
+                        
+                        self._add_vuln(
+                            vuln_type='Exposed Git Repository',
+                            severity='CRITICAL',
+                            description=f'.git directory is exposed - source code can be downloaded',
+                            evidence=f'HTTP 200 on {url}, valid .git file content detected, content length: {len(resp.content)} bytes',
+                            confidence='high',
+                            source='git exposure detection',
+                            url=url,
+                            recommendation='Remove .git directory or restrict access immediately',
+                            verification=f"curl {url}"
+                        )
+                        break  # No need to check others
+                    else:
+                        print(f"[*] {git_file} returns 200 but content doesn't match .git format - likely false positive")
 
-                    self._add_vuln(
-                        vuln_type='Exposed Git Repository',
-                        severity='CRITICAL',
-                        description=f'.git directory is exposed - source code can be downloaded',
-                        evidence=f'HTTP 200 on {url}, content length: {len(resp.content)} bytes',
-                        confidence='high',
-                        source='git exposure detection',
-                        url=url,
-                        recommendation='Remove .git directory or restrict access immediately',
-                        verification=f"curl {url}"
-                    )
-                    break  # No need to check others
-
-            except:
+            except Exception as e:
+                print(f"[*] Error checking {git_file}: {e}")
                 pass
 
     def generate_report(self):

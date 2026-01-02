@@ -1,12 +1,12 @@
 {
   "cwe": null,
-  "vuln_type": "Information: Open Port",
-  "finding_summary": "Port 80/tcp is open - http Cloudflare http proxy",
+  "vuln_type": "Node.js/JS: Exposed Source Map",
+  "finding_summary": "Source map exposed for main-PMM7SDWI.js",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.4,
+    "confidence": 0.85,
     "explanation": "",
-    "poc": "To verify the open port, use Nmap to scan the target and confirm the presence of an open port 80. Additionally, check the HTTP response headers for any sensitive information disclosure."
+    "poc": "Access the source map file by visiting the URL: https://supit.upit.gov.co/main-PMM7SDWI.js.map. Download the file and inspect its contents to verify exposure of the source code."
   },
-  "timestamp": "2026-01-01T22:23:19.956157+00:00"
+  "timestamp": "2026-01-02T23:02:50.713391+00:00"
 }

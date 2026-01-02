@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import { useSession } from 'next-auth/react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -45,9 +46,15 @@ const DATABASES = [
 export default function NewScanPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
+  const { data: session, status } = useSession()
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState('')
   const [currentStep, setCurrentStep] = useState(1)
+  
+  // Check if user can use AI
+  const userCanUseAI = session?.user?.canUseAI ?? false
+  const userAIEnabled = session?.user?.aiAnalysisEnabled ?? false
+  const canEnableAI = userCanUseAI && userAIEnabled
   
   // Endpoints
   const [endpoints, setEndpoints] = useState<Endpoint[]>([])
@@ -649,6 +656,11 @@ export default function NewScanPage() {
                       Use AI to enhance vulnerability detection, provide intelligent recommendations,
                       and prioritize remediation efforts
                     </p>
+                    {!canEnableAI && (
+                      <p className="text-sm text-red-600 dark:text-red-400 mt-2 font-medium">
+                        ⚠️ AI analysis is not available for your account. Contact your administrator.
+                      </p>
+                    )}
                   </div>
                   <Switch
                     id="useAI"
@@ -661,7 +673,7 @@ export default function NewScanPage() {
                         aiModel: checked ? formData.aiModel : '',
                     })
                   }
-                  disabled={isLoading}
+                  disabled={isLoading || !canEnableAI}
                   className="ml-4"
                 />
               </div>

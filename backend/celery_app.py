@@ -1276,6 +1276,18 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
             if merged_vulnerabilities:
                 vulnerabilities = merged_vulnerabilities
             
+            # Filter out AI-detected false positives when AI analysis is enabled
+            false_positives = []
+            if ai_analysis and use_ai:
+                original_count = len(vulnerabilities)
+                false_positives = [v for v in vulnerabilities if v.get('ai_validation', {}).get('is_false_positive') or v.get('ai_disposition') == 'false_positive']
+                vulnerabilities = [v for v in vulnerabilities if not (v.get('ai_validation', {}).get('is_false_positive') or v.get('ai_disposition') == 'false_positive')]
+                
+                if false_positives:
+                    print(f"[SCAN {scan_id}] AI filtered {len(false_positives)} false positives from final report ({original_count} → {len(vulnerabilities)})")
+                    for fp in false_positives[:5]:  # Log first 5
+                        print(f"  - Filtered: {fp.get('type', 'Unknown')}: {fp.get('description', '')[:80]}")
+            
             # Second deduplication pass after AI merge to remove semantic duplicates
             # This catches cases where scanner + active_testing found the same issue
             # with different titles but AI validated both
@@ -1295,6 +1307,14 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
                     "source": "scanners_ai" if ai_analysis else "scanners",
                     "vulnerabilities": vulnerabilities
                 }
+                
+                # Add false positives to report for transparency (but separate from main vulnerabilities)
+                if false_positives:
+                    final_report["false_positives_filtered"] = {
+                        "count": len(false_positives),
+                        "items": false_positives
+                    }
+                
                 # Add AI error to report if it occurred
                 if ai_error:
                     final_report["ai_error"] = ai_error
