@@ -5,7 +5,6 @@
 ## 📖 Documentation
 
 - **[Installation Guide](INSTALLATION.md)** - Complete setup instructions
-- **[Project Plan](PROJECT_PLAN.md)** - Development roadmap
 - **[API Docs](http://localhost:8000/docs)** - Interactive API documentation (after installation)
 
 ## 🚀 Quick Links
