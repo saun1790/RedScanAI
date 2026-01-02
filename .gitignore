@@ -25,7 +25,7 @@ frontend/.env*
 *.pem
 *.crt
 *.cert
-
+.env
 # Python
 __pycache__/
 *.py[cod]
