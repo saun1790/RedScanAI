@@ -1,12 +1,12 @@
 {
   "cwe": null,
-  "vuln_type": "Node.js/JS: Exposed Source Map",
-  "finding_summary": "Source map exposed for main-PMM7SDWI.js",
+  "vuln_type": "Information: Open Port",
+  "finding_summary": "Port 443/tcp is open - ssl/https?",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.85,
+    "confidence": 0.8,
     "explanation": "",
-    "poc": "Access the source map file by visiting the URL: https://supit.upit.gov.co/main-PMM7SDWI.js.map. Download the file and inspect its contents to verify exposure of the source code."
+    "poc": "Use Nmap to verify the open port 443 on the target and check for potential vulnerabilities or misconfigurations."
   },
-  "timestamp": "2026-01-02T23:02:50.713391+00:00"
+  "timestamp": "2026-01-02T23:03:13.462404+00:00"
 }
