@@ -1,4 +1,4 @@
-# OPT - OpenPenTest v4.0
+# OPT - OpenPenTest
 
 **AI-powered vulnerability scanner with 15+ security tools and 9,000+ Nuclei templates.**
 
