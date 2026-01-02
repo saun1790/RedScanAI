@@ -56,6 +56,16 @@ export default function ServicesPage() {
         signal: AbortSignal.timeout(5000)
       })
       
+      // 1. Frontend (always online if we're here)
+      newServices.push({
+        name: 'Frontend (Next.js)',
+        status: 'online',
+        description: 'React/Next.js web application',
+        details: 'Port 3000 • Running',
+        icon: <Globe className="h-6 w-6" />,
+        lastChecked: new Date()
+      })
+
       if (response.ok) {
         const data: HealthData = await response.json()
         
@@ -65,7 +75,7 @@ export default function ServicesPage() {
         // Database status from boolean
         const dbConnected = data.database_connected === true
         
-        // Backend API
+        // 2. Backend API
         newServices.push({
           name: 'Backend API',
           status: data.status === 'healthy' ? 'online' : 'degraded',
@@ -75,17 +85,7 @@ export default function ServicesPage() {
           lastChecked: new Date()
         })
         
-        // Database - MySQL
-        newServices.push({
-          name: 'Database (MySQL)',
-          status: dbConnected ? 'online' : 'offline',
-          description: 'MySQL database for scan data and user management',
-          details: dbConnected ? `Connected • ${data.total_scans || 0} scans stored` : 'Connection failed',
-          icon: <Database className="h-6 w-6" />,
-          lastChecked: new Date()
-        })
-        
-        // Redis
+        // 3. Redis
         newServices.push({
           name: 'Redis',
           status: redisConnected ? 'online' : 'offline',
@@ -95,7 +95,7 @@ export default function ServicesPage() {
           lastChecked: new Date()
         })
         
-        // Celery Workers
+        // 4. Celery Workers
         newServices.push({
           name: 'Celery Workers',
           status: data.celery_workers > 0 ? 'online' : 'offline',
@@ -107,7 +107,7 @@ export default function ServicesPage() {
           lastChecked: new Date()
         })
         
-        // Celery Beat Scheduler
+        // 5. Celery Beat Scheduler
         newServices.push({
           name: 'Celery Beat',
           status: data.celery_workers > 0 ? 'online' : 'checking',
@@ -119,11 +119,21 @@ export default function ServicesPage() {
           lastChecked: new Date()
         })
         
+        // 6. Database - MySQL
+        newServices.push({
+          name: 'Database (MySQL)',
+          status: dbConnected ? 'online' : 'offline',
+          description: 'MySQL database for scan data and user management',
+          details: dbConnected ? `Connected • ${data.total_scans || 0} scans stored` : 'Connection failed',
+          icon: <Database className="h-6 w-6" />,
+          lastChecked: new Date()
+        })
+        
       } else {
         throw new Error('Backend returned error')
       }
     } catch (error) {
-      // Backend is down
+      // 2. Backend is down
       newServices.push({
         name: 'Backend API',
         status: 'offline',
@@ -133,16 +143,7 @@ export default function ServicesPage() {
         lastChecked: new Date()
       })
       
-      // If backend is down, we can't check other services
-      newServices.push({
-        name: 'Database (MySQL)',
-        status: 'offline',
-        description: 'MySQL database for scan data and user management',
-        details: 'Cannot verify - Backend is offline',
-        icon: <Database className="h-6 w-6" />,
-        lastChecked: new Date()
-      })
-      
+      // 3. Redis - If backend is down, we can't check
       newServices.push({
         name: 'Redis',
         status: 'offline',
@@ -152,6 +153,7 @@ export default function ServicesPage() {
         lastChecked: new Date()
       })
       
+      // 4. Celery Workers
       newServices.push({
         name: 'Celery Workers',
         status: 'offline',
@@ -161,6 +163,7 @@ export default function ServicesPage() {
         lastChecked: new Date()
       })
       
+      // 5. Celery Beat
       newServices.push({
         name: 'Celery Beat',
         status: 'offline',
@@ -169,17 +172,17 @@ export default function ServicesPage() {
         icon: <Clock className="h-6 w-6" />,
         lastChecked: new Date()
       })
+      
+      // 6. MySQL Database
+      newServices.push({
+        name: 'Database (MySQL)',
+        status: 'offline',
+        description: 'MySQL database for scan data and user management',
+        details: 'Cannot verify - Backend is offline',
+        icon: <Database className="h-6 w-6" />,
+        lastChecked: new Date()
+      })
     }
-    
-    // Check Frontend (always online if we're here)
-    newServices.push({
-      name: 'Frontend (Next.js)',
-      status: 'online',
-      description: 'React/Next.js web application',
-      details: 'Port 3000 • Running',
-      icon: <Globe className="h-6 w-6" />,
-      lastChecked: new Date()
-    })
     
     setServices(newServices)
     setLastRefresh(new Date())
@@ -384,12 +387,24 @@ export default function ServicesPage() {
               <code className="text-blue-400 text-sm font-mono">./scripts/restart_services.sh -b</code>
             </div>
             <div className="p-4 bg-slate-900 dark:bg-slate-950 rounded-lg">
+              <p className="text-xs text-slate-400 mb-2">Restart frontend only</p>
+              <code className="text-cyan-400 text-sm font-mono">./scripts/restart_services.sh -f</code>
+            </div>
+            <div className="p-4 bg-slate-900 dark:bg-slate-950 rounded-lg">
               <p className="text-xs text-slate-400 mb-2">Restart Celery only</p>
               <code className="text-purple-400 text-sm font-mono">./scripts/restart_services.sh -c</code>
             </div>
             <div className="p-4 bg-slate-900 dark:bg-slate-950 rounded-lg">
-              <p className="text-xs text-slate-400 mb-2">View backend logs</p>
-              <code className="text-cyan-400 text-sm font-mono">tail -f backend/logs/uvicorn.log</code>
+              <p className="text-xs text-slate-400 mb-2">View Backend API logs</p>
+              <code className="text-cyan-400 text-sm font-mono">tail -f logs/api_server.log</code>
+            </div>
+            <div className="p-4 bg-slate-900 dark:bg-slate-950 rounded-lg">
+              <p className="text-xs text-slate-400 mb-2">View Celery logs</p>
+              <code className="text-green-400 text-sm font-mono">tail -f logs/celery_worker.log</code>
+            </div>
+            <div className="p-4 bg-slate-900 dark:bg-slate-950 rounded-lg">
+              <p className="text-xs text-slate-400 mb-2">View Redis logs</p>
+              <code className="text-orange-400 text-sm font-mono">redis-cli monitor</code>
             </div>
           </div>
         </CardContent>

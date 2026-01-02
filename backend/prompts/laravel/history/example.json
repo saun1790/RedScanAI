@@ -6,7 +6,7 @@
     "is_false_positive": false,
     "confidence": 0.8,
     "explanation": "",
-    "poc": "Use a tool like curl to send a request to the server and observe the Server header in the response. For example: `curl -I https://sijec.cajamag.com.co`."
+    "poc": "Use a tool like curl or a browser's developer tools to inspect the HTTP response headers of the target URL. Look for the 'Server' header to confirm the version information disclosure."
   },
-  "timestamp": "2026-01-01T22:59:51.509840+00:00"
+  "timestamp": "2026-01-02T05:04:10.089885+00:00"
 }

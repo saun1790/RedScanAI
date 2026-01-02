@@ -5,6 +5,7 @@ const BACKEND_API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:800
 
 const registerSchema = z.object({
   name: z.string().min(1, 'Name is required'),
+  username: z.string().min(3, 'Username must be at least 3 characters').regex(/^[a-zA-Z0-9_-]+$/, 'Username can only contain letters, numbers, underscores and hyphens').optional().or(z.literal('')),
   email: z.string().email('Invalid email address'),
   password: z.string().min(8, 'Password must be at least 8 characters'),
 });
@@ -21,7 +22,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const { name, email, password } = validation.data;
+    const { name, username, email, password } = validation.data;
 
     // Call backend to register user
     const response = await fetch(`${BACKEND_API_URL}/auth/register`, {
@@ -29,7 +30,7 @@ export async function POST(request: Request) {
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ name, email, password }),
+      body: JSON.stringify({ name, username: username || undefined, email, password }),
     });
 
     if (!response.ok) {

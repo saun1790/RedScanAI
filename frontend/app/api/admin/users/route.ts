@@ -17,10 +17,10 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Check if user is SUPER_ADMIN or ADMIN
-    if (session.user.role !== UserRole.SUPER_ADMIN && session.user.role !== UserRole.ADMIN) {
+    // Check if user is SUPER_ADMIN only
+    if (session.user.role !== UserRole.SUPER_ADMIN) {
       return NextResponse.json(
-        { error: 'Forbidden - Admin access required' },
+        { error: 'Forbidden - Super Admin access required' },
         { status: 403 }
       );
     }

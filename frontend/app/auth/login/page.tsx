@@ -15,7 +15,9 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { Shield, Lock } from 'lucide-react'
+import { Shield, Lock, ShieldCheck } from 'lucide-react'
+
+const BACKEND_API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
 export default function LoginPage() {
   const router = useRouter()
@@ -25,6 +27,11 @@ export default function LoginPage() {
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [mousePosition, setMousePosition] = useState({ x: 0, y: 0 })
+  
+  // 2FA state
+  const [requires2FA, setRequires2FA] = useState(false)
+  const [twoFactorCode, setTwoFactorCode] = useState('')
+  const [tempCredentials, setTempCredentials] = useState<{email: string, password: string} | null>(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -112,6 +119,31 @@ export default function LoginPage() {
     setIsLoading(true)
 
     try {
+      // First, check if user exists and requires 2FA
+      const checkResponse = await fetch(`${BACKEND_API_URL}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      })
+
+      if (!checkResponse.ok) {
+        setError('Invalid email or password')
+        setIsLoading(false)
+        return
+      }
+
+      const data = await checkResponse.json()
+      
+      // Check if user requires 2FA
+      if (data.user.requires2FA) {
+        // Store credentials temporarily and show 2FA input
+        setTempCredentials({ email, password })
+        setRequires2FA(true)
+        setIsLoading(false)
+        return
+      }
+
+      // If no 2FA required, proceed with normal login
       const result = await signIn('credentials', {
         email,
         password,
@@ -128,6 +160,72 @@ export default function LoginPage() {
     } finally {
       setIsLoading(false)
     }
+  }
+
+  const handle2FASubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError('')
+    setIsLoading(true)
+
+    try {
+      if (!tempCredentials) {
+        setError('Session expired. Please login again.')
+        setRequires2FA(false)
+        setIsLoading(false)
+        return
+      }
+
+      // Send login request with 2FA code
+      const loginResponse = await fetch(`${BACKEND_API_URL}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: tempCredentials.email,
+          password: tempCredentials.password,
+          twoFactorCode: twoFactorCode,
+        }),
+      })
+
+      if (!loginResponse.ok) {
+        const errorData = await loginResponse.json()
+        setError(errorData.detail || 'Invalid verification code')
+        setIsLoading(false)
+        return
+      }
+
+      const data = await loginResponse.json()
+      
+      // Check if we received a temporary token
+      if (!data.tempToken) {
+        setError('Authentication failed. Please try again.')
+        setIsLoading(false)
+        return
+      }
+
+      // Use the temporary token to authenticate with NextAuth
+      const result = await signIn('credentials', {
+        tempToken: data.tempToken,
+        redirect: false,
+      })
+
+      if (result?.error) {
+        setError('Authentication failed')
+      } else {
+        // If successful, redirect to dashboard
+        router.push('/dashboard')
+      }
+    } catch (err) {
+      setError('An error occurred. Please try again.')
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const handleBack = () => {
+    setRequires2FA(false)
+    setTwoFactorCode('')
+    setTempCredentials(null)
+    setError('')
   }
 
   return (
@@ -164,70 +262,122 @@ export default function LoginPage() {
         <CardHeader className="space-y-1">
           <div className="flex items-center justify-center mb-4">
             <div className="w-16 h-16 rounded-full bg-gradient-to-br from-green-400 to-cyan-600 flex items-center justify-center">
-              <Shield className="h-8 w-8 text-white" />
+              {requires2FA ? <ShieldCheck className="h-8 w-8 text-white" /> : <Shield className="h-8 w-8 text-white" />}
             </div>
           </div>
           <CardTitle className="text-2xl text-center bg-clip-text text-transparent bg-gradient-to-r from-green-400 to-cyan-400">
             OPT - OpenPenTest
           </CardTitle>
           <CardDescription className="text-center text-gray-400">
-            Sign in to your account to continue
+            {requires2FA ? 'Enter your 2FA code' : 'Sign in to your account to continue'}
           </CardDescription>
         </CardHeader>
-        <form onSubmit={handleSubmit}>
-          <CardContent className="space-y-4">
-            {error && (
-              <div className="bg-red-900/50 border border-red-500/50 text-red-200 px-4 py-3 rounded backdrop-blur-sm">
-                {error}
+        
+        {!requires2FA ? (
+          <form onSubmit={handleSubmit}>
+            <CardContent className="space-y-4">
+              {error && (
+                <div className="bg-red-900/50 border border-red-500/50 text-red-200 px-4 py-3 rounded backdrop-blur-sm">
+                  {error}
+                </div>
+              )}
+              <div className="space-y-2">
+                <Label htmlFor="email" className="text-gray-300">Email or Username</Label>
+                <Input
+                  id="email"
+                  type="text"
+                  placeholder="you@example.com or username"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                  disabled={isLoading}
+                  className="bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500"
+                />
               </div>
-            )}
-            <div className="space-y-2">
-              <Label htmlFor="email" className="text-gray-300">Email</Label>
-              <Input
-                id="email"
-                type="email"
-                placeholder="you@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
+              <div className="space-y-2">
+                <Label htmlFor="password" className="text-gray-300">Password</Label>
+                <Input
+                  id="password"
+                  type="password"
+                  placeholder="••••••••"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  disabled={isLoading}
+                  className="bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500"
+                />
+              </div>
+            </CardContent>
+            <CardFooter className="flex flex-col space-y-4">
+              <Button
+                type="submit"
+                className="w-full bg-gradient-to-r from-green-600 to-green-500 hover:from-green-700 hover:to-green-600 text-white font-semibold"
                 disabled={isLoading}
-                className="bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="password" className="text-gray-300">Password</Label>
-              <Input
-                id="password"
-                type="password"
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                disabled={isLoading}
-                className="bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500"
-              />
-            </div>
-          </CardContent>
-          <CardFooter className="flex flex-col space-y-4">
-            <Button
-              type="submit"
-              className="w-full bg-gradient-to-r from-green-600 to-green-500 hover:from-green-700 hover:to-green-600 text-white font-semibold"
-              disabled={isLoading}
-            >
-              <Lock className="w-4 h-4 mr-2" />
-              {isLoading ? 'Signing in...' : 'Sign in'}
-            </Button>
-            <p className="text-sm text-center text-gray-400">
-              Don&apos;t have an account?{' '}
-              <Link
-                href="/auth/register"
-                className="text-cyan-400 hover:text-cyan-300 hover:underline font-semibold"
               >
-                Sign up
-              </Link>
-            </p>
-          </CardFooter>
-        </form>
+                <Lock className="w-4 h-4 mr-2" />
+                {isLoading ? 'Signing in...' : 'Sign in'}
+              </Button>
+              <p className="text-sm text-center text-gray-400">
+                Don&apos;t have an account?{' '}
+                <Link
+                  href="/auth/register"
+                  className="text-cyan-400 hover:text-cyan-300 hover:underline font-semibold"
+                >
+                  Sign up
+                </Link>
+              </p>
+            </CardFooter>
+          </form>
+        ) : (
+          <form onSubmit={handle2FASubmit}>
+            <CardContent className="space-y-4">
+              {error && (
+                <div className="bg-red-900/50 border border-red-500/50 text-red-200 px-4 py-3 rounded backdrop-blur-sm">
+                  {error}
+                </div>
+              )}
+              <div className="bg-cyan-900/30 border border-cyan-500/50 text-cyan-200 px-4 py-3 rounded backdrop-blur-sm">
+                <p className="text-sm">
+                  Two-factor authentication is enabled for your account. Enter the 6-digit code from your authenticator app.
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="twoFactorCode" className="text-gray-300">Authentication Code</Label>
+                <Input
+                  id="twoFactorCode"
+                  type="text"
+                  placeholder="000000"
+                  value={twoFactorCode}
+                  onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  required
+                  disabled={isLoading}
+                  maxLength={6}
+                  className="bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 text-center text-2xl tracking-widest"
+                  autoFocus
+                />
+              </div>
+            </CardContent>
+            <CardFooter className="flex flex-col space-y-4">
+              <Button
+                type="submit"
+                className="w-full bg-gradient-to-r from-green-600 to-green-500 hover:from-green-700 hover:to-green-600 text-white font-semibold"
+                disabled={isLoading || twoFactorCode.length !== 6}
+              >
+                <ShieldCheck className="w-4 h-4 mr-2" />
+                {isLoading ? 'Verifying...' : 'Verify Code'}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleBack}
+                disabled={isLoading}
+                className="w-full bg-gray-800/50 border-gray-700 text-gray-300 hover:bg-gray-700/50"
+              >
+                Back to Login
+              </Button>
+            </CardFooter>
+          </form>
+        )}
       </Card>
     </div>
   )

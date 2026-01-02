@@ -22,6 +22,7 @@ import { UserRole, getRoleDisplayName } from '@/lib/roles'
 interface User {
   id: string
   name: string | null
+  username: string | null
   email: string
   role: string
   organization: string | null
@@ -48,6 +49,7 @@ export default function EditUserPage() {
 
   // Form fields
   const [name, setName] = useState('')
+  const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
   const [role, setRole] = useState('USER')
   const [organization, setOrganization] = useState('')
@@ -60,7 +62,8 @@ export default function EditUserPage() {
     if (status === 'unauthenticated') {
       router.push('/auth/login')
     } else if (status === 'authenticated') {
-      if (session?.user?.role !== 'SUPER_ADMIN' && session?.user?.role !== 'ADMIN') {
+      // Only SUPER_ADMIN can edit users
+      if (session?.user?.role !== 'SUPER_ADMIN') {
         router.push('/dashboard')
       }
     }
@@ -82,6 +85,7 @@ export default function EditUserPage() {
 
         // Populate form
         setName(data.name || '')
+        setUsername(data.username || '')
         setEmail(data.email)
         setRole(data.role)
         setOrganization(data.organization || '')
@@ -111,6 +115,7 @@ export default function EditUserPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: name || null,
+          username: username || null,
           role,
           organization: organization || null,
           isActive,
@@ -174,14 +179,14 @@ export default function EditUserPage() {
       <div className="mb-6">
         <Link
           href="/dashboard/users"
-          className="inline-flex items-center text-sm text-slate-600 hover:text-slate-900 mb-4"
+          className="inline-flex items-center text-sm text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white mb-4"
         >
           <ArrowLeft className="h-4 w-4 mr-1" />
           Back to Users
         </Link>
         <div>
-          <h1 className="text-3xl font-bold text-slate-900">Edit User</h1>
-          <p className="text-slate-600 mt-1">
+          <h1 className="text-3xl font-bold text-slate-900 dark:text-white">Edit User</h1>
+          <p className="text-slate-600 dark:text-slate-400 mt-1">
             Update user information, role, and permissions
           </p>
         </div>
@@ -213,24 +218,24 @@ export default function EditUserPage() {
 
       {/* User Info Card */}
       {user && (
-        <Card className="mb-6 bg-slate-50">
+        <Card className="mb-6 bg-slate-50 dark:bg-slate-900/50">
           <CardContent className="pt-6">
             <div className="grid grid-cols-2 gap-4 text-sm">
               <div>
-                <p className="text-slate-600">User ID</p>
-                <p className="font-mono text-xs text-slate-900">{user.id}</p>
+                <p className="text-slate-600 dark:text-slate-400">User ID</p>
+                <p className="font-mono text-xs text-slate-900 dark:text-slate-200">{user.id}</p>
               </div>
               <div>
-                <p className="text-slate-600">Created</p>
-                <p className="text-slate-900">{new Date(user.createdAt).toLocaleDateString()}</p>
+                <p className="text-slate-600 dark:text-slate-400">Created</p>
+                <p className="text-slate-900 dark:text-slate-200">{new Date(user.createdAt).toLocaleDateString()}</p>
               </div>
               <div>
-                <p className="text-slate-600">Total Scans</p>
-                <p className="text-slate-900">{user._count?.scans || 0}</p>
+                <p className="text-slate-600 dark:text-slate-400">Total Scans</p>
+                <p className="text-slate-900 dark:text-slate-200">{user._count?.scans || 0}</p>
               </div>
               <div>
-                <p className="text-slate-600">Current Status</p>
-                <p className={user.isActive ? 'text-green-700' : 'text-red-700'}>
+                <p className="text-slate-600 dark:text-slate-400">Current Status</p>
+                <p className={user.isActive ? 'text-green-700 dark:text-green-500' : 'text-red-700 dark:text-red-500'}>
                   {user.isActive ? 'Active' : 'Inactive'}
                 </p>
               </div>
@@ -257,9 +262,9 @@ export default function EditUserPage() {
                 type="email"
                 value={email}
                 disabled
-                className="bg-slate-100"
+                className="bg-slate-100 dark:bg-slate-800 dark:text-slate-400"
               />
-              <p className="text-xs text-slate-500">Email cannot be changed</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Email cannot be changed</p>
             </div>
 
             {/* Name */}
@@ -272,6 +277,20 @@ export default function EditUserPage() {
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Enter full name"
               />
+            </div>
+
+            {/* Username */}
+            <div className="space-y-2">
+              <Label htmlFor="username">Username</Label>
+              <Input
+                id="username"
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Enter username (optional)"
+                className="dark:bg-slate-800 dark:text-white"
+              />
+              <p className="text-xs text-slate-500 dark:text-slate-400">Can be used to login instead of email</p>
             </div>
 
             {/* Role (SUPER_ADMIN only) */}
@@ -301,7 +320,7 @@ export default function EditUserPage() {
                 </SelectContent>
               </Select>
               {session?.user?.role !== 'SUPER_ADMIN' && (
-                <p className="text-xs text-slate-500">Only Super Admins can change roles</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Only Super Admins can change roles</p>
               )}
             </div>
 
@@ -328,15 +347,15 @@ export default function EditUserPage() {
                 min="-1"
                 max="1000"
               />
-              <p className="text-xs text-slate-500">Set to -1 for unlimited scans</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Set to -1 for unlimited scans</p>
             </div>
 
             {/* Switches */}
-            <div className="space-y-4 pt-4 border-t">
+            <div className="space-y-4 pt-4 border-t dark:border-slate-700">
               <div className="flex items-center justify-between">
                 <div className="space-y-0.5">
                   <Label htmlFor="isActive">Account Status</Label>
-                  <p className="text-sm text-slate-500">
+                  <p className="text-sm text-slate-500 dark:text-slate-400">
                     Inactive users cannot login
                   </p>
                 </div>
@@ -350,7 +369,7 @@ export default function EditUserPage() {
               <div className="flex items-center justify-between">
                 <div className="space-y-0.5">
                   <Label htmlFor="canUseAI">AI Access</Label>
-                  <p className="text-sm text-slate-500">
+                  <p className="text-sm text-slate-500 dark:text-slate-400">
                     Allow user to use AI-powered analysis
                   </p>
                 </div>
@@ -363,11 +382,11 @@ export default function EditUserPage() {
             </div>
 
             {/* Actions */}
-            <div className="flex gap-3 pt-6 border-t">
+            <div className="flex gap-3 pt-6 border-t dark:border-slate-700">
               <Button
                 type="submit"
                 disabled={saving}
-                className="bg-purple-600 hover:bg-purple-700"
+                className="bg-purple-600 hover:bg-purple-700 dark:bg-purple-600 dark:hover:bg-purple-700"
               >
                 <Save className="h-4 w-4 mr-2" />
                 {saving ? 'Saving...' : 'Save Changes'}

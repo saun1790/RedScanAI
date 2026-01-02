@@ -465,17 +465,27 @@ export default function ArchitecturePage() {
                       <div className="font-semibold text-blue-600 mb-1">JWT (JSON Web Tokens)</div>
                       <ul className="text-xs text-slate-600 dark:text-slate-400 space-y-1">
                         <li>• Algorithm: <code>HS256</code></li>
-                        <li>• Expiry: 24 hours</li>
-                        <li>• Payload: {'{user_id, email, exp}'}</li>
-                        <li>• Secret: <code>JWT_SECRET</code> env var</li>
+                        <li>• Expiry: 30 days</li>
+                        <li>• Payload: {'{user_id, email, role, exp}'}</li>
+                        <li>• Secret: <code>NEXTAUTH_SECRET</code> env var</li>
+                      </ul>
+                    </div>
+                    <div className="p-3 bg-cyan-50 dark:bg-cyan-900/20 rounded-lg">
+                      <div className="font-semibold text-cyan-600 mb-1">Two-Factor Authentication (2FA)</div>
+                      <ul className="text-xs text-slate-600 dark:text-slate-400 space-y-1">
+                        <li>• Protocol: <code>TOTP (RFC 6238)</code></li>
+                        <li>• Time window: 30 seconds</li>
+                        <li>• Compatible: Google/Microsoft Authenticator</li>
+                        <li>• Secrets encrypted with Fernet</li>
+                        <li>• Temporary tokens: 2-minute TTL in Redis</li>
+                        <li>• Username or email login supported</li>
                       </ul>
                     </div>
                     <div className="p-3 bg-green-50 dark:bg-green-900/20 rounded-lg">
                       <div className="font-semibold text-green-600 mb-1">Password Hashing</div>
                       <ul className="text-xs text-slate-600 dark:text-slate-400 space-y-1">
-                        <li>• Library: <code>passlib</code></li>
-                        <li>• Algorithm: <code>bcrypt</code></li>
-                        <li>• Rounds: 12</li>
+                        <li>• Library: <code>bcrypt</code></li>
+                        <li>• Cost factor: 12</li>
                         <li>• Never stored in plain text</li>
                       </ul>
                     </div>
@@ -488,9 +498,10 @@ export default function ArchitecturePage() {
                       <div className="font-semibold text-purple-600 mb-1">API Key Encryption</div>
                       <ul className="text-xs text-slate-600 dark:text-slate-400 space-y-1">
                         <li>• Library: <code>cryptography.Fernet</code></li>
-                        <li>• Symmetric encryption</li>
+                        <li>• Symmetric encryption (AES-128)</li>
                         <li>• Key: <code>ENCRYPTION_KEY</code> env var</li>
                         <li>• Used for: OpenAI, Gemini, Claude keys</li>
+                        <li>• Also encrypts: 2FA secrets</li>
                       </ul>
                     </div>
                     <div className="p-3 bg-orange-50 dark:bg-orange-900/20 rounded-lg">
@@ -499,6 +510,16 @@ export default function ArchitecturePage() {
                         <li>• Production: TLS 1.3 required</li>
                         <li>• Development: HTTP (localhost)</li>
                         <li>• Certificates: Let's Encrypt</li>
+                      </ul>
+                    </div>
+                    <div className="p-3 bg-red-50 dark:bg-red-900/20 rounded-lg">
+                      <div className="font-semibold text-red-600 mb-1">2FA Security Flow</div>
+                      <ul className="text-xs text-slate-600 dark:text-slate-400 space-y-1">
+                        <li>1. Login with password → Check 2FA status</li>
+                        <li>2. If enabled → Request TOTP code</li>
+                        <li>3. Backend validates code → Generate temp token</li>
+                        <li>4. Frontend uses token → Create NextAuth session</li>
+                        <li>5. Token destroyed (one-time use)</li>
                       </ul>
                     </div>
                   </div>

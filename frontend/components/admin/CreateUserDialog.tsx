@@ -36,22 +36,22 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
 
   // Form fields
   const [name, setName] = useState('')
+  const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [role, setRole] = useState('USER')
   const [organization, setOrganization] = useState('')
   const [canUseAI, setCanUseAI] = useState(true)
-  const [aiAnalysisEnabled, setAiAnalysisEnabled] = useState(true)
   const [maxScansPerDay, setMaxScansPerDay] = useState(10)
 
   const resetForm = () => {
     setName('')
+    setUsername('')
     setEmail('')
     setPassword('')
     setRole('USER')
     setOrganization('')
     setCanUseAI(true)
-    setAiAnalysisEnabled(true)
     setMaxScansPerDay(10)
     setError('')
     setSuccess(false)
@@ -69,11 +69,11 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: name || null,
+          username: username || null,
           email,
           password,
           role,
           organization: organization || null,
-          aiAnalysisEnabled,
           canUseAI,
           maxScansPerDay: parseInt(maxScansPerDay.toString()) || 10,
         })
@@ -112,17 +112,17 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
           Add User
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[500px]">
+      <DialogContent className="sm:max-w-[500px] max-h-[90vh] overflow-y-auto dark:bg-slate-900">
         <DialogHeader>
-          <DialogTitle>Create New User</DialogTitle>
-          <DialogDescription>
+          <DialogTitle className="dark:text-white">Create New User</DialogTitle>
+          <DialogDescription className="dark:text-slate-400">
             Add a new user to the system. An email will be sent with login credentials.
           </DialogDescription>
         </DialogHeader>
 
         {/* Success Message */}
         {success && (
-          <div className="flex items-center gap-3 p-3 bg-green-50 border border-green-200 rounded-lg text-green-700">
+          <div className="flex items-center gap-3 p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg text-green-700 dark:text-green-400">
             <CheckCircle className="h-5 w-5" />
             <p className="text-sm font-medium">User created successfully!</p>
           </div>
@@ -130,7 +130,7 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
 
         {/* Error Message */}
         {error && (
-          <div className="flex items-center gap-3 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700">
+          <div className="flex items-center gap-3 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-400">
             <AlertCircle className="h-5 w-5" />
             <p className="text-sm">{error}</p>
           </div>
@@ -138,7 +138,7 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="email">Email *</Label>
+            <Label htmlFor="email" className="dark:text-slate-200">Email *</Label>
             <Input
               id="email"
               type="email"
@@ -146,22 +146,37 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
               onChange={(e) => setEmail(e.target.value)}
               placeholder="user@example.com"
               required
+              className="dark:bg-slate-800 dark:border-slate-700 dark:text-white"
             />
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="name">Full Name</Label>
+            <Label htmlFor="name" className="dark:text-slate-200">Full Name</Label>
             <Input
               id="name"
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="John Doe"
+              className="dark:bg-slate-800 dark:border-slate-700 dark:text-white"
             />
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="password">Password *</Label>
+            <Label htmlFor="username" className="dark:text-slate-200">Username</Label>
+            <Input
+              id="username"
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="johndoe"
+              className="dark:bg-slate-800 dark:border-slate-700 dark:text-white"
+            />
+            <p className="text-xs text-slate-500 dark:text-slate-400">Optional. Can be used to login instead of email.</p>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="password" className="dark:text-slate-200">Password *</Label>
             <Input
               id="password"
               type="password"
@@ -170,26 +185,27 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
               placeholder="Minimum 8 characters"
               required
               minLength={8}
+              className="dark:bg-slate-800 dark:border-slate-700 dark:text-white"
             />
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="role">Role</Label>
+            <Label htmlFor="role" className="dark:text-slate-200">Role</Label>
             <Select value={role} onValueChange={setRole}>
-              <SelectTrigger id="role">
+              <SelectTrigger id="role" className="dark:bg-slate-800 dark:border-slate-700 dark:text-white">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="SUPER_ADMIN">
+              <SelectContent className="dark:bg-slate-800 dark:border-slate-700">
+                <SelectItem value="SUPER_ADMIN" className="dark:text-white dark:focus:bg-slate-700">
                   {getRoleDisplayName('SUPER_ADMIN')}
                 </SelectItem>
-                <SelectItem value="ADMIN">
+                <SelectItem value="ADMIN" className="dark:text-white dark:focus:bg-slate-700">
                   {getRoleDisplayName('ADMIN')}
                 </SelectItem>
-                <SelectItem value="USER">
+                <SelectItem value="USER" className="dark:text-white dark:focus:bg-slate-700">
                   {getRoleDisplayName('USER')}
                 </SelectItem>
-                <SelectItem value="VIEWER">
+                <SelectItem value="VIEWER" className="dark:text-white dark:focus:bg-slate-700">
                   {getRoleDisplayName('VIEWER')}
                 </SelectItem>
               </SelectContent>
@@ -197,18 +213,19 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="organization">Organization</Label>
+            <Label htmlFor="organization" className="dark:text-slate-200">Organization</Label>
             <Input
               id="organization"
               type="text"
               value={organization}
               onChange={(e) => setOrganization(e.target.value)}
               placeholder="Company or team name"
+              className="dark:bg-slate-800 dark:border-slate-700 dark:text-white"
             />
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="maxScans">Max Scans Per Day</Label>
+            <Label htmlFor="maxScans" className="dark:text-slate-200">Max Scans Per Day</Label>
             <Input
               id="maxScans"
               type="number"
@@ -216,15 +233,16 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
               onChange={(e) => setMaxScansPerDay(parseInt(e.target.value) || 0)}
               min="-1"
               max="1000"
+              className="dark:bg-slate-800 dark:border-slate-700 dark:text-white"
             />
-            <p className="text-xs text-slate-500">Set to -1 for unlimited</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Set to -1 for unlimited</p>
           </div>
 
-          <div className="flex items-center justify-between pt-2">
+          <div className="flex items-center justify-between pt-2 pb-2 border-t dark:border-slate-700">
             <div className="space-y-0.5">
-              <Label htmlFor="canUseAI">AI Access</Label>
-              <p className="text-sm text-slate-500">
-                Allow AI-powered analysis
+              <Label htmlFor="canUseAI" className="dark:text-slate-200">AI Access</Label>
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                Allow AI-powered vulnerability analysis
               </p>
             </div>
             <Switch
@@ -234,33 +252,20 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
             />
           </div>
 
-          <div className="flex items-center justify-between pt-2">
-            <div className="space-y-0.5">
-              <Label htmlFor="aiAnalysisEnabled">AI Analysis Enabled</Label>
-              <p className="text-sm text-slate-500">
-                Enable AI analysis for this user
-              </p>
-            </div>
-            <Switch
-              id="aiAnalysisEnabled"
-              checked={aiAnalysisEnabled}
-              onCheckedChange={setAiAnalysisEnabled}
-            />
-          </div>
-
           <DialogFooter className="pt-4">
             <Button
               type="button"
               variant="outline"
               onClick={() => setOpen(false)}
               disabled={loading}
+              className="dark:border-slate-700 dark:hover:bg-slate-800"
             >
               Cancel
             </Button>
             <Button
               type="submit"
               disabled={loading || success}
-              className="bg-purple-600 hover:bg-purple-700"
+              className="bg-purple-600 hover:bg-purple-700 dark:bg-purple-600 dark:hover:bg-purple-700"
             >
               {loading ? 'Creating...' : 'Create User'}
             </Button>

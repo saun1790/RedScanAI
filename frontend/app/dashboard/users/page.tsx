@@ -23,20 +23,30 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Shield, Edit, Trash2, CheckCircle, XCircle, ArrowLeft } from 'lucide-react'
+import { Shield, Edit, Trash2, CheckCircle, XCircle, ArrowLeft, ShieldCheck, ShieldOff, AlertTriangle } from 'lucide-react'
 import Link from 'next/link'
 import { UserRole, getRoleDisplayName, getRoleBadgeColor } from '@/lib/roles'
 import { CreateUserDialog } from '@/components/admin/CreateUserDialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 
 interface User {
   id: string
   name: string | null
+  username: string | null
   email: string
   role: string
   organization: string | null
   isActive: boolean
   canUseAI: boolean
   maxScansPerDay: number
+  twoFactorEnabled?: boolean
   createdAt: string
   _count?: {
     scans: number
@@ -47,6 +57,7 @@ export default function UsersAdminPage() {
   const { data: session, status } = useSession()
   const router = useRouter()
   const [users, setUsers] = useState<User[]>([])
+  const [reset2FADialog, setReset2FADialog] = useState<{ open: boolean; userId: string; userEmail: string }>({ open: false, userId: '', userEmail: '' })
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('')
   const [roleFilter, setRoleFilter] = useState('all')
@@ -56,7 +67,8 @@ export default function UsersAdminPage() {
     if (status === 'unauthenticated') {
       router.push('/auth/login')
     } else if (status === 'authenticated') {
-      if (session?.user?.role !== 'SUPER_ADMIN' && session?.user?.role !== 'ADMIN') {
+      // Only SUPER_ADMIN can access user management
+      if (session?.user?.role !== 'SUPER_ADMIN') {
         router.push('/dashboard')
       }
     }
@@ -99,6 +111,30 @@ export default function UsersAdminPage() {
     }
   }
 
+  const open2FAResetDialog = (userId: string, userEmail: string) => {
+    setReset2FADialog({ open: true, userId, userEmail })
+  }
+
+  const confirmReset2FA = async () => {
+    try {
+      const response = await fetch(`/api/admin/users/${reset2FADialog.userId}/reset-2fa`, {
+        method: 'POST',
+      })
+
+      if (response.ok) {
+        toast.success('2FA reset successfully')
+        loadUsers()
+        setReset2FADialog({ open: false, userId: '', userEmail: '' })
+      } else {
+        const error = await response.json()
+        toast.error(error.message || 'Failed to reset 2FA')
+      }
+    } catch (error) {
+      console.error('Failed to reset 2FA:', error)
+      toast.error('Failed to reset 2FA')
+    }
+  }
+
   const deleteUser = async (userId: string) => {
     const user = users.find(u => u.id === userId)
 
@@ -138,7 +174,8 @@ export default function UsersAdminPage() {
 
   const filteredUsers = users.filter(user => {
     const matchesSearch = user.name?.toLowerCase().includes(filter.toLowerCase()) ||
-                         user.email.toLowerCase().includes(filter.toLowerCase())
+                         user.email.toLowerCase().includes(filter.toLowerCase()) ||
+                         user.username?.toLowerCase().includes(filter.toLowerCase())
     const matchesRole = roleFilter === 'all' || user.role === roleFilter
     return matchesSearch && matchesRole
   })
@@ -177,7 +214,7 @@ export default function UsersAdminPage() {
               <Label htmlFor="search">Search</Label>
               <Input
                 id="search"
-                placeholder="Search by name or email..."
+                placeholder="Search by name, username or email..."
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
               />
@@ -221,6 +258,7 @@ export default function UsersAdminPage() {
                 <TableHead>Scans</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>AI Access</TableHead>
+                <TableHead>2FA</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -230,6 +268,9 @@ export default function UsersAdminPage() {
                   <TableCell>
                     <div>
                       <div className="font-medium dark:text-white">{user.name || 'N/A'}</div>
+                      {user.username && (
+                        <div className="text-xs text-purple-600 dark:text-purple-400 font-mono">@{user.username}</div>
+                      )}
                       <div className="text-sm text-slate-500 dark:text-slate-400">{user.email}</div>
                     </div>
                   </TableCell>
@@ -269,6 +310,23 @@ export default function UsersAdminPage() {
                         <span className="text-slate-500 dark:text-slate-400">No</span>
                       )}
                     </span>
+                  </TableCell>
+                  <TableCell>
+                    {user.twoFactorEnabled ? (
+                      <div className="flex items-center gap-2">
+                        <ShieldCheck className="h-4 w-4 text-green-600" />
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => open2FAResetDialog(user.id, user.email)}
+                          className="text-xs text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950"
+                        >
+                          Reset
+                        </Button>
+                      </div>
+                    ) : (
+                      <ShieldOff className="h-4 w-4 text-slate-400" />
+                    )}
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-2">
@@ -314,6 +372,44 @@ export default function UsersAdminPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Reset 2FA Confirmation Dialog */}
+      <Dialog open={reset2FADialog.open} onOpenChange={(open) => setReset2FADialog({ ...reset2FADialog, open })}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <div className="flex items-center gap-2 mb-2">
+              <div className="w-10 h-10 rounded-full bg-red-100 dark:bg-red-900/30 flex items-center justify-center">
+                <AlertTriangle className="h-5 w-5 text-red-600 dark:text-red-400" />
+              </div>
+              <DialogTitle className="dark:text-white">Reset Two-Factor Authentication</DialogTitle>
+            </div>
+            <DialogDescription className="dark:text-slate-400">
+              Are you sure you want to reset 2FA for <span className="font-semibold text-slate-900 dark:text-white">{reset2FADialog.userEmail}</span>?
+              <br />
+              <br />
+              This will disable their 2FA and they will need to set it up again.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setReset2FADialog({ open: false, userId: '', userEmail: '' })}
+              className="dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={confirmReset2FA}
+              className="bg-red-600 hover:bg-red-700 dark:bg-red-600 dark:hover:bg-red-700"
+            >
+              Reset 2FA
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

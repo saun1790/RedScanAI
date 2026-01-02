@@ -149,20 +149,32 @@ mysql -u openpentest -p openpentest
 ```
 
 ```sql
-INSERT INTO User (id, name, email, password, role, organization, isActive, canUseAI, maxScansPerDay, createdAt)
+INSERT INTO User (id, name, username, email, password, role, organization, isActive, canUseAI, maxScansPerDay, createdAt, updatedAt)
 VALUES (
     UUID(),
     'Administrator',
+    'admin',
     'admin@openpentest.com',
     '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewY5GyYIBwtK112u',
     'SUPER_ADMIN',
     'OpenPenTest',
-    1, 1, 100, NOW()
+    1, 1, 100, NOW(), NOW()
 );
 EXIT;
 ```
 
-> **Default credentials:** `admin@openpentest.com` / `admin123`
+> **Default credentials:** 
+> - Email: `admin@openpentest.com` / Password: `admin123`
+> - Username: `admin` / Password: `admin123`
+>
+> ⚠️ **Security**: Change this password immediately after first login.
+> 
+> **Enable 2FA** (recommended):
+> 1. Login to http://localhost:3000
+> 2. Go to Profile → Two-Factor Authentication
+> 3. Scan QR code with Google Authenticator or Microsoft Authenticator
+> 4. Enter 6-digit code to enable
+> 5. Future logins will require the 2FA code
 
 ---
 
@@ -551,12 +563,76 @@ WantedBy=multi-user.target
 
 **Note:** If using RHEL/Rocky Linux, change `User=www-data` to `User=nginx` in all service files.
 
-Enable services:
+Enable and start services:
 
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl enable openpentest-backend openpentest-celery openpentest-frontend
 sudo systemctl start openpentest-backend openpentest-celery openpentest-frontend
+```
+
+### 19. Service Management Commands
+
+Once services are installed, you can manage them with these commands:
+
+#### Ubuntu/Debian
+```bash
+# Start all services
+sudo service openpentest-backend start
+sudo service openpentest-celery start
+sudo service openpentest-frontend start
+
+# Stop all services
+sudo service openpentest-backend stop
+sudo service openpentest-celery stop
+sudo service openpentest-frontend stop
+
+# Restart all services
+sudo service openpentest-backend restart
+sudo service openpentest-celery restart
+sudo service openpentest-frontend restart
+
+# Check status
+sudo service openpentest-backend status
+sudo service openpentest-celery status
+sudo service openpentest-frontend status
+```
+
+#### Rocky Linux/RHEL
+```bash
+# Start all services
+sudo systemctl start openpentest-backend
+sudo systemctl start openpentest-celery
+sudo systemctl start openpentest-frontend
+
+# Stop all services
+sudo systemctl stop openpentest-backend
+sudo systemctl stop openpentest-celery
+sudo systemctl stop openpentest-frontend
+
+# Restart all services
+sudo systemctl restart openpentest-backend
+sudo systemctl restart openpentest-celery
+sudo systemctl restart openpentest-frontend
+
+# Check status
+sudo systemctl status openpentest-backend
+sudo systemctl status openpentest-celery
+sudo systemctl status openpentest-frontend
+
+# View logs
+sudo journalctl -u openpentest-backend -f
+sudo journalctl -u openpentest-celery -f
+sudo journalctl -u openpentest-frontend -f
+```
+
+#### Quick Restart All (after code updates)
+```bash
+# Ubuntu/Debian
+sudo service openpentest-backend restart && sudo service openpentest-celery restart && sudo service openpentest-frontend restart
+
+# Rocky Linux/RHEL
+sudo systemctl restart openpentest-backend openpentest-celery openpentest-frontend
 ```
 
 ---

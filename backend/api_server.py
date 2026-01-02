@@ -43,6 +43,10 @@ from database import (
 )
 from encryption import encrypt_api_key, decrypt_api_key
 from auth_jwt import get_current_user_from_token, require_admin, require_super_admin
+from two_factor_auth import (
+    generate_2fa_secret, generate_qr_code, verify_totp_code,
+    encrypt_2fa_secret, decrypt_2fa_secret, validate_totp_code_format
+)
 import bcrypt
 
 # ============================================================================
@@ -2334,16 +2338,20 @@ async def check_global_ai_keys():
 class LoginRequest(BaseModel):
     email: str
     password: str
+    twoFactorCode: Optional[str] = None
 
 class LoginResponse(BaseModel):
     user: Dict[str, Any]
+    tempToken: Optional[str] = None
 
 @app.post("/auth/login", response_model=LoginResponse)
 async def login(request: LoginRequest, db: Session = Depends(get_db)):
     """Authenticate user and return user data"""
     try:
-        # Find user by email
-        user = db.query(DBUser).filter(DBUser.email == request.email).first()
+        # Find user by email or username
+        user = db.query(DBUser).filter(
+            (DBUser.email == request.email) | (DBUser.username == request.email)
+        ).first()
         
         if not user or not user.password:
             raise HTTPException(status_code=401, detail="Invalid credentials")
@@ -2356,7 +2364,64 @@ async def login(request: LoginRequest, db: Session = Depends(get_db)):
         if not user.isActive:
             raise HTTPException(status_code=403, detail="Account has been deactivated")
         
-        # Return user data (excluding password)
+        # Check if 2FA is enabled
+        requires2FA = hasattr(user, 'twoFactorEnabled') and user.twoFactorEnabled
+        
+        # If 2FA is enabled, verify the code
+        if requires2FA:
+            if not request.twoFactorCode:
+                # Return flag to indicate 2FA is required
+                return LoginResponse(user={
+                    "id": user.id,
+                    "email": user.email,
+                    "name": user.name,
+                    "role": user.role,
+                    "organization": user.organization,
+                    "isActive": user.isActive,
+                    "canUseAI": user.canUseAI,
+                    "maxScansPerDay": user.maxScansPerDay,
+                    "requires2FA": True
+                })
+            
+            # Verify 2FA code
+            if not user.twoFactorSecret:
+                raise HTTPException(status_code=500, detail="2FA not properly configured")
+            
+            try:
+                from two_factor_auth import decrypt_2fa_secret, verify_totp_code
+                from temp_auth_tokens import generate_temp_token
+                
+                decrypted_secret = decrypt_2fa_secret(user.twoFactorSecret)
+                
+                if not verify_totp_code(decrypted_secret, request.twoFactorCode):
+                    raise HTTPException(status_code=401, detail="Invalid verification code")
+                
+                # Generate temporary token (valid for 2 minutes)
+                # Use email as identifier (primary key for authentication)
+                temp_token = generate_temp_token(user.email)
+                
+                # Return user data with temporary token
+                return LoginResponse(
+                    user={
+                        "id": user.id,
+                        "email": user.email,
+                        "name": user.name,
+                        "role": user.role,
+                        "organization": user.organization,
+                        "isActive": user.isActive,
+                        "canUseAI": user.canUseAI,
+                        "maxScansPerDay": user.maxScansPerDay,
+                        "requires2FA": False
+                    },
+                    tempToken=temp_token
+                )
+            except HTTPException:
+                raise
+            except Exception as e:
+                logger.error(f"Error verifying 2FA code: {str(e)}")
+                raise HTTPException(status_code=500, detail="Error verifying 2FA code")
+        
+        # Return user data (excluding password) - no 2FA required
         return LoginResponse(user={
             "id": user.id,
             "email": user.email,
@@ -2365,12 +2430,57 @@ async def login(request: LoginRequest, db: Session = Depends(get_db)):
             "organization": user.organization,
             "isActive": user.isActive,
             "canUseAI": user.canUseAI,
-            "maxScansPerDay": user.maxScansPerDay
+            "maxScansPerDay": user.maxScansPerDay,
+            "requires2FA": False
         })
     except HTTPException:
         raise
     except Exception as e:
         print(f"Login error: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+class VerifyTempTokenRequest(BaseModel):
+    token: str
+
+@app.post("/auth/verify-temp-token")
+async def verify_temp_token(request: VerifyTempTokenRequest, db: Session = Depends(get_db)):
+    """Verify temporary authentication token and return user data"""
+    try:
+        from temp_auth_tokens import verify_temp_token
+        
+        # Verify token and get user email
+        user_email = verify_temp_token(request.token)
+        
+        if not user_email:
+            raise HTTPException(status_code=401, detail="Invalid or expired token")
+        
+        # Find user by email
+        user = db.query(DBUser).filter(DBUser.email == user_email).first()
+        
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        
+        # Check if user is active
+        if not user.isActive:
+            raise HTTPException(status_code=403, detail="Account has been deactivated")
+        
+        # Return user data
+        return {
+            "user": {
+                "id": user.id,
+                "email": user.email,
+                "name": user.name,
+                "role": user.role,
+                "organization": user.organization,
+                "isActive": user.isActive,
+                "canUseAI": user.canUseAI,
+                "maxScansPerDay": user.maxScansPerDay
+            }
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error verifying temp token: {str(e)}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 @app.get("/auth/me")
@@ -2389,7 +2499,8 @@ async def get_current_user(user_email: str, db: Session = Depends(get_db)):
         "organization": user.organization,
         "isActive": user.isActive,
         "canUseAI": user.canUseAI,
-        "maxScansPerDay": user.maxScansPerDay
+        "maxScansPerDay": user.maxScansPerDay,
+        "twoFactorEnabled": hasattr(user, 'twoFactorEnabled') and user.twoFactorEnabled
     }
 
 # ============================================================================
@@ -2399,6 +2510,7 @@ async def get_current_user(user_email: str, db: Session = Depends(get_db)):
 class UserCreateRequest(BaseModel):
     email: str
     name: Optional[str] = None
+    username: Optional[str] = None
     password: str
     role: str = "USER"
     organization: Optional[str] = None
@@ -2408,6 +2520,7 @@ class UserCreateRequest(BaseModel):
 
 class UserUpdateRequest(BaseModel):
     name: Optional[str] = None
+    username: Optional[str] = None
     role: Optional[str] = None
     organization: Optional[str] = None
     isActive: Optional[bool] = None
@@ -2421,21 +2534,12 @@ class ChangePasswordRequest(BaseModel):
 
 @app.get("/users")
 async def get_users(
-    current_user: Dict[str, Any] = Depends(require_admin),
+    current_user: Dict[str, Any] = Depends(require_super_admin),
     db: Session = Depends(get_db)
 ):
-    """Get all users (filtered by admin permissions) - JWT authenticated"""
-    # SUPER_ADMIN can see all users
-    # ADMIN can only see users in their organization
-    admin_role = current_user.get('role')
-    admin_org = current_user.get('organization')
-    
-    if admin_role == "SUPER_ADMIN":
-        users = db.query(DBUser).all()
-    elif admin_role == "ADMIN" and admin_org:
-        users = db.query(DBUser).filter(DBUser.organization == admin_org).all()
-    else:
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    """Get all users (SUPER_ADMIN only) - JWT authenticated"""
+    # Only SUPER_ADMIN can manage users
+    users = db.query(DBUser).all()
     
     # Get scan counts
     result = []
@@ -2444,6 +2548,7 @@ async def get_users(
         result.append({
             "id": user.id,
             "name": user.name,
+            "username": user.username,
             "email": user.email,
             "role": user.role,
             "organization": user.organization,
@@ -2451,6 +2556,7 @@ async def get_users(
             "canUseAI": user.canUseAI,
             "aiAnalysisEnabled": user.aiAnalysisEnabled,
             "maxScansPerDay": user.maxScansPerDay,
+            "twoFactorEnabled": hasattr(user, 'twoFactorEnabled') and user.twoFactorEnabled,
             "createdAt": iso_utc(user.createdAt),
             "_count": {"scans": scan_count}
         })
@@ -2465,9 +2571,15 @@ async def create_user(
 ):
     """Create a new user (SUPER_ADMIN only) - JWT authenticated"""
     # Check if user already exists
-    existing = db.query(DBUser).filter(DBUser.email == request.email).first()
+    existing = db.query(DBUser).filter(
+        (DBUser.email == request.email) |
+        (DBUser.username == request.username if request.username else False)
+    ).first()
     if existing:
-        raise HTTPException(status_code=400, detail="User with this email already exists")
+        if existing.email == request.email:
+            raise HTTPException(status_code=400, detail="User with this email already exists")
+        else:
+            raise HTTPException(status_code=400, detail="User with this username already exists")
     
     # Hash password
     hashed_password = bcrypt.hashpw(request.password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
@@ -2477,6 +2589,7 @@ async def create_user(
         id=str(uuid.uuid4()),
         email=request.email,
         name=request.name,
+        username=request.username,
         password=hashed_password,
         role=request.role,
         organization=request.organization,
@@ -2494,6 +2607,7 @@ async def create_user(
         "id": new_user.id,
         "email": new_user.email,
         "name": new_user.name,
+        "username": new_user.username,
         "role": new_user.role,
         "organization": new_user.organization,
         "isActive": new_user.isActive,
@@ -2506,27 +2620,21 @@ async def create_user(
 @app.get("/users/{user_id}")
 async def get_user(
     user_id: str,
-    current_user: Dict[str, Any] = Depends(require_admin),
+    current_user: Dict[str, Any] = Depends(require_super_admin),
     db: Session = Depends(get_db)
 ):
-    """Get user by ID - JWT authenticated"""
-    admin_role = current_user.get('role')
-    admin_org = current_user.get('organization')
-    
+    """Get user by ID (SUPER_ADMIN only) - JWT authenticated"""
     user = db.query(DBUser).filter(DBUser.id == user_id).first()
     
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    
-    # Check permissions
-    if admin_role == "ADMIN" and user.organization != admin_org:
-        raise HTTPException(status_code=403, detail="Access denied")
     
     scan_count = db.query(DBScan).filter(DBScan.userId == user.id).count()
     
     return {
         "id": user.id,
         "name": user.name,
+        "username": user.username,
         "email": user.email,
         "role": user.role,
         "organization": user.organization,
@@ -2542,32 +2650,31 @@ async def get_user(
 async def update_user(
     user_id: str,
     request: UserUpdateRequest,
-    current_user: Dict[str, Any] = Depends(require_admin),
+    current_user: Dict[str, Any] = Depends(require_super_admin),
     db: Session = Depends(get_db)
 ):
-    """Update user - JWT authenticated"""
-    admin_role = current_user.get('role')
-    admin_org = current_user.get('organization')
-    
+    """Update user (SUPER_ADMIN only) - JWT authenticated"""
     user = db.query(DBUser).filter(DBUser.id == user_id).first()
     
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
-    # Check permissions
-    if admin_role == "ADMIN":
-        if user.organization != admin_org:
-            raise HTTPException(status_code=403, detail="Access denied")
-        # ADMIN cannot change role or organization
-        if request.role is not None or request.organization is not None:
-            raise HTTPException(status_code=403, detail="Admins cannot change role or organization")
-    
     # Update fields
     if request.name is not None:
         user.name = request.name
-    if request.role is not None and admin_role == "SUPER_ADMIN":
+    if request.username is not None:
+        # Check if username is already taken by another user
+        if request.username:
+            existing = db.query(DBUser).filter(
+                DBUser.username == request.username,
+                DBUser.id != user_id
+            ).first()
+            if existing:
+                raise HTTPException(status_code=400, detail="Username already taken")
+        user.username = request.username
+    if request.role is not None:
         user.role = request.role
-    if request.organization is not None and admin_role == "SUPER_ADMIN":
+    if request.organization is not None:
         user.organization = request.organization
     if request.isActive is not None:
         user.isActive = request.isActive
@@ -2585,6 +2692,7 @@ async def update_user(
     return {
         "id": user.id,
         "name": user.name,
+        "username": user.username,
         "email": user.email,
         "role": user.role,
         "organization": user.organization,
@@ -2639,37 +2747,54 @@ async def change_password(
     
     return {"message": "Password changed successfully"}
 
+class RegisterRequest(BaseModel):
+    name: str
+    email: str
+    password: str
+    username: Optional[str] = None
+
 @app.post("/auth/register", status_code=201)
 async def register_user(
-    name: str,
-    email: str,
-    password: str,
+    request: RegisterRequest,
     db: Session = Depends(get_db)
 ):
     """Register a new user - Public endpoint"""
     # Validate input
-    if not name or len(name) < 1:
+    if not request.name or len(request.name) < 1:
         raise HTTPException(status_code=400, detail="Name is required")
     
-    if not email or '@' not in email:
+    if not request.email or '@' not in request.email:
         raise HTTPException(status_code=400, detail="Invalid email address")
     
-    if not password or len(password) < 8:
+    if not request.password or len(request.password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
     
+    # Validate username if provided
+    if request.username:
+        if len(request.username) < 3:
+            raise HTTPException(status_code=400, detail="Username must be at least 3 characters")
+        if not request.username.replace('_', '').replace('-', '').isalnum():
+            raise HTTPException(status_code=400, detail="Username can only contain letters, numbers, underscores and hyphens")
+    
     # Check if user already exists
-    existing_user = db.query(DBUser).filter(DBUser.email == email).first()
+    existing_user = db.query(DBUser).filter(
+        (DBUser.email == request.email) | (DBUser.username == request.username if request.username else False)
+    ).first()
     if existing_user:
-        raise HTTPException(status_code=400, detail="User already exists with this email")
+        if existing_user.email == request.email:
+            raise HTTPException(status_code=400, detail="User already exists with this email")
+        else:
+            raise HTTPException(status_code=400, detail="Username is already taken")
     
     # Hash password
-    hashed_password = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    hashed_password = bcrypt.hashpw(request.password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
     
     # Create user with default role USER
     new_user = DBUser(
         id=str(uuid.uuid4()),
-        name=name,
-        email=email,
+        name=request.name,
+        username=request.username,
+        email=request.email,
         password=hashed_password,
         role="USER",
         isActive=True,
@@ -2691,6 +2816,244 @@ async def register_user(
             "role": new_user.role
         }
     }
+
+
+# ============================================================================
+# TWO-FACTOR AUTHENTICATION (2FA) ENDPOINTS
+# ============================================================================
+
+class Generate2FAResponse(BaseModel):
+    """Response model for 2FA secret generation"""
+    secret: str
+    qrCode: str
+    
+class Enable2FARequest(BaseModel):
+    """Request model for enabling 2FA"""
+    secret: str
+    code: str
+    
+class Verify2FARequest(BaseModel):
+    """Request model for verifying 2FA code"""
+    code: str
+
+
+@app.post("/auth/2fa/generate", response_model=Generate2FAResponse)
+async def generate_2fa(
+    current_user: Dict[str, Any] = Depends(get_current_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """
+    Generate a new 2FA secret and QR code for the current user
+    Returns secret and QR code image (base64 PNG)
+    This does NOT enable 2FA yet - user must verify the code first
+    """
+    # Generate new secret
+    secret = generate_2fa_secret()
+    
+    # Generate QR code
+    qr_code = generate_qr_code(secret, current_user['email'])
+    
+    return {
+        "secret": secret,
+        "qrCode": qr_code
+    }
+
+
+@app.post("/auth/2fa/enable")
+async def enable_2fa(
+    request: Enable2FARequest,
+    current_user_data: Dict[str, Any] = Depends(get_current_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """
+    Enable 2FA for the current user
+    Verifies the code and saves the encrypted secret
+    """
+    # Get user from database
+    user = db.query(DBUser).filter(DBUser.email == current_user_data['email']).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Validate code format
+    if not validate_totp_code_format(request.code):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid code format. Code must be 6 digits"
+        )
+    
+    # Verify the code
+    if not verify_totp_code(request.secret, request.code):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid verification code"
+        )
+    
+    # Encrypt and save the secret
+    encrypted_secret = encrypt_2fa_secret(request.secret)
+    
+    user.twoFactorSecret = encrypted_secret
+    user.twoFactorEnabled = True
+    user.updatedAt = datetime.utcnow()
+    
+    db.commit()
+    
+    return {
+        "success": True,
+        "message": "Two-factor authentication enabled successfully"
+    }
+
+
+@app.post("/auth/2fa/disable")
+async def disable_2fa(
+    request: Verify2FARequest,
+    current_user_data: Dict[str, Any] = Depends(get_current_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """
+    Disable 2FA for the current user
+    Requires verification code to confirm
+    """
+    # Get user from database
+    user = db.query(DBUser).filter(DBUser.email == current_user_data['email']).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Check if 2FA is enabled
+    if not user.twoFactorEnabled or not user.twoFactorSecret:
+        raise HTTPException(
+            status_code=400,
+            detail="Two-factor authentication is not enabled"
+        )
+    
+    # Validate code format
+    if not validate_totp_code_format(request.code):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid code format. Code must be 6 digits"
+        )
+    
+    # Decrypt secret and verify code
+    secret = decrypt_2fa_secret(user.twoFactorSecret)
+    if not verify_totp_code(secret, request.code):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid verification code"
+        )
+    
+    # Disable 2FA
+    user.twoFactorEnabled = False
+    user.twoFactorSecret = None
+    user.updatedAt = datetime.utcnow()
+    
+    db.commit()
+    
+    return {
+        "success": True,
+        "message": "Two-factor authentication disabled successfully"
+    }
+
+
+@app.post("/auth/2fa/verify")
+async def verify_2fa(
+    request: Verify2FARequest,
+    current_user_data: Dict[str, Any] = Depends(get_current_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """
+    Verify a 2FA code for the current user
+    Used during login flow
+    """
+    # Get user from database
+    user = db.query(DBUser).filter(DBUser.email == current_user_data['email']).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Check if 2FA is enabled
+    if not user.twoFactorEnabled or not user.twoFactorSecret:
+        raise HTTPException(
+            status_code=400,
+            detail="Two-factor authentication is not enabled"
+        )
+    
+    # Validate code format
+    if not validate_totp_code_format(request.code):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid code format. Code must be 6 digits"
+        )
+    
+    # Decrypt secret and verify code
+    secret = decrypt_2fa_secret(user.twoFactorSecret)
+    if not verify_totp_code(secret, request.code):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid verification code"
+        )
+    
+    return {
+        "success": True,
+        "message": "Code verified successfully"
+    }
+
+
+@app.post("/admin/users/{user_id}/reset-2fa")
+async def admin_reset_2fa(
+    user_id: str,
+    current_user: Dict[str, Any] = Depends(require_admin),
+    db: Session = Depends(get_db)
+):
+    """
+    Admin endpoint to reset a user's 2FA
+    Requires ADMIN or SUPER_ADMIN role
+    """
+    # Get the target user
+    target_user = db.query(DBUser).filter(DBUser.id == user_id).first()
+    if not target_user:
+        raise HTTPException(
+            status_code=404,
+            detail="User not found"
+        )
+    
+    # Check if 2FA is enabled for target user
+    if not target_user.twoFactorEnabled:
+        raise HTTPException(
+            status_code=400,
+            detail="Two-factor authentication is not enabled for this user"
+        )
+    
+    # Reset 2FA
+    target_user.twoFactorEnabled = False
+    target_user.twoFactorSecret = None
+    target_user.updatedAt = datetime.utcnow()
+    
+    db.commit()
+    
+    # Log the action (could add audit log table in future)
+    print(f"[AUDIT] Admin {current_user['email']} reset 2FA for user {target_user.email}")
+    
+    return {
+        "success": True,
+        "message": f"Two-factor authentication reset for user {target_user.email}"
+    }
+
+
+@app.get("/auth/2fa/status")
+async def get_2fa_status(
+    current_user_data: Dict[str, Any] = Depends(get_current_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """
+    Get 2FA status for the current user
+    """
+    # Get user from database
+    user = db.query(DBUser).filter(DBUser.email == current_user_data['email']).first()
+    if not user:
+        return {"enabled": False}
+    
+    return {
+        "enabled": user.twoFactorEnabled if hasattr(user, 'twoFactorEnabled') else False
+    }
+
 
 # ============================================================================
 # MAIN

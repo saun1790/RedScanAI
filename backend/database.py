@@ -75,6 +75,7 @@ class User(Base):
 
     id = Column(String(191), primary_key=True)
     name = Column(String(191), nullable=True)
+    username = Column(String(191), unique=True, nullable=True)
     email = Column(String(191), unique=True, nullable=True)
     emailVerified = Column(DateTime, nullable=True)
     password = Column(String(191), nullable=True)
@@ -90,6 +91,10 @@ class User(Base):
     canUseAI = Column(Boolean, nullable=False, default=True)
     aiAnalysisEnabled = Column(Boolean, nullable=False, default=True)
 
+    # Two-Factor Authentication
+    twoFactorEnabled = Column(Boolean, nullable=False, default=False)
+    twoFactorSecret = Column(String(255), nullable=True)
+
     # Timestamps
     createdAt = Column(DateTime, nullable=False, default=datetime.utcnow)
     updatedAt = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -101,6 +106,7 @@ class User(Base):
         Index('User_role_idx', 'role'),
         Index('User_organization_idx', 'organization'),
         Index('User_isActive_idx', 'isActive'),
+        Index('User_username_idx', 'username'),
     )
 
 

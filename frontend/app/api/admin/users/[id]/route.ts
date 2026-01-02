@@ -74,6 +74,14 @@ export async function PATCH(
       );
     }
 
+    // Only SUPER_ADMIN can update users
+    if (session.user.role !== UserRole.SUPER_ADMIN) {
+      return NextResponse.json(
+        { error: 'Forbidden - Super Admin access required' },
+        { status: 403 }
+      );
+    }
+
     const { id } = await params;
     const body = await request.json();
 

@@ -1,16 +1,33 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useSession } from 'next-auth/react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { User, Mail, Shield, Calendar, Lock, Eye, EyeOff, Loader2 } from 'lucide-react'
+import { User, Mail, Shield, Calendar, Lock, Eye, EyeOff, Loader2, ShieldCheck, Smartphone } from 'lucide-react'
 import { toast } from 'sonner'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 
 export default function ProfilePage() {
-  const { data: session } = useSession()
+  const { data: session, update: updateSession } = useSession()
+  
+  // 2FA State
+  const [twoFactorEnabled, setTwoFactorEnabled] = useState(false)
+  const [loading2FA, setLoading2FA] = useState(false)
+  const [show2FAModal, setShow2FAModal] = useState(false)
+  const [qrCode, setQrCode] = useState('')
+  const [secret, setSecret] = useState('')
+  const [verificationCode, setVerificationCode] = useState('')
+  const [showDisable2FAModal, setShowDisable2FAModal] = useState(false)
+  const [disableCode, setDisableCode] = useState('')
   
   // Password change
   const [passwordData, setPasswordData] = useState({
@@ -24,6 +41,115 @@ export default function ProfilePage() {
     new: false,
     confirm: false,
   })
+
+  // Load 2FA status
+  useEffect(() => {
+    const load2FAStatus = async () => {
+      try {
+        const response = await fetch('/api/auth/2fa/status')
+        if (response.ok) {
+          const data = await response.json()
+          setTwoFactorEnabled(data.enabled)
+        }
+      } catch (error) {
+        console.error('Failed to load 2FA status:', error)
+      }
+    }
+    load2FAStatus()
+  }, [])
+
+  const handleEnable2FA = async () => {
+    setLoading2FA(true)
+    try {
+      const response = await fetch('/api/auth/2fa/generate', {
+        method: 'POST',
+      })
+      
+      if (!response.ok) {
+        throw new Error('Failed to generate 2FA secret')
+      }
+      
+      const data = await response.json()
+      setQrCode(data.qrCode)
+      setSecret(data.secret)
+      setShow2FAModal(true)
+    } catch (error: any) {
+      toast.error(error.message || 'Failed to generate 2FA secret')
+    } finally {
+      setLoading2FA(false)
+    }
+  }
+
+  const handleVerifyAndEnable = async () => {
+    if (verificationCode.length !== 6) {
+      toast.error('Code must be 6 digits')
+      return
+    }
+    
+    setLoading2FA(true)
+    try {
+      const response = await fetch('/api/auth/2fa/enable', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          secret,
+          code: verificationCode,
+        }),
+      })
+      
+      if (!response.ok) {
+        const error = await response.json()
+        throw new Error(error.message || 'Invalid verification code')
+      }
+      
+      setTwoFactorEnabled(true)
+      setShow2FAModal(false)
+      setVerificationCode('')
+      toast.success('Two-factor authentication enabled successfully!')
+      
+      // Update session
+      await updateSession()
+    } catch (error: any) {
+      toast.error(error.message || 'Failed to enable 2FA')
+    } finally {
+      setLoading2FA(false)
+    }
+  }
+
+  const handleDisable2FA = async () => {
+    if (disableCode.length !== 6) {
+      toast.error('Code must be 6 digits')
+      return
+    }
+    
+    setLoading2FA(true)
+    try {
+      const response = await fetch('/api/auth/2fa/disable', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: disableCode,
+        }),
+      })
+      
+      if (!response.ok) {
+        const error = await response.json()
+        throw new Error(error.message || 'Invalid verification code')
+      }
+      
+      setTwoFactorEnabled(false)
+      setShowDisable2FAModal(false)
+      setDisableCode('')
+      toast.success('Two-factor authentication disabled successfully!')
+      
+      // Update session
+      await updateSession()
+    } catch (error: any) {
+      toast.error(error.message || 'Failed to disable 2FA')
+    } finally {
+      setLoading2FA(false)
+    }
+  }
 
   const handleChangePassword = async () => {
     if (passwordData.newPassword !== passwordData.confirmPassword) {
@@ -253,6 +379,181 @@ export default function ProfilePage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Two-Factor Authentication */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center">
+            <ShieldCheck className="h-5 w-5 mr-2 text-purple-600" />
+            Two-Factor Authentication (2FA)
+          </CardTitle>
+          <CardDescription>
+            Add an extra layer of security to your account
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between p-4 border dark:border-slate-700 rounded-lg gap-4">
+            <div className="flex items-start gap-3 flex-1">
+              <Smartphone className="h-5 w-5 text-slate-400 dark:text-slate-500 mt-0.5" />
+              <div>
+                <h3 className="font-medium dark:text-white">Authenticator App</h3>
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+                  Use Google Authenticator or Microsoft Authenticator to generate verification codes
+                </p>
+                <div className="flex items-center gap-2 mt-2">
+                  {twoFactorEnabled ? (
+                    <>
+                      <div className="flex items-center gap-1.5 text-green-600 dark:text-green-500">
+                        <ShieldCheck className="h-4 w-4" />
+                        <span className="text-sm font-medium">Enabled</span>
+                      </div>
+                    </>
+                  ) : (
+                    <span className="text-sm text-slate-500 dark:text-slate-400">Not configured</span>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="flex sm:flex-shrink-0">
+              {twoFactorEnabled ? (
+                <Button
+                  variant="outline"
+                  onClick={() => setShowDisable2FAModal(true)}
+                  disabled={loading2FA}
+                  className="text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-950/30 w-full sm:w-auto"
+                >
+                  Disable
+                </Button>
+              ) : (
+                <Button
+                  onClick={handleEnable2FA}
+                  disabled={loading2FA}
+                  className="bg-purple-600 hover:bg-purple-700 dark:bg-purple-600 dark:hover:bg-purple-700 w-full sm:w-auto"
+                >
+                  {loading2FA ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Loading...
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="h-4 w-4 mr-2" />
+                      Enable 2FA
+                    </>
+                  )}
+                </Button>
+              )}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Enable 2FA Modal */}
+      <Dialog open={show2FAModal} onOpenChange={setShow2FAModal}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Set Up Two-Factor Authentication</DialogTitle>
+            <DialogDescription>
+              Scan the QR code with your authenticator app
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="flex justify-center p-4 bg-white rounded-lg">
+              {qrCode && <img src={qrCode} alt="QR Code" className="w-64 h-64" />}
+            </div>
+            <div className="space-y-2">
+              <Label>Enter verification code from your app</Label>
+              <Input
+                type="text"
+                placeholder="000000"
+                value={verificationCode}
+                onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                maxLength={6}
+                className="text-center text-2xl tracking-widest"
+              />
+            </div>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setShow2FAModal(false)
+                  setVerificationCode('')
+                }}
+                className="flex-1"
+                disabled={loading2FA}
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={handleVerifyAndEnable}
+                disabled={loading2FA || verificationCode.length !== 6}
+                className="flex-1 bg-purple-600 hover:bg-purple-700"
+              >
+                {loading2FA ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Verifying...
+                  </>
+                ) : (
+                  'Verify & Enable'
+                )}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Disable 2FA Modal */}
+      <Dialog open={showDisable2FAModal} onOpenChange={setShowDisable2FAModal}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Disable Two-Factor Authentication</DialogTitle>
+            <DialogDescription>
+              Enter your current verification code to disable 2FA
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label>Verification Code</Label>
+              <Input
+                type="text"
+                placeholder="000000"
+                value={disableCode}
+                onChange={(e) => setDisableCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                maxLength={6}
+                className="text-center text-2xl tracking-widest"
+              />
+            </div>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setShowDisable2FAModal(false)
+                  setDisableCode('')
+                }}
+                className="flex-1"
+                disabled={loading2FA}
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={handleDisable2FA}
+                disabled={loading2FA || disableCode.length !== 6}
+                className="flex-1 bg-red-600 hover:bg-red-700"
+              >
+                {loading2FA ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Disabling...
+                  </>
+                ) : (
+                  'Disable 2FA'
+                )}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

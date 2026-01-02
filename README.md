@@ -56,6 +56,7 @@ AI_MAX_TOKENS_PER_SCAN=100000        # Total token budget per scan
 - **15+ Tools** - nmap, nikto, nuclei, ZAP, sqlmap, wpscan
 - **Multi-AI** - OpenAI, Anthropic, Gemini with encrypted key storage
 - **JWT Security** - Cryptographic authentication between frontend/backend
+- **Two-Factor Authentication (2FA)** - TOTP-based MFA with QR code setup
 - **Self-Refine** - Iterative AI analysis with critique loop
 - **Smart Dedup** - 89 → 11 unique vulnerabilities
 - **Evidence-Based** - Each finding includes evidence + confidence score
@@ -136,6 +137,12 @@ This ensures AI receives quality data with no false positives.
 ### Authentication & Authorization
 - **JWT Tokens**: HS256 algorithm with `NEXTAUTH_SECRET`
 - **Backend Validation**: FastAPI dependencies verify cryptographic signatures
+- **Two-Factor Authentication**: TOTP-based (RFC 6238) with 30-second time window
+  - Compatible with Google Authenticator, Microsoft Authenticator, Authy
+  - Encrypted secrets stored in database with Fernet encryption
+  - Temporary one-time tokens (2-minute TTL) for secure session creation
+  - QR code generation for easy mobile app setup
+- **Username/Email Login**: Support for authentication with username or email
 - **Role-Based Access**: `SUPER_ADMIN`, `ADMIN`, `USER` roles enforced at API level
 - **No Forgeable Parameters**: All permissions extracted from signed JWT
 

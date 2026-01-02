@@ -21,6 +21,7 @@ export default function RegisterPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [formData, setFormData] = useState({
     name: '',
+    username: '',
     email: '',
     password: '',
     confirmPassword: '',
@@ -145,6 +146,7 @@ export default function RegisterPage() {
         },
         body: JSON.stringify({
           name: formData.name,
+          username: formData.username || undefined,
           email: formData.email,
           password: formData.password,
         }),
@@ -227,6 +229,21 @@ export default function RegisterPage() {
                 disabled={isLoading}
                 className="bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500"
               />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="username" className="text-gray-300">
+                Username <span className="text-gray-500 text-sm">(optional)</span>
+              </Label>
+              <Input
+                id="username"
+                type="text"
+                placeholder="johndoe"
+                value={formData.username}
+                onChange={handleChange}
+                disabled={isLoading}
+                className="bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500"
+              />
+              <p className="text-xs text-gray-500">Min 3 characters. Letters, numbers, _ and - only</p>
             </div>
             <div className="space-y-2">
               <Label htmlFor="email" className="text-gray-300">Email</Label>
