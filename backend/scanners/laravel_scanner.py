@@ -99,21 +99,34 @@ class LaravelScanner:
             composer_url = urljoin(self.url, '/vendor/laravel/framework/composer.json')
             resp = self.session.get(composer_url, timeout=5, verify=False)
             if resp.status_code == 200:
-                try:
-                    composer_data = resp.json()
-                    version = composer_data.get('version', 'unknown')
-                    self.laravel_version = version
-                    print(f"[+] Laravel version from composer.json: {version}")
+                content = resp.text.lower()
+                
+                # Validate it's not HTML/SPA fallback
+                is_html = any([
+                    '<html' in content,
+                    '<!doctype html>' in content,
+                    '<app-root>' in content,
+                    '<div id="root">' in content,
+                    '<div id="app">' in content,
+                ])
+                
+                if not is_html:
+                    try:
+                        composer_data = resp.json()
+                        version = composer_data.get('version', 'unknown')
+                        self.laravel_version = version
+                        print(f"[+] Laravel version from composer.json: {version}")
 
-                    self.vulnerabilities.append({
-                        'type': 'Information Disclosure',
-                        'severity': 'MEDIUM',
-                        'description': 'composer.json is publicly accessible',
-                        'url': composer_url,
-                        'recommendation': 'Restrict access to /vendor directory'
-                    })
-                except:
-                    pass
+                        self.vulnerabilities.append({
+                            'type': 'Information Disclosure',
+                            'severity': 'MEDIUM',
+                            'description': 'composer.json is publicly accessible',
+                            'url': composer_url,
+                            'recommendation': 'Restrict access to /vendor directory',
+                            'confidence': 0.95
+                        })
+                    except:
+                        pass
 
         except Exception as e:
             print(f"[!] Error detecting Laravel version: {e}")
@@ -194,6 +207,20 @@ class LaravelScanner:
 
                 if resp.status_code == 200:
                     content = resp.text
+                    content_lower = content.lower()
+                    
+                    # Validate it's not HTML/SPA fallback
+                    is_html = any([
+                        '<html' in content_lower,
+                        '<!doctype html>' in content_lower,
+                        '<head>' in content_lower,
+                        '<app-root>' in content_lower,
+                        '<div id="root">' in content_lower,
+                    ])
+                    
+                    if is_html:
+                        print(f"[*] {env_file} returns HTML (SPA fallback) - not a real .env file")
+                        continue
 
                     # Check if it looks like a real .env file
                     if any(key in content for key in ['APP_KEY', 'DB_PASSWORD', 'DB_DATABASE', 'APP_ENV']):
@@ -206,6 +233,7 @@ class LaravelScanner:
                                 sensitive_keys.append(line.split('=')[0].strip())
 
                         severity = 'CRITICAL' if env_file == '.env' else 'HIGH'
+                        confidence = 0.99 if (env_file == '.env' and len(sensitive_keys) > 0) else 0.90
 
                         self.vulnerabilities.append({
                             'type': 'Exposed Environment File',
@@ -213,7 +241,8 @@ class LaravelScanner:
                             'description': f'{env_file} is publicly accessible, exposing: {", ".join(sensitive_keys[:5])}',
                             'url': url,
                             'recommendation': 'Remove or restrict access to .env files immediately',
-                            'verification': f"curl {url}"
+                            'verification': f"curl {url}",
+                            'confidence': confidence
                         })
 
             except:
@@ -491,10 +520,19 @@ class LaravelScanner:
                 # Check for directory listing
                 if resp.status_code == 200:
                     content = resp.text.lower()
+                    
+                    # Validate it's not SPA fallback
+                    is_spa = '<app-root>' in content or '<div id="root">' in content or '<div id="app">' in content
+                    
+                    if is_spa:
+                        print(f"[*] {path} returns SPA index.html - not a real directory listing")
+                        continue
 
                     # Directory listing indicators
                     if any(indicator in content for indicator in ['index of', 'parent directory', '[dir]', '<table>']):
                         print(f"[!] CRITICAL: Directory listing enabled on {path}")
+                        
+                        confidence = 0.95 if 'index of' in content else 0.85
 
                         self.vulnerabilities.append({
                             'type': 'Directory Listing',
@@ -502,7 +540,8 @@ class LaravelScanner:
                             'description': f'Directory listing enabled on {path} - Files and folders are publicly visible',
                             'url': url,
                             'recommendation': 'Disable directory listing and restrict access to storage/ directory',
-                            'verification': f"curl {url}"
+                            'verification': f"curl {url}",
+                            'confidence': confidence
                         })
 
                     # Check for direct file access in storage

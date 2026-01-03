@@ -1,12 +1,12 @@
 {
   "cwe": null,
   "vuln_type": "Web Security: Server Version Disclosure",
-  "finding_summary": "Server header exposes: Apache/2.4.62 (Rocky Linux) OpenSSL/3.5.1",
+  "finding_summary": "Server header exposes: Apache/2.4.62 (Rocky Linux) OpenSSL/3.2.2",
   "analysis": {
     "is_false_positive": false,
     "confidence": 0.8,
     "explanation": "",
-    "poc": "Use a tool like curl or a browser's developer tools to inspect the HTTP response headers of the target URL. Look for the 'Server' header to confirm the version information disclosure."
+    "poc": "To verify the server version disclosure, use a tool like curl to inspect the HTTP headers returned by the server. For example, execute the command `curl -I https://sentrix.cajamag.com.co` and look for the 'Server' header in the response."
   },
-  "timestamp": "2026-01-02T05:04:10.089885+00:00"
+  "timestamp": "2026-01-03T04:01:28.565519+00:00"
 }

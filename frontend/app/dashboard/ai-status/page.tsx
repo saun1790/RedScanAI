@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Sparkles, CheckCircle, XCircle, AlertCircle, RefreshCcw, Plus, Trash2, Bot, Key } from 'lucide-react'
+import { Sparkles, CheckCircle, XCircle, AlertCircle, RefreshCcw, Plus, Trash2, Bot, Key, TrendingUp, DollarSign, Cpu, Calendar } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { fetchAIModels, addAIModel, deleteAIModel, activateAIModel, DEFAULT_AI_PROVIDERS } from '@/lib/ai-models'
@@ -36,9 +36,22 @@ export default function AIStatusPage() {
     modelId: '',
     name: '',
     description: '',
-    costPer1kInput: '',
-    costPer1kOutput: '',
   })
+
+  // Usage stats state
+  const [usagePeriod, setUsagePeriod] = useState('7d')
+  const [usageStats, setUsageStats] = useState<{
+    summary: {
+      total_scans: number
+      total_tokens: number
+      total_cost_usd: number
+      avg_tokens_per_scan: number
+      avg_cost_per_scan: number
+    }
+    by_provider: Record<string, { scans: number; tokens: number; cost: number }>
+    by_model: Array<{ model: string; provider: string; scans: number; tokens: number; cost: number }>
+  } | null>(null)
+  const [isLoadingUsage, setIsLoadingUsage] = useState(true)
 
   // Check authorization
   useEffect(() => {
@@ -55,8 +68,15 @@ export default function AIStatusPage() {
     if (status === 'authenticated') {
       checkGlobalKeys()
       loadModels()
+      loadUsageStats()
     }
   }, [status])
+
+  useEffect(() => {
+    if (status === 'authenticated') {
+      loadUsageStats()
+    }
+  }, [usagePeriod])
 
   const checkGlobalKeys = async () => {
     setIsRefreshing(true)
@@ -86,6 +106,23 @@ export default function AIStatusPage() {
     }
   }, [])
 
+  const loadUsageStats = useCallback(async () => {
+    setIsLoadingUsage(true)
+    try {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/ai/usage-stats?period=${usagePeriod}`, {
+        credentials: 'include'
+      })
+      if (response.ok) {
+        const data = await response.json()
+        setUsageStats(data)
+      }
+    } catch (error) {
+      console.error('Failed to load usage stats:', error)
+    } finally {
+      setIsLoadingUsage(false)
+    }
+  }, [usagePeriod])
+
   const handleAddModel = async () => {
     if (!newModel.modelId || !newModel.name) {
       toast.error('Model ID and Display Name are required')
@@ -97,8 +134,6 @@ export default function AIStatusPage() {
         modelId: newModel.modelId,
         name: newModel.name,
         description: newModel.description || undefined,
-        costPer1kInput: newModel.costPer1kInput ? parseFloat(newModel.costPer1kInput) : undefined,
-        costPer1kOutput: newModel.costPer1kOutput ? parseFloat(newModel.costPer1kOutput) : undefined,
       })
 
       toast.success('Model added successfully!')
@@ -108,8 +143,6 @@ export default function AIStatusPage() {
         modelId: '',
         name: '',
         description: '',
-        costPer1kInput: '',
-        costPer1kOutput: '',
       })
       await loadModels()
     } catch (error: any) {
@@ -292,6 +325,134 @@ export default function AIStatusPage() {
         </CardContent>
       </Card>
 
+      {/* AI Usage Statistics */}
+      <Card className="dark:bg-slate-800 dark:border-slate-700">
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle className="flex items-center text-slate-900 dark:text-white">
+                <TrendingUp className="h-5 w-5 mr-2 text-purple-600 dark:text-green-400" />
+                AI Usage Statistics
+              </CardTitle>
+              <CardDescription className="dark:text-slate-400 mt-2">
+                Token usage and cost tracking for AI-powered scans
+              </CardDescription>
+            </div>
+            <Select value={usagePeriod} onValueChange={setUsagePeriod}>
+              <SelectTrigger className="w-[160px]">
+                <Calendar className="h-4 w-4 mr-2 flex-shrink-0" />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="1d">Last 24h</SelectItem>
+                <SelectItem value="7d">Last 7 days</SelectItem>
+                <SelectItem value="30d">Last 30 days</SelectItem>
+                <SelectItem value="90d">Last 90 days</SelectItem>
+                <SelectItem value="1y">Last year</SelectItem>
+                <SelectItem value="all">All time</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {isLoadingUsage ? (
+            <div className="flex items-center justify-center py-8">
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-purple-600 dark:border-green-400"></div>
+            </div>
+          ) : usageStats ? (
+            <div className="space-y-6">
+              {/* Summary Stats */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div className="p-4 bg-slate-50 dark:bg-slate-900/50 rounded-lg border border-slate-200 dark:border-slate-700">
+                  <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400 text-sm mb-1">
+                    <Bot className="h-4 w-4" />
+                    AI Scans
+                  </div>
+                  <p className="text-2xl font-bold text-slate-900 dark:text-white">
+                    {usageStats.summary.total_scans.toLocaleString()}
+                  </p>
+                </div>
+                <div className="p-4 bg-slate-50 dark:bg-slate-900/50 rounded-lg border border-slate-200 dark:border-slate-700">
+                  <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400 text-sm mb-1">
+                    <Cpu className="h-4 w-4" />
+                    Total Tokens
+                  </div>
+                  <p className="text-2xl font-bold text-slate-900 dark:text-white">
+                    {usageStats.summary.total_tokens.toLocaleString()}
+                  </p>
+                </div>
+                <div className="p-4 bg-purple-50 dark:bg-purple-900/30 rounded-lg border border-purple-200 dark:border-purple-700">
+                  <div className="flex items-center gap-2 text-purple-600 dark:text-purple-400 text-sm mb-1">
+                    <DollarSign className="h-4 w-4" />
+                    Total Cost
+                  </div>
+                  <p className="text-2xl font-bold text-purple-700 dark:text-purple-300">
+                    ${usageStats.summary.total_cost_usd.toFixed(2)}
+                  </p>
+                </div>
+                <div className="p-4 bg-slate-50 dark:bg-slate-900/50 rounded-lg border border-slate-200 dark:border-slate-700">
+                  <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400 text-sm mb-1">
+                    <TrendingUp className="h-4 w-4" />
+                    Avg/Scan
+                  </div>
+                  <p className="text-2xl font-bold text-slate-900 dark:text-white">
+                    ${usageStats.summary.avg_cost_per_scan.toFixed(3)}
+                  </p>
+                </div>
+              </div>
+
+              {/* By Model Breakdown */}
+              {usageStats.by_model.length > 0 && (
+                <div>
+                  <h4 className="text-sm font-medium text-slate-700 dark:text-slate-300 mb-3">Usage by Model</h4>
+                  <div className="space-y-2">
+                    {usageStats.by_model.slice(0, 5).map((stat, idx) => (
+                      <div 
+                        key={idx}
+                        className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-900/50 rounded-lg border border-slate-200 dark:border-slate-700"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className={`px-2 py-0.5 rounded text-xs font-medium ${
+                            stat.provider === 'OPENAI' ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400' :
+                            stat.provider === 'ANTHROPIC' ? 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400' :
+                            'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400'
+                          }`}>
+                            {stat.provider}
+                          </span>
+                          <span className="font-medium text-slate-900 dark:text-white">{stat.model}</span>
+                        </div>
+                        <div className="flex items-center gap-4 text-sm">
+                          <span className="text-slate-500 dark:text-slate-400">
+                            {stat.scans} scans
+                          </span>
+                          <span className="text-slate-500 dark:text-slate-400">
+                            {stat.tokens.toLocaleString()} tokens
+                          </span>
+                          <span className="font-medium text-purple-600 dark:text-purple-400">
+                            ${stat.cost.toFixed(4)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {usageStats.summary.total_scans === 0 && (
+                <div className="text-center py-8 text-slate-500 dark:text-slate-400">
+                  <Bot className="h-12 w-12 mx-auto mb-3 opacity-50" />
+                  <p>No AI scans completed in this period</p>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="text-center py-8 text-slate-500 dark:text-slate-400">
+              <p>Failed to load usage statistics</p>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {/* AI Models Configuration */}
       <Card className="dark:bg-slate-800 dark:border-slate-700">
         <CardHeader>
@@ -354,28 +515,7 @@ export default function AIStatusPage() {
                       onChange={(e) => setNewModel({...newModel, description: e.target.value})}
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label>Cost per 1K Input</Label>
-                      <Input
-                        type="number"
-                        step="0.0001"
-                        placeholder="0.01"
-                        value={newModel.costPer1kInput}
-                        onChange={(e) => setNewModel({...newModel, costPer1kInput: e.target.value})}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Cost per 1K Output</Label>
-                      <Input
-                        type="number"
-                        step="0.0001"
-                        placeholder="0.03"
-                        value={newModel.costPer1kOutput}
-                        onChange={(e) => setNewModel({...newModel, costPer1kOutput: e.target.value})}
-                      />
-                    </div>
-                  </div>
+
                 </div>
                 <DialogFooter>
                   <Button variant="outline" onClick={() => setShowAddModelDialog(false)}>Cancel</Button>
@@ -456,10 +596,6 @@ export default function AIStatusPage() {
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
-                        <div className="text-right text-xs text-slate-500 dark:text-slate-400">
-                          <p>${model.costPer1kInput}/1K in</p>
-                          <p>${model.costPer1kOutput}/1K out</p>
-                        </div>
                         <Button
                           size="sm"
                           variant="ghost"

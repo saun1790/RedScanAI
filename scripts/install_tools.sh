@@ -72,6 +72,23 @@ detect_os
 echo -e "${GREEN}[✓] Detected OS: ${BOLD}$OS_NAME${NC}"
 echo ""
 
+# Detect backend venv for Python tool installation
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+BACKEND_VENV="$PROJECT_DIR/backend/venv"
+USE_VENV=false
+
+if [ -f "$BACKEND_VENV/bin/pip" ]; then
+    USE_VENV=true
+    PIP_CMD="$BACKEND_VENV/bin/pip"
+    echo -e "${GREEN}[✓] Backend venv detected - Python tools will be installed there${NC}"
+else
+    PIP_CMD="pip3"
+    echo -e "${YELLOW}[!] No venv detected - Python tools will be installed globally${NC}"
+    echo -e "${CYAN}    Recommended: Create venv first with 'python3 -m venv backend/venv'${NC}"
+fi
+echo ""
+
 # Check if Homebrew is installed on macOS
 if [ "$OS" = "macos" ]; then
     if ! command -v brew >/dev/null 2>&1; then
@@ -226,7 +243,7 @@ fi
 # Wafw00f (Python-based)
 if ! command_exists "wafw00f"; then
     echo -e "${YELLOW}[*] Installing wafw00f...${NC}"
-    pip3 install wafw00f >/dev/null 2>&1 || {
+    $PIP_CMD install wafw00f >/dev/null 2>&1 || {
         if [ "$PKG_MGR" = "dnf" ]; then
             sudo dnf install -y wafw00f >/dev/null 2>&1 || true
         elif [ "$PKG_MGR" = "apt" ]; then
@@ -243,7 +260,7 @@ fi
 # Wapiti (Python-based)
 if ! command_exists "wapiti"; then
     echo -e "${YELLOW}[*] Installing wapiti...${NC}"
-    pip3 install wapiti3 >/dev/null 2>&1 || {
+    $PIP_CMD install wapiti3 >/dev/null 2>&1 || {
         if [ "$PKG_MGR" = "dnf" ]; then
             sudo dnf install -y wapiti >/dev/null 2>&1 || true
         elif [ "$PKG_MGR" = "apt" ]; then
@@ -260,7 +277,7 @@ fi
 # Commix (Python-based)
 if ! command_exists "commix"; then
     echo -e "${YELLOW}[*] Installing commix...${NC}"
-    pip3 install commix >/dev/null 2>&1 || {
+    $PIP_CMD install commix >/dev/null 2>&1 || {
         if [ "$PKG_MGR" = "dnf" ]; then
             sudo dnf install -y commix >/dev/null 2>&1 || true
         elif [ "$PKG_MGR" = "apt" ]; then
@@ -456,11 +473,127 @@ fi
 # SSLyze (Python-based)
 if ! command_exists "sslyze"; then
     echo -e "${YELLOW}[*] Installing sslyze...${NC}"
-    pip3 install --upgrade sslyze >/dev/null 2>&1
+    $PIP_CMD install --upgrade sslyze >/dev/null 2>&1
     if command_exists "sslyze"; then
         echo -e "${GREEN}[✓] sslyze${NC} - installed successfully"
     else
         echo -e "${RED}[✗] sslyze${NC} - installation failed"
+    fi
+fi
+
+echo ""
+echo -e "${CYAN}╔═══════════════════════════════════════════════════════════════════╗${NC}"
+echo -e "${CYAN}║           INSTALLING TOP SECURITY TOOLS (WebHackersWeapons)       ║${NC}"
+echo -e "${CYAN}╚═══════════════════════════════════════════════════════════════════╝${NC}"
+echo ""
+
+# Dalfox - Advanced XSS Scanner (Go-based)
+if ! command_exists "dalfox"; then
+    echo -e "${YELLOW}[*] Installing dalfox (XSS scanner)...${NC}"
+    if [ "$PKG_MGR" = "brew" ]; then
+        brew install dalfox 2>&1 | grep -v "Warning:" || install_go_binary "dalfox" "hahwul/dalfox" "dalfox"
+    else
+        install_go_binary "dalfox" "hahwul/dalfox" "dalfox"
+    fi
+    if command_exists "dalfox"; then
+        echo -e "${GREEN}[✓] dalfox${NC} - installed successfully"
+    else
+        echo -e "${YELLOW}[!] dalfox${NC} - installation failed (optional - XSS scanner)"
+    fi
+fi
+
+# Katana - Next-Gen Web Crawler (Go-based)
+if ! command_exists "katana"; then
+    echo -e "${YELLOW}[*] Installing katana (web crawler)...${NC}"
+    if [ "$PKG_MGR" = "brew" ]; then
+        brew install katana 2>&1 | grep -v "Warning:" || install_go_binary "katana" "projectdiscovery/katana" "katana"
+    else
+        install_go_binary "katana" "projectdiscovery/katana" "katana"
+    fi
+    if command_exists "katana"; then
+        echo -e "${GREEN}[✓] katana${NC} - installed successfully"
+    else
+        echo -e "${YELLOW}[!] katana${NC} - installation failed (optional - web crawler)"
+    fi
+fi
+
+# Naabu - Fast Port Scanner (Go-based)
+if ! command_exists "naabu"; then
+    echo -e "${YELLOW}[*] Installing naabu (port scanner)...${NC}"
+    if [ "$PKG_MGR" = "brew" ]; then
+        brew install naabu 2>&1 | grep -v "Warning:" || install_go_binary "naabu" "projectdiscovery/naabu" "naabu"
+    else
+        install_go_binary "naabu" "projectdiscovery/naabu" "naabu"
+    fi
+    if command_exists "naabu"; then
+        echo -e "${GREEN}[✓] naabu${NC} - installed successfully"
+    else
+        echo -e "${YELLOW}[!] naabu${NC} - installation failed (optional - port scanner)"
+    fi
+fi
+
+# Arjun - Parameter Discovery (Python-based)
+if ! command_exists "arjun" && [ "$USE_VENV" = true ]; then
+    echo -e "${YELLOW}[*] Installing arjun (parameter discovery)...${NC}"
+    $PIP_CMD install arjun >/dev/null 2>&1
+    if [ -f "$BACKEND_VENV/bin/arjun" ]; then
+        echo -e "${GREEN}[✓] arjun${NC} - installed successfully (in venv)"
+    else
+        echo -e "${YELLOW}[!] arjun${NC} - installation failed (optional - param discovery)"
+    fi
+elif ! command_exists "arjun"; then
+    echo -e "${YELLOW}[*] Installing arjun (parameter discovery)...${NC}"
+    $PIP_CMD install arjun >/dev/null 2>&1
+    if command_exists "arjun"; then
+        echo -e "${GREEN}[✓] arjun${NC} - installed successfully"
+    else
+        echo -e "${YELLOW}[!] arjun${NC} - installation failed (optional - param discovery)"
+    fi
+fi
+
+# Ghauri - Advanced SQLi Scanner (Python-based - install from git)
+if ! command_exists "ghauri" && [ "$USE_VENV" = true ]; then
+    echo -e "${YELLOW}[*] Installing ghauri (advanced SQLi scanner)...${NC}"
+    # Ghauri is not on PyPI, must install from git
+    $PIP_CMD install git+https://github.com/r0oth3x49/ghauri.git >/dev/null 2>&1
+    if [ -f "$BACKEND_VENV/bin/ghauri" ]; then
+        echo -e "${GREEN}[✓] ghauri${NC} - installed successfully (in venv)"
+    else
+        echo -e "${YELLOW}[!] ghauri${NC} - installation failed (optional - advanced SQLi)"
+    fi
+elif ! command_exists "ghauri"; then
+    echo -e "${YELLOW}[*] Installing ghauri (advanced SQLi scanner)...${NC}"
+    $PIP_CMD install git+https://github.com/r0oth3x49/ghauri.git >/dev/null 2>&1
+    if command_exists "ghauri"; then
+        echo -e "${GREEN}[✓] ghauri${NC} - installed successfully"
+    else
+        echo -e "${YELLOW}[!] ghauri${NC} - installation failed (optional - advanced SQLi)"
+    fi
+fi
+
+# Dirsearch - Directory Scanner (Python-based)
+if ! command_exists "dirsearch" && [ "$USE_VENV" = true ]; then
+    echo -e "${YELLOW}[*] Installing dirsearch (directory scanner)...${NC}"
+    $PIP_CMD install dirsearch >/dev/null 2>&1
+    if [ -f "$BACKEND_VENV/bin/dirsearch" ]; then
+        echo -e "${GREEN}[✓] dirsearch${NC} - installed successfully (in venv)"
+    else
+        echo -e "${YELLOW}[!] dirsearch${NC} - installation failed (use gobuster instead)"
+    fi
+elif ! command_exists "dirsearch"; then
+    echo -e "${YELLOW}[*] Installing dirsearch (directory scanner)...${NC}"
+    $PIP_CMD install dirsearch >/dev/null 2>&1 || {
+        git clone --depth 1 https://github.com/maurosoria/dirsearch.git /tmp/dirsearch 2>/dev/null
+        if [ -d "/tmp/dirsearch" ]; then
+            sudo cp /tmp/dirsearch/dirsearch.py /usr/local/bin/dirsearch
+            sudo chmod +x /usr/local/bin/dirsearch
+            rm -rf /tmp/dirsearch
+        fi
+    }
+    if command_exists "dirsearch"; then
+        echo -e "${GREEN}[✓] dirsearch${NC} - installed successfully"
+    else
+        echo -e "${YELLOW}[!] dirsearch${NC} - installation failed (use gobuster instead)"
     fi
 fi
 
@@ -471,7 +604,7 @@ echo -e "${CYAN}╚════════════════════�
 echo ""
 
 echo -e "${YELLOW}[*] Installing Python packages...${NC}"
-pip3 install --upgrade requests beautifulsoup4 urllib3 colorama 2>/dev/null && {
+$PIP_CMD install --upgrade requests beautifulsoup4 urllib3 colorama 2>/dev/null && {
     echo -e "${GREEN}[✓] Python packages installed${NC}"
 } || {
     echo -e "${YELLOW}[!] Some Python packages may not have installed${NC}"
@@ -517,9 +650,9 @@ echo ""
 
 # Check installed tools (dirb only for Linux)
 if [ "$OS" = "macos" ]; then
-    TOOLS=("nmap" "nikto" "sqlmap" "gobuster" "wpscan" "whatweb" "wafw00f" "wapiti" "commix" "ffuf" "subfinder" "httpx" "nuclei" "testssl.sh" "sslyze")
+    TOOLS=("nmap" "nikto" "sqlmap" "gobuster" "wpscan" "whatweb" "wafw00f" "wapiti" "commix" "ffuf" "subfinder" "httpx" "nuclei" "testssl.sh" "sslyze" "dalfox" "katana" "naabu" "arjun" "ghauri" "dirsearch")
 else
-    TOOLS=("nmap" "nikto" "sqlmap" "dirb" "gobuster" "wpscan" "whatweb" "wafw00f" "wapiti" "commix" "ffuf" "subfinder" "httpx" "nuclei" "testssl.sh" "sslyze")
+    TOOLS=("nmap" "nikto" "sqlmap" "dirb" "gobuster" "wpscan" "whatweb" "wafw00f" "wapiti" "commix" "ffuf" "subfinder" "httpx" "nuclei" "testssl.sh" "sslyze" "dalfox" "katana" "naabu" "arjun" "ghauri" "dirsearch")
 fi
 
 INSTALLED=0

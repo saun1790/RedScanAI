@@ -1,0 +1,18 @@
+{
+  "by_cwe": {
+    "unknown": [
+      "Security Misconfiguration: Missing CSP Header",
+      "Web Server Vulnerability",
+      "Web Security: Missing Security Headers",
+      "Web Security: HTTP Not Redirected to HTTPS",
+      "Web Security: Clickjacking Vulnerability",
+      "Web Security: Insecure Cookie Configuration",
+      "Security Misconfiguration: Missing HSTS Header",
+      "Security Misconfiguration: Missing X-Content-Type-Options",
+      "Security Misconfiguration: Missing X-Frame-Options",
+      "Web Security: Active Test Finding",
+      "Web Security: Server Version Disclosure"
+    ]
+  },
+  "total": 12
+}

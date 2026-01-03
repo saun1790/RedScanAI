@@ -1,0 +1,12 @@
+{
+  "cwe": null,
+  "vuln_type": "Web Security: Server Version Disclosure",
+  "finding_summary": "Server header exposes: nginx/1.29.4",
+  "analysis": {
+    "is_false_positive": false,
+    "confidence": 0.62,
+    "explanation": "",
+    "poc": "Send a request to the target and inspect response headers.\n\nSuccess criteria: response contains `Server: nginx/1.29.4` (or any versioned nginx string).\n\n1) Check root:\n- Request: GET https://pentest-ground.com:5013/\n- Verify: `Server` header includes version.\n\n2) Check GraphQL endpoint too (sometimes different upstream):\n- Request: POST https://pentest-ground.com:5013/graphql with a minimal body\n- Verify: `Server` header includes version.\n\nIf the header is only `nginx` (no version) or is stripped/overwritten by a proxy, then the specific version disclosure claim is a false positive (or outdated)."
+  },
+  "timestamp": "2026-01-03T21:22:56.164417+00:00"
+}

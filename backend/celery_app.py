@@ -253,7 +253,15 @@ def merge_ai_validations(vulnerabilities: list[dict], ai_analysis: dict | None) 
                 candidate["ai_disposition"] = "false_positive"
                 candidate["severity"] = "INFO"
             elif match.get("severity_adjustment"):
-                candidate["severity"] = str(match.get("severity_adjustment")).upper()
+                adj = str(match.get("severity_adjustment")).upper()
+                # If AI says "unchanged", keep the original severity
+                if adj == "UNCHANGED":
+                    # Keep original severity from candidate, or fallback to original_vulnerability
+                    original_sev = candidate.get("severity") or match.get("original_vulnerability", {}).get("severity")
+                    if original_sev:
+                        candidate["severity"] = str(original_sev).upper()
+                else:
+                    candidate["severity"] = adj
 
         merged.append(candidate)
 
@@ -271,9 +279,16 @@ def merge_ai_validations(vulnerabilities: list[dict], ai_analysis: dict | None) 
             # This is fine, it's a real URL
             pass
 
+        # Get severity, handling "unchanged" case
+        sev_adj = str(leftover.get("severity_adjustment") or "").upper()
+        if sev_adj == "UNCHANGED" or not sev_adj:
+            severity = str(leftover.get("original_vulnerability", {}).get("severity") or "MEDIUM").upper()
+        else:
+            severity = sev_adj
+
         merged.append({
             "type": _classify_ai_vulnerability_type(leftover),
-            "severity": str(leftover.get("severity_adjustment") or "MEDIUM").upper(),
+            "severity": severity,
             "description": leftover.get("validation_reasoning") or "AI detected potential risk",
             "source": "ai_analysis",
             "url": leftover.get("original_vulnerability", {}).get("url"),
@@ -1068,7 +1083,21 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
             auditor.phase_09_nuclei_scanning()
 
             # ================================================================
-            # Phase 10: Active Intelligence Testing (AI-guided active tests)
+            # Phase 10: Advanced Injection Testing (NoSQL, XXE, SSTI, GraphQL)
+            # ================================================================
+            print(f"[SCAN {scan_id}] Phase 10: Advanced Injection Testing (GraphQL, NoSQL, XXE, SSTI)")
+            update_progress('phase_10_advanced_injection', 87)
+            auditor.phase_10_advanced_injection_testing()
+
+            # ================================================================
+            # Phase 10b: Framework-Specific Testing (Spring Boot, Django, Flask)
+            # ================================================================
+            print(f"[SCAN {scan_id}] Phase 10b: Framework-Specific Testing")
+            update_progress('phase_10b_framework_testing', 89)
+            auditor.phase_11_framework_detection()
+
+            # ================================================================
+            # Phase 10c: Active Intelligence Testing (AI-guided active tests)
             # ================================================================
             active_testing_results = None
             active_testing_enabled = options.get('active_testing', True)  # Enable by default
@@ -1235,7 +1264,20 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
                                 }
 
                     if ai_analysis is None and ai_error is None:
-                        analyzer = AIVulnerabilityAnalyzer(provider=ai_provider, api_key=ai_api_key, model=ai_model)
+                        # Check if exploit agent mode is enabled
+                        use_exploit_agent = options.get('use_exploit_agent', False)
+                        agent_max_iterations = options.get('agent_max_iterations', 5)
+                        
+                        if use_exploit_agent:
+                            print(f"[SCAN {scan_id}] 🤖 Exploit Agent MODE - Commands will be EXECUTED")
+                        
+                        analyzer = AIVulnerabilityAnalyzer(
+                            provider=ai_provider, 
+                            api_key=ai_api_key, 
+                            model=ai_model,
+                            use_exploit_agent=use_exploit_agent,
+                            agent_max_iterations=agent_max_iterations
+                        )
 
                         ai_analysis = analyzer.analyze_vulnerabilities(
                             vulnerabilities=vulnerabilities,

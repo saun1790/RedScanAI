@@ -195,6 +195,40 @@ class AIModelConfig(Base):
     )
 
 
+class SecurityTool(Base):
+    """Security tools used by OpenPenTest"""
+    __tablename__ = "SecurityTool"
+    
+    id = Column(String(36), primary_key=True)
+    name = Column(String(100), nullable=False, unique=True)
+    command = Column(String(100), nullable=False)
+    description = Column(Text, nullable=True)
+    category = Column(String(50), nullable=False)
+    website = Column(String(255), nullable=True)
+    githubRepo = Column(String(100), nullable=True)
+    purpose = Column(Text, nullable=True)
+    installCommand = Column(Text, nullable=True)
+    versionArgs = Column(String(255), default='--version')
+    versionPattern = Column(String(255), nullable=True)
+    isRequired = Column(Boolean, default=False)
+    isInstalled = Column(Boolean, default=False)
+    installedVersion = Column(String(50), nullable=True)
+    latestVersion = Column(String(50), nullable=True)
+    installLocation = Column(String(20), default='system')  # 'system', 'venv', 'manual'
+    owaspCategories = Column(Text, nullable=True)  # JSON array
+    lastChecked = Column(DateTime, nullable=True)
+    displayOrder = Column(Integer, default=100)
+    isActive = Column(Boolean, default=True)
+    createdAt = Column(DateTime, default=datetime.utcnow)
+    updatedAt = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    __table_args__ = (
+        Index('SecurityTool_command_idx', 'command'),
+        Index('SecurityTool_category_idx', 'category'),
+        Index('SecurityTool_isActive_idx', 'isActive'),
+    )
+
+
 # Database utilities
 def get_db():
     """Get database session"""

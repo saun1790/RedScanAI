@@ -166,20 +166,27 @@ class DjangoScanner:
                                 'description': f'Django admin accessible with weak credentials: {username}/{password}',
                                 'url': admin_url,
                                 'recommendation': 'Change admin password immediately',
-                                'verification': f'# Login with {username}/{password}'
+                                'verification': f'# Login with {username}/{password}',
+                                'confidence': 0.99  # Very high - successfully logged in
                             })
                             print(f"[!!] Weak admin credentials: {username}/{password}")
                             break
 
                     # Even if credentials didn't work, report exposed admin
                     if not any(v['type'] == 'Django Admin Weak Credentials' for v in self.vulnerabilities):
+                        # Higher confidence if we can verify it's really Django admin
+                        has_csrf = csrf_token is not None
+                        has_django_ui = any(x in resp.text.lower() for x in ['django administration', 'django site admin', 'username:', 'password:'])
+                        confidence = 0.95 if (has_csrf and has_django_ui) else 0.80
+                        
                         self.vulnerabilities.append({
                             'type': 'Django Admin Panel Exposed',
                             'severity': 'MEDIUM',
                             'description': 'Django admin panel is accessible',
                             'url': admin_url,
                             'recommendation': 'Consider restricting admin panel access by IP or moving to non-standard URL',
-                            'verification': f'curl {admin_url}'
+                            'verification': f'curl {admin_url}',
+                            'confidence': confidence
                         })
 
             except Exception as e:
@@ -238,6 +245,44 @@ class DjangoScanner:
                 resp = self.session.get(test_url, timeout=5, verify=False)
 
                 if resp.status_code == 200:
+                    content = resp.text.lower()
+                    
+                    # Validate it's not HTML/SPA fallback
+                    is_html = any([
+                        '<html' in content,
+                        '<!doctype html>' in content,
+                        '<head>' in content,
+                        '<body>' in content,
+                        '<app-root>' in content,  # Angular
+                        '<div id="root">' in content,  # React
+                        '<div id="app">' in content,  # Vue
+                    ])
+                    
+                    if is_html:
+                        print(f"[*] {file_path} returns HTML (SPA fallback) - not a real file")
+                        continue
+                    
+                    # Additional validation for specific files
+                    content_valid = True
+                    confidence = 0.85
+                    
+                    if 'db.sqlite3' in file_path:
+                        # SQLite files start with "SQLite format 3"
+                        content_valid = content.startswith('sqlite format 3') or len(resp.content) > 1000
+                        confidence = 0.95 if content_valid else 0.70
+                    elif 'settings.py' in file_path:
+                        # Python files should have Python code
+                        content_valid = any(x in content for x in ['import ', 'def ', 'class ', 'secret_key', 'database'])
+                        confidence = 0.95 if content_valid else 0.70
+                    elif '.git' in file_path:
+                        # .git should be a directory listing or git file
+                        content_valid = 'index' in content or '[core]' in content or 'ref:' in content
+                        confidence = 0.90 if content_valid else 0.65
+                    
+                    if not content_valid:
+                        print(f"[*] {file_path} content doesn't match expected format - likely false positive")
+                        continue
+                    
                     severity = 'CRITICAL' if any(x in file_path for x in ['.git', 'db.sqlite3', 'settings.py']) else 'MEDIUM'
                     
                     self.vulnerabilities.append({
@@ -246,9 +291,10 @@ class DjangoScanner:
                         'description': f'Sensitive file/directory exposed: {file_path}',
                         'url': test_url,
                         'recommendation': 'Restrict access to sensitive files and directories',
-                        'verification': f'curl {test_url}'
+                        'verification': f'curl {test_url}',
+                        'confidence': confidence
                     })
-                    print(f"[!] Exposed: {file_path}")
+                    print(f"[!] Exposed: {file_path} (confidence: {confidence})")
 
             except Exception as e:
                 pass

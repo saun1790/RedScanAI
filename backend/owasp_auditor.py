@@ -130,18 +130,40 @@ class OWASPAuditor:
         self.check_tools()
 
     def check_tools(self):
-        """Check which Kali tools are available"""
+        """Check which Kali tools are available (including venv Python tools)"""
         tools = [
             'nmap', 'nikto', 'sqlmap', 'dirb', 'gobuster', 'wpscan',
             'testssl.sh', 'whatweb', 'wafw00f', 'sslyze', 'nuclei',
-            'ffuf', 'subfinder', 'httpx', 'wapiti', 'commix', 'naabu', 'katana'
+            'ffuf', 'subfinder', 'httpx', 'wapiti', 'commix', 'naabu', 'katana',
+            'dalfox', 'arjun', 'ghauri', 'dirsearch'
         ]
+        
+        # Python tools that may be installed in venv
+        python_tools = ['arjun', 'ghauri', 'dirsearch', 'wafw00f', 'commix', 'wapiti', 'httpx']
+        
+        # Get venv bin path (relative to this script)
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        venv_bin = os.path.join(script_dir, 'venv', 'bin')
 
         print(f"{Colors.CYAN}[*] Checking available tools...{Colors.RESET}")
         for tool in tools:
-            self.tools_available[tool] = shutil.which(tool) is not None
+            # First check system PATH
+            tool_path = shutil.which(tool)
+            
+            # If not found and it's a Python tool, check venv
+            if not tool_path and tool in python_tools:
+                venv_tool_path = os.path.join(venv_bin, tool)
+                if os.path.isfile(venv_tool_path) and os.access(venv_tool_path, os.X_OK):
+                    tool_path = venv_tool_path
+            
+            self.tools_available[tool] = tool_path is not None
+            # Store the actual path for Python tools in venv
+            if tool_path and tool in python_tools:
+                setattr(self, f'{tool}_path', tool_path)
+            
             status = f"{Colors.GREEN}✓{Colors.RESET}" if self.tools_available[tool] else f"{Colors.RED}✗{Colors.RESET}"
-            print(f"  {status} {tool}")
+            suffix = " (venv)" if tool_path and venv_bin in str(tool_path) else ""
+            print(f"  {status} {tool}{suffix}")
         print()
 
     def print_banner(self):
@@ -536,6 +558,24 @@ class OWASPAuditor:
                 print(f"{Colors.RED}[!] Error validating SSL certificate: {e}{Colors.RESET}")
                 phase_results['ssl_certificate'] = {'success': False, 'error': str(e)}
 
+        # 1.10 Arjun - Hidden HTTP Parameter Discovery (from WebHackersWeapons)
+        if self.tools_available.get('arjun'):
+            print(f"{Colors.MAGENTA}[*] Running Arjun Parameter Discovery{Colors.RESET}")
+            arjun_bin = getattr(self, 'arjun_path', 'arjun')
+            arjun_cmd = [
+                arjun_bin,
+                '-u', self.target,
+                '-o', os.path.join(self.output_dir, 'arjun.json'),
+                '-oJ',
+                '-q'
+            ]
+            phase_results['arjun'] = self.run_command(
+                arjun_cmd,
+                'arjun_scan.txt',
+                'Arjun - HTTP Parameter Discovery',
+                300
+            )
+
         self.results['reconnaissance'] = phase_results
         return phase_results
 
@@ -714,6 +754,41 @@ class OWASPAuditor:
                 300
             )
 
+        # 3.5 Dalfox - Advanced XSS Scanner (from WebHackersWeapons)
+        if self.tools_available.get('dalfox'):
+            print(f"{Colors.MAGENTA}[*] Running Dalfox XSS Scanner{Colors.RESET}")
+            dalfox_cmd = [
+                'dalfox',
+                'url', self.target,
+                '--silence',
+                '--no-color',
+                '-o', os.path.join(self.output_dir, 'dalfox.txt')
+            ]
+            phase_results['dalfox'] = self.run_command(
+                dalfox_cmd,
+                'dalfox_scan.txt',
+                'Dalfox - Advanced XSS Scanner',
+                600
+            )
+
+        # 3.6 Ghauri - Advanced SQL Injection (SQLMap alternative)
+        if self.tools_available.get('ghauri'):
+            print(f"{Colors.MAGENTA}[*] Running Ghauri SQLi Scanner{Colors.RESET}")
+            ghauri_bin = getattr(self, 'ghauri_path', 'ghauri')
+            ghauri_cmd = [
+                ghauri_bin,
+                '-u', self.target,
+                '--batch',
+                '--level', str(self.sqlmap_level),
+                '--risk', str(self.sqlmap_risk)
+            ]
+            phase_results['ghauri'] = self.run_command(
+                ghauri_cmd,
+                'ghauri_scan.txt',
+                'Ghauri - Advanced SQL Injection Scanner',
+                600
+            )
+
         self.results['injection_testing'] = phase_results
         return phase_results
 
@@ -806,7 +881,26 @@ class OWASPAuditor:
                     300
                 )
 
-        # 5.4 Custom False Positive Detector
+        # 5.4 Dirsearch - Fast Directory Scanner (from WebHackersWeapons)
+        if self.tools_available.get('dirsearch'):
+            print(f"{Colors.MAGENTA}[*] Running Dirsearch Directory Scanner{Colors.RESET}")
+            dirsearch_bin = getattr(self, 'dirsearch_path', 'dirsearch')
+            dirsearch_cmd = [
+                dirsearch_bin,
+                '-u', self.target,
+                '-o', os.path.join(self.output_dir, 'dirsearch.json'),
+                '--format', 'json',
+                '-q',
+                '--random-agent'
+            ]
+            phase_results['dirsearch'] = self.run_command(
+                dirsearch_cmd,
+                'dirsearch_scan.txt',
+                'Dirsearch - Directory Scanner',
+                300
+            )
+
+        # 5.5 Custom False Positive Detector
         if os.path.exists('verify_false_positives.py'):
             phase_results['false_positives'] = self.run_command(
                 ['python3', 'verify_false_positives.py', '-u', self.target, '-f', 'suspicious_paths.txt', '-o', os.path.join(self.output_dir, 'false_positives.json')],

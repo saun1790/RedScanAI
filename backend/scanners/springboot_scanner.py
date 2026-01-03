@@ -106,6 +106,55 @@ class SpringBootScanner:
                 resp = self.session.get(test_url, timeout=5, verify=False)
 
                 if resp.status_code == 200:
+                    content = resp.text.lower()
+                    
+                    # Validate it's not HTML/SPA fallback
+                    is_html = any([
+                        '<html' in content,
+                        '<!doctype html>' in content,
+                        '<app-root>' in content,
+                        '<div id="root">' in content,
+                        '<div id="app">' in content,
+                    ])
+                    
+                    if is_html:
+                        print(f"[*] {endpoint} returns HTML (SPA fallback) - not a real actuator endpoint")
+                        continue
+                    
+                    # Validate content is actually JSON from Actuator
+                    content_valid = False
+                    confidence = 0.80
+                    
+                    try:
+                        data = resp.json()
+                        # Actuator endpoints return JSON with specific structure
+                        if isinstance(data, dict):
+                            # Check for typical Actuator response patterns
+                            if 'health' in endpoint:
+                                content_valid = 'status' in data or 'components' in data
+                                confidence = 0.95 if content_valid else 0.70
+                            elif 'env' in endpoint:
+                                content_valid = 'propertySources' in data or 'profiles' in data
+                                confidence = 0.98 if content_valid else 0.75
+                            elif 'info' in endpoint:
+                                content_valid = True  # Info can be empty or custom
+                                confidence = 0.85
+                            elif 'metrics' in endpoint:
+                                content_valid = 'names' in data or 'measurements' in data
+                                confidence = 0.95 if content_valid else 0.75
+                            else:
+                                # Other endpoints should return valid JSON
+                                content_valid = len(data) > 0
+                                confidence = 0.85 if content_valid else 0.70
+                    except:
+                        # Not valid JSON or empty
+                        print(f"[*] {endpoint} doesn't return valid Actuator JSON - likely false positive")
+                        continue
+                    
+                    if not content_valid:
+                        print(f"[*] {endpoint} content doesn't match Actuator format - likely false positive")
+                        continue
+                    
                     print(f"[!] Exposed Actuator endpoint: {endpoint}")
 
                     # Determine severity
@@ -126,6 +175,7 @@ class SpringBootScanner:
                         
                         if sensitive_info:
                             description += f" (exposes: {', '.join(sensitive_info[:3])})"
+                            confidence = 0.98  # High confidence when sensitive data found
 
                     except:
                         pass
@@ -136,7 +186,8 @@ class SpringBootScanner:
                         'description': f'{description} endpoint is publicly accessible',
                         'url': test_url,
                         'recommendation': 'Secure Actuator endpoints with authentication or disable in production',
-                        'verification': f'curl {test_url}'
+                        'verification': f'curl {test_url}',
+                        'confidence': confidence
                     })
 
                 elif resp.status_code == 401:

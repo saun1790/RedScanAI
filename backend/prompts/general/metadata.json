@@ -19,8 +19,14 @@
       "Security Misconfiguration: Missing CSP Header",
       "Web Security: Clickjacking Vulnerability",
       "Security Misconfiguration: Missing X-Frame-Options",
-      "Node.js/JS: Exposed Source Map"
+      "Node.js/JS: Exposed Source Map",
+      "Web Security: HTTP Not Redirected to HTTPS",
+      "Security Misconfiguration: Missing HSTS Header",
+      "Security Misconfiguration: Missing X-Content-Type-Options",
+      "Missing Content-Security-Policy",
+      "Web Security: Active Test Finding",
+      "Web Security: Server Version Disclosure"
     ]
   },
-  "total": 61
+  "total": 101
 }

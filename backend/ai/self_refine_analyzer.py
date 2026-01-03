@@ -152,6 +152,9 @@ class SelfRefineAnalyzer:
         improvements: List[float] = []
         exploits_generated = 0
         false_positives_detected = 0
+        
+        # Reset provider token counter at start
+        self.llm.total_tokens_used = 0
 
         context_payload = ai_context or {}
 
@@ -188,6 +191,12 @@ class SelfRefineAnalyzer:
                 break
 
         avg_iterations = (sum(critique_counts) / len(critique_counts)) if critique_counts else 0
+        
+        # Use REAL tokens from provider API responses instead of estimates
+        real_tokens_used = getattr(self.llm, "total_tokens_used", 0)
+        if real_tokens_used > 0:
+            tokens_used_total = real_tokens_used
+        
         budget_exhausted = bool(self.scan_token_budget and tokens_used_total >= self.scan_token_budget)
         utilization_pct = round((tokens_used_total / self.scan_token_budget) * 100, 2) if self.scan_token_budget else None
         skipped_by_budget = sum(1 for v in validations if v.get("budget_skipped"))

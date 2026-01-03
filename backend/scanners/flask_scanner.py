@@ -108,6 +108,11 @@ class FlaskScanner:
 
             if any(indicator in resp.text.lower() for indicator in werkzeug_indicators):
                 print("[!!] CRITICAL: Werkzeug debugger is ACTIVE")
+                
+                # Higher confidence if we see actual debugger interface
+                has_debugger = 'werkzeug debugger' in resp.text.lower() or 'console' in resp.text.lower()
+                has_traceback = 'traceback' in resp.text.lower()
+                confidence = 0.98 if (has_debugger and has_traceback) else 0.85
 
                 self.vulnerabilities.append({
                     'type': 'Werkzeug Debugger Active',
@@ -115,21 +120,28 @@ class FlaskScanner:
                     'description': 'Werkzeug interactive debugger is active - allows arbitrary code execution',
                     'url': error_url,
                     'recommendation': 'Set DEBUG = False in production',
-                    'verification': f'curl {error_url}'
+                    'verification': f'curl {error_url}',
+                    'confidence': confidence
                 })
 
                 # Try to access console directly
                 console_url = urljoin(self.url, '/console')
                 resp = self.session.get(console_url, timeout=5, verify=False)
                 if resp.status_code == 200:
-                    self.vulnerabilities.append({
-                        'type': 'Werkzeug Console Accessible',
-                        'severity': 'CRITICAL',
-                        'description': 'Werkzeug /console endpoint is directly accessible - RCE possible',
-                        'url': console_url,
-                        'recommendation': 'Disable debug mode immediately',
-                        'verification': f'curl {console_url}'
-                    })
+                    # Validate it's actually the console
+                    is_console = 'werkzeug' in resp.text.lower() and 'console' in resp.text.lower()
+                    confidence = 0.99 if is_console else 0.75
+                    
+                    if is_console:
+                        self.vulnerabilities.append({
+                            'type': 'Werkzeug Console Accessible',
+                            'severity': 'CRITICAL',
+                            'description': 'Werkzeug /console endpoint is directly accessible - RCE possible',
+                            'url': console_url,
+                            'recommendation': 'Disable debug mode immediately',
+                            'verification': f'curl {console_url}',
+                            'confidence': confidence
+                        })
 
         except Exception as e:
             pass
@@ -181,6 +193,39 @@ class FlaskScanner:
                 resp = self.session.get(test_url, timeout=5, verify=False)
 
                 if resp.status_code == 200:
+                    content = resp.text.lower()
+                    
+                    # Validate content actually matches the expected route
+                    is_generic_html = '<app-root>' in content or '<div id="root">' in content or '<div id="app">' in content
+                    
+                    if is_generic_html:
+                        print(f"[*] {route} returns SPA index.html - not a real route")
+                        continue
+                    
+                    # Validate content matches expected route type
+                    content_valid = False
+                    confidence = 0.80
+                    
+                    if 'debug' in route:
+                        # Debug routes should have debug-related content
+                        content_valid = any(x in content for x in ['werkzeug', 'debugger', 'traceback', 'flask'])
+                        confidence = 0.95 if content_valid else 0.60
+                    elif 'admin' in route:
+                        # Admin routes should have login/admin interface
+                        content_valid = any(x in content for x in ['login', 'password', 'admin', 'dashboard', 'flask-admin'])
+                        confidence = 0.90 if content_valid else 0.65
+                    elif 'swagger' in route or 'docs' in route:
+                        # API docs should have swagger/openapi content
+                        content_valid = any(x in content for x in ['swagger', 'openapi', 'api', 'redoc', 'rapidoc'])
+                        confidence = 0.95 if content_valid else 0.70
+                    else:
+                        content_valid = True
+                        confidence = 0.75
+                    
+                    if not content_valid:
+                        print(f"[*] {route} content doesn't match expected route type - likely false positive")
+                        continue
+                    
                     severity = 'HIGH' if 'debug' in route else 'MEDIUM'
 
                     self.vulnerabilities.append({
@@ -189,9 +234,10 @@ class FlaskScanner:
                         'description': f'Flask route exposed: {route}',
                         'url': test_url,
                         'recommendation': 'Review exposed routes and restrict access if sensitive',
-                        'verification': f'curl {test_url}'
+                        'verification': f'curl {test_url}',
+                        'confidence': confidence
                     })
-                    print(f"[+] Exposed route: {route}")
+                    print(f"[+] Exposed route: {route} (confidence: {confidence})")
 
             except Exception as e:
                 pass

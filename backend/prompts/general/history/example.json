@@ -1,12 +1,12 @@
 {
   "cwe": null,
-  "vuln_type": "Information: Open Port",
-  "finding_summary": "Port 443/tcp is open - ssl/https?",
+  "vuln_type": "Web Server Vulnerability",
+  "finding_summary": "+ /: The X-Content-Type-Options header is not set. This could allow the user agent to render the content of the site in a different fashion to the MIME type. See: https://www.netsparker.com/web-vulnerability-scanner/vulnerabilities/missing-content-type-header/",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.8,
+    "confidence": 0.32,
     "explanation": "",
-    "poc": "Use Nmap to verify the open port 443 on the target and check for potential vulnerabilities or misconfigurations."
+    "poc": "Goal: prove `X-Content-Type-Options` is missing on the final response for `/`.\n\n1) Capture redirect chain and final headers:\n- Request: GET https://pentest-ground.com:5013/\n- Evidence: final HTTP status line + all response headers\n- Confirm: there is NO `X-Content-Type-Options:` header on the final response.\n\n2) (Optional impact demonstration) If the site serves any user-uploaded or attacker-controlled content under the same origin, and any response has an incorrect/ambiguous `Content-Type` (e.g., `text/plain` for HTML), browsers may MIME-sniff and execute content. This is typically a defense-in-depth header; impact depends on presence of content-type confusion or upload endpoints.\n\nAttach to report:\n- Output showing `Server: nginx/1.29.4` (if present)\n- `Content-Type: ...`\n- Absence of `X-Content-Type-Options`"
   },
-  "timestamp": "2026-01-02T23:03:13.462404+00:00"
+  "timestamp": "2026-01-03T20:44:47.858661+00:00"
 }

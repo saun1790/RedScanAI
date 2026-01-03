@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { useSearchParams } from 'next/navigation'
+import { useSession } from 'next-auth/react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -65,8 +66,14 @@ interface ScheduledScan {
 }
 
 export default function SchedulePage() {
+  const { data: session } = useSession()
   const searchParams = useSearchParams()
   const preselectedEndpoint = searchParams.get('endpoint')
+  
+  // Check if user can use AI
+  const userCanUseAI = session?.user?.canUseAI ?? false
+  const userAIEnabled = session?.user?.aiAnalysisEnabled ?? false
+  const canEnableAI = userCanUseAI && userAIEnabled
   
   const [endpoints, setEndpoints] = useState<Endpoint[]>([])
   const [scheduledScans, setScheduledScans] = useState<ScheduledScan[]>([])
@@ -471,7 +478,14 @@ export default function SchedulePage() {
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex items-center gap-2">
                     <Sparkles className="h-5 w-5 text-purple-600 dark:text-green-500" />
-                    <Label htmlFor="ai" className="font-medium dark:text-slate-200">AI Analysis</Label>
+                    <div className="flex-1">
+                      <Label htmlFor="ai" className="font-medium dark:text-slate-200">AI Analysis</Label>
+                      {!canEnableAI && (
+                        <p className="text-xs text-red-600 dark:text-red-400 mt-1">
+                          ⚠️ AI analysis is not available for your account.
+                        </p>
+                      )}
+                    </div>
                   </div>
                   <Switch
                     id="ai"
@@ -482,6 +496,7 @@ export default function SchedulePage() {
                       aiProvider: checked ? formData.aiProvider : '',
                       aiModel: checked ? formData.aiModel : ''
                     })}
+                    disabled={!canEnableAI}
                   />
                 </div>
                 

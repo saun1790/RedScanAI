@@ -1,0 +1,12 @@
+{
+  "cwe": null,
+  "vuln_type": "Missing Content-Security-Policy",
+  "finding_summary": "CSP header is missing",
+  "analysis": {
+    "is_false_positive": false,
+    "confidence": 0.62,
+    "explanation": "",
+    "poc": "Objective: produce evidence that the final HTML response for https://example.com (after redirects) does not include a `Content-Security-Policy` header.\n\nWhat to attach to the report:\n1) Redirect chain with status codes + Location headers.\n2) Final effective URL.\n3) Final response headers (at least: HTTP status line, Content-Type, and absence of `Content-Security-Policy`).\n4) Optional: HTML snippet/grep result showing no CSP meta tag.\n\nValidation steps:\nA) Identify the final effective URL and confirm the final response is HTML (Content-Type includes text/html).\nB) Capture ONLY the final response headers and show `Content-Security-Policy` is not present.\nC) (Optional) Fetch HTML and check for CSP meta tag.\n\nIf CSP is missing only on `/` but present on app pages, note that scope in the finding (e.g., \u201cCSP missing on landing page\u201d). If the final response is not HTML, downgrade/close as false positive depending on program expectations."
+  },
+  "timestamp": "2026-01-03T20:35:11.553531+00:00"
+}

@@ -40,7 +40,7 @@ from database import (
     get_scheduled_scan_by_id, get_scheduled_scans_by_user, get_scheduled_scans_by_status,
     create_scheduled_scan, update_scheduled_scan,
     cancel_scheduled_scan, delete_scheduled_scan, delete_scheduled_scans_by_status,
-    AIModelConfig
+    AIModelConfig, SecurityTool
 )
 from encryption import encrypt_api_key, decrypt_api_key
 from auth_jwt import get_current_user_from_token, require_admin, require_super_admin
@@ -119,7 +119,10 @@ class ScanRequest(BaseModel):
     phases: Optional[List[ScanPhase]] = Field(None, description="Specific phases to run (all if not specified)")
     use_ai: bool = Field(False, description="Enable AI-powered analysis")
     ai_provider: AIProvider = Field(AIProvider.NONE, description="AI provider to use")
+    ai_model: Optional[str] = Field(None, description="AI model to use (e.g., gpt-4o, claude-3-opus)")
     ai_api_key: Optional[str] = Field(None, description="API key for AI provider")
+    use_exploit_agent: bool = Field(False, description="Enable AI Exploit Agent that EXECUTES real commands")
+    agent_max_iterations: int = Field(5, description="Max iterations per vulnerability for exploit agent")
     options: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional scan options")
 
 class ScanResponse(BaseModel):
@@ -714,7 +717,7 @@ async def create_scan(
         "progress": 0,
         "useAI": request.use_ai,
         "aiProvider": ai_provider_db,
-        "aiModel": None,  # Will be set by AI analysis if used
+        "aiModel": request.ai_model,  # Set from request if provided
         # Store timestamps as UTC-aware so frontend can shift to display TZ
         "createdAt": datetime.now(timezone.utc)
     }
@@ -738,6 +741,12 @@ async def create_scan(
 
     dispatched = False
     if running_user_scans == 0:
+        # Build options with exploit agent settings
+        scan_options = request.options or {}
+        scan_options["use_exploit_agent"] = request.use_exploit_agent
+        scan_options["agent_max_iterations"] = request.agent_max_iterations
+        scan_options["ai_model"] = request.ai_model  # Pass AI model to Celery
+        
         task = run_scan.apply_async(
             args=[
                 backend_scan_id,
@@ -745,13 +754,14 @@ async def create_scan(
                 request.use_ai,
                 request.ai_provider.value if request.ai_provider else "none",
                 ai_api_key,
-                request.options or {}
+                scan_options
             ],
             task_id=backend_scan_id,
             queue='scans'
         )
         dispatched = True
-        print(f"[API] Scan {backend_scan_id} enqueued in Celery (task_id: {task.id})")
+        agent_msg = " (🤖 Exploit Agent ENABLED)" if request.use_exploit_agent else ""
+        print(f"[API] Scan {backend_scan_id} enqueued in Celery{agent_msg} (task_id: {task.id})")
     else:
         print(f"[API] Scan {backend_scan_id} remains queued (usuario ya tiene un scan RUNNING)")
 
@@ -1419,11 +1429,27 @@ async def list_scans(
     }
 
 @app.delete("/scans/{scan_id}")
-async def delete_scan(scan_id: str, db: Session = Depends(get_db)):
-    """Delete a scan and its results"""
+async def delete_scan(
+    scan_id: str,
+    user_id: Optional[str] = None,
+    user_email: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    """Delete a scan and its results - optionally filter by user_id/email for authorization"""
+    # Resolve user id from email when needed for authorization
+    resolved_user_id = user_id
+    if not resolved_user_id and user_email:
+        user = db.query(DBUser).filter(DBUser.email == user_email).first()
+        if user:
+            resolved_user_id = user.id
+    
     scan = get_scan_by_id(db, scan_id)
     if not scan:
         raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found")
+    
+    # Authorization check: if user_id provided, verify scan ownership
+    if resolved_user_id and scan.userId != resolved_user_id:
+        raise HTTPException(status_code=403, detail="Access denied - you can only delete your own scans")
 
     # Can't delete running scans
     if scan.status.upper() == "RUNNING":
@@ -1775,45 +1801,68 @@ async def export_consolidated_report_pdf(report_data: dict):
         )
 
 @app.get("/tools/status")
-async def get_tools_status():
-    """Get status of installed security tools"""
+async def get_tools_status(db = Depends(get_db)):
+    """Get status of installed security tools from database"""
     import shutil
-
-    # Core tools used by OpenPenTest
-    tools = [
-        "nmap", "nikto", "sqlmap", "gobuster", "nuclei",
-        "subfinder", "httpx"
-    ]
-
-    status = {}
-    for tool in tools:
-        status[tool] = shutil.which(tool) is not None
-
-    return {
-        "tools": status,
-        "total": len(tools),
-        "installed": sum(status.values()),
-        "missing": len(tools) - sum(status.values())
-    }
+    import os
+    
+    # Get venv bin path for Python tools
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    venv_bin = os.path.join(script_dir, 'venv', 'bin')
+    
+    try:
+        tools = db.query(SecurityTool).filter(SecurityTool.isActive == True).all()
+        
+        status = {}
+        for tool in tools:
+            cmd = tool.command
+            tool_path = shutil.which(cmd)
+            
+            # Check venv if not found in system and it's a venv tool
+            if not tool_path and tool.installLocation == 'venv':
+                venv_tool_path = os.path.join(venv_bin, cmd)
+                if os.path.isfile(venv_tool_path) and os.access(venv_tool_path, os.X_OK):
+                    tool_path = venv_tool_path
+            
+            status[cmd] = tool_path is not None
+        
+        return {
+            "tools": status,
+            "total": len(tools),
+            "installed": sum(status.values()),
+            "missing": len(tools) - sum(status.values())
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
 
 
 @app.get("/tools/versions")
-async def get_tools_versions():
-    """Get installed security tools with their versions"""
+async def get_tools_versions(db = Depends(get_db)):
+    """Get installed security tools with their versions from database"""
     import shutil
     import re
     import os
+    from datetime import datetime
 
-    # Additional paths to search for tools (beyond PATH)
+    # Get venv bin path
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    venv_bin = os.path.join(script_dir, 'venv', 'bin')
+    
+    # Additional paths to search for tools
     EXTRA_PATHS = ["/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/go/bin")]
     
-    def find_tool(cmd: str) -> str | None:
-        """Find tool in PATH or common install locations"""
+    def find_tool(cmd: str, install_location: str) -> str | None:
+        """Find tool in PATH, venv, or common install locations"""
         # First try shutil.which
         tool_path = shutil.which(cmd)
         if tool_path:
-            # Verify it's not a pip/venv version by checking if it responds correctly
             return tool_path
+        
+        # Check venv for Python tools
+        if install_location == 'venv':
+            venv_path = os.path.join(venv_bin, cmd)
+            if os.path.isfile(venv_path) and os.access(venv_path, os.X_OK):
+                return venv_path
         
         # Check extra paths
         for path in EXTRA_PATHS:
@@ -1823,129 +1872,472 @@ async def get_tools_versions():
         
         return None
 
-    # Tool definitions - Only CORE tools that are required
-    # Optional external tools removed - we have built-in Python scanners instead:
-    # - SSLyze/testssl.sh → ssl_certificate_scanner.py
-    # - WPScan → wordpress_scanner.py
-    # - Whatweb → advanced_tech_detector.py
-    # - Wafw00f → waf_evasion.py
-    # - Naabu/Katana → not used in current scan flow
-    tool_configs = [
-        {"name": "Nmap", "cmd": "nmap", "version_args": ["--version"], "pattern": r"Nmap version ([\d.]+)", "github": "nmap/nmap"},
-        {"name": "Nikto", "cmd": "nikto", "version_args": ["-Version"], "pattern": r"([\d.]+)", "github": "sullo/nikto"},
-        {"name": "Nuclei", "cmd": "nuclei", "version_args": ["-version"], "pattern": r"Version:\s*v?([\d.]+)", "github": "projectdiscovery/nuclei"},
-        {"name": "SQLMap", "cmd": "sqlmap", "version_args": ["--version"], "pattern": r"([\d.]+(?:#stable|#dev)?)", "github": "sqlmapproject/sqlmap"},
-        {"name": "Subfinder", "cmd": "subfinder", "version_args": ["-version"], "pattern": r"Version:\s*v?([\d.]+)", "github": "projectdiscovery/subfinder"},
-        {"name": "Gobuster", "cmd": "gobuster", "version_args": ["--version"], "pattern": r"version\s+([\d.]+)", "github": "OJ/gobuster"},
-        {"name": "Httpx", "cmd": "httpx", "alt_paths": ["/opt/homebrew/bin/httpx", "/usr/local/bin/httpx"], "version_args": ["-version"], "pattern": r"Current Version:\s*v?([\d.]+)", "github": "projectdiscovery/httpx"},
-    ]
-
-    results = []
-    for tool in tool_configs:
-        # For tools with alternative paths (like httpx which conflicts with pip package)
-        tool_path = None
-        if "alt_paths" in tool:
-            for alt_path in tool["alt_paths"]:
-                if os.path.isfile(alt_path) and os.access(alt_path, os.X_OK):
-                    tool_path = alt_path
-                    break
+    try:
+        tools = db.query(SecurityTool).filter(SecurityTool.isActive == True).order_by(SecurityTool.displayOrder).all()
         
-        if not tool_path:
-            tool_path = find_tool(tool["cmd"])
+        results = []
         
-        installed = tool_path is not None
-        version = None
-
-        if installed:
-            try:
-                result = subprocess.run(
-                    [tool_path] + tool["version_args"],
-                    capture_output=True,
-                    text=True,
-                    timeout=10
-                )
-                output = result.stdout + result.stderr
-                match = re.search(tool["pattern"], output)
-                if match:
-                    version = match.group(1)
-            except Exception:
-                pass
-
-        results.append({
-            "name": tool["name"],
-            "installed": installed,
-            "version": version,
-            "github": tool.get("github")
-        })
-
-    return {"tools": results}
+        for tool in tools:
+            tool_path = find_tool(tool.command, tool.installLocation)
+            installed = tool_path is not None
+            version = None
+            
+            if installed and tool.versionArgs and tool.versionPattern:
+                try:
+                    # Parse version args (handle space-separated args)
+                    version_args = tool.versionArgs.split() if tool.versionArgs else ['--version']
+                    result = subprocess.run(
+                        [tool_path] + version_args,
+                        capture_output=True,
+                        text=True,
+                        timeout=10
+                    )
+                    output = result.stdout + result.stderr
+                    match = re.search(tool.versionPattern, output)
+                    if match:
+                        version = match.group(1)
+                except Exception:
+                    pass
+            
+            # Update database with current status
+            tool.isInstalled = installed
+            tool.installedVersion = version
+            tool.lastChecked = datetime.utcnow()
+            
+            # Parse OWASP categories from JSON
+            owasp = []
+            if tool.owaspCategories:
+                try:
+                    owasp = json.loads(tool.owaspCategories) if isinstance(tool.owaspCategories, str) else tool.owaspCategories
+                except:
+                    owasp = []
+            
+            results.append({
+                "name": tool.name,
+                "command": tool.command,
+                "description": tool.description,
+                "category": tool.category,
+                "website": tool.website,
+                "purpose": tool.purpose,
+                "installed": installed,
+                "version": version,
+                "github": tool.githubRepo,
+                "isRequired": tool.isRequired,
+                "installLocation": tool.installLocation if installed else None,
+                "owaspCategories": owasp
+            })
+        
+        db.commit()
+        
+        return {"tools": results}
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
 
 
 @app.get("/tools/check-updates")
-async def check_tools_updates():
-    """Check GitHub for latest versions of security tools"""
+async def check_tools_updates(db = Depends(get_db)):
+    """Check GitHub for latest versions of security tools from database"""
     import httpx
     import re
+    from datetime import datetime
     
-    # GitHub repos for each tool (only core tools)
-    tool_repos = {
-        "Nmap": {"repo": "nmap/nmap", "pattern": r"release-(\d+\.\d+)"},
-        "Nikto": {"repo": "sullo/nikto", "pattern": r"(\d+\.\d+\.\d+)"},
-        "Nuclei": {"repo": "projectdiscovery/nuclei", "pattern": r"v?(\d+\.\d+\.\d+)"},
-        "SQLMap": {"repo": "sqlmapproject/sqlmap", "pattern": r"(\d+\.\d+(?:\.\d+)?)"},
-        "Subfinder": {"repo": "projectdiscovery/subfinder", "pattern": r"v?(\d+\.\d+\.\d+)"},
-        "Gobuster": {"repo": "OJ/gobuster", "pattern": r"v?(\d+\.\d+\.\d+)"},
-        "Httpx": {"repo": "projectdiscovery/httpx", "pattern": r"v?(\d+\.\d+\.\d+)"},
-    }
+    # Get tools from database that have GitHub repos
+    tools = db.query(SecurityTool).filter(
+        SecurityTool.isActive == True,
+        SecurityTool.githubRepo != None,
+        SecurityTool.githubRepo != ''
+    ).all()
     
     results = {}
     
     async with httpx.AsyncClient(timeout=10.0) as client:
-        for tool_name, config in tool_repos.items():
+        for tool in tools:
+            if not tool.githubRepo:
+                continue
+                
             try:
                 # Get latest release from GitHub API
-                url = f"https://api.github.com/repos/{config['repo']}/releases/latest"
+                url = f"https://api.github.com/repos/{tool.githubRepo}/releases/latest"
                 response = await client.get(url, headers={"Accept": "application/vnd.github.v3+json"})
+                
+                pattern = tool.versionPattern or r"v?(\d+\.\d+(?:\.\d+)?)"
                 
                 if response.status_code == 200:
                     data = response.json()
                     tag_name = data.get("tag_name", "")
-                    match = re.search(config["pattern"], tag_name)
-                    if match:
-                        results[tool_name] = {
-                            "latest_version": match.group(1),
-                            "tag": tag_name,
-                            "url": data.get("html_url", ""),
-                            "published_at": data.get("published_at", ""),
-                        }
-                    else:
-                        results[tool_name] = {
-                            "latest_version": tag_name.lstrip("v"),
-                            "tag": tag_name,
-                            "url": data.get("html_url", ""),
-                            "published_at": data.get("published_at", ""),
-                        }
+                    match = re.search(pattern, tag_name)
+                    latest_version = match.group(1) if match else tag_name.lstrip("v")
+                    
+                    # Update latestVersion in database
+                    tool.latestVersion = latest_version
+                    tool.lastChecked = datetime.utcnow()
+                    
+                    results[tool.name] = {
+                        "latest_version": latest_version,
+                        "installed_version": tool.installedVersion,
+                        "tag": tag_name,
+                        "url": data.get("html_url", ""),
+                        "published_at": data.get("published_at", ""),
+                        "update_available": (
+                            tool.installedVersion and 
+                            latest_version != tool.installedVersion
+                        )
+                    }
                 elif response.status_code == 404:
                     # Try tags instead of releases (some repos don't use releases)
-                    tags_url = f"https://api.github.com/repos/{config['repo']}/tags"
+                    tags_url = f"https://api.github.com/repos/{tool.githubRepo}/tags"
                     tags_response = await client.get(tags_url, headers={"Accept": "application/vnd.github.v3+json"})
                     if tags_response.status_code == 200:
                         tags = tags_response.json()
                         if tags:
                             tag_name = tags[0].get("name", "")
-                            match = re.search(config["pattern"], tag_name)
-                            results[tool_name] = {
-                                "latest_version": match.group(1) if match else tag_name.lstrip("v"),
+                            match = re.search(pattern, tag_name)
+                            latest_version = match.group(1) if match else tag_name.lstrip("v")
+                            
+                            tool.latestVersion = latest_version
+                            tool.lastChecked = datetime.utcnow()
+                            
+                            results[tool.name] = {
+                                "latest_version": latest_version,
+                                "installed_version": tool.installedVersion,
                                 "tag": tag_name,
-                                "url": f"https://github.com/{config['repo']}/releases/tag/{tag_name}",
+                                "url": f"https://github.com/{tool.githubRepo}/releases/tag/{tag_name}",
                                 "published_at": None,
+                                "update_available": (
+                                    tool.installedVersion and 
+                                    latest_version != tool.installedVersion
+                                )
                             }
                 else:
-                    results[tool_name] = {"error": f"GitHub API returned {response.status_code}"}
+                    results[tool.name] = {"error": f"GitHub API returned {response.status_code}"}
             except Exception as e:
-                results[tool_name] = {"error": str(e)}
+                results[tool.name] = {"error": str(e)}
+    
+    db.commit()
     
     return {"updates": results}
+
+
+@app.get("/ai/versions")
+async def get_ai_versions():
+    """Get AI model versions - current configured vs latest available"""
+    import httpx
+    
+    results = []
+    
+    # OpenAI - Check configured model and latest available
+    openai_key = os.getenv("OPENAI_API_KEY")
+    openai_model = os.getenv("OPENAI_MODEL", "gpt-5.2")
+    if openai_key:
+        ai_info = {
+            "name": "OpenAI",
+            "installed": True,
+            "version": openai_model,
+            "website": "https://platform.openai.com/docs/models",
+            "latest_models": []
+        }
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(
+                    "https://api.openai.com/v1/models",
+                    headers={"Authorization": f"Bearer {openai_key}"}
+                )
+                if response.status_code == 200:
+                    data = response.json()
+                    all_models = [m["id"] for m in data.get("data", [])]
+                    # Get latest GPT models
+                    gpt5 = sorted([m for m in all_models if 'gpt-5' in m.lower()], reverse=True)
+                    gpt4 = sorted([m for m in all_models if 'gpt-4o' in m.lower() and 'mini' not in m.lower()], reverse=True)
+                    o_models = sorted([m for m in all_models if m.startswith('o1') or m.startswith('o3')], reverse=True)
+                    
+                    ai_info["latest_models"] = (gpt5[:2] + gpt4[:2] + o_models[:2])[:5]
+                    # Determine if there's a newer model
+                    if gpt5 and openai_model in gpt5:
+                        idx = gpt5.index(openai_model)
+                        if idx > 0:
+                            ai_info["latest_version"] = gpt5[0]
+                    elif gpt5:
+                        ai_info["latest_version"] = gpt5[0]
+        except Exception:
+            pass
+        results.append(ai_info)
+    else:
+        results.append({"name": "OpenAI", "installed": False, "version": None})
+    
+    # Anthropic - Check configured model and latest
+    anthropic_key = os.getenv("ANTHROPIC_API_KEY")
+    anthropic_model = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-20250514")
+    # Known Anthropic models in order (newest first) - Anthropic doesn't have a models API
+    anthropic_models = [
+        "claude-sonnet-4-20250514",
+        "claude-3.5-sonnet-20241022", 
+        "claude-3-opus-20240229",
+        "claude-3-sonnet-20240229",
+        "claude-3-haiku-20240307"
+    ]
+    if anthropic_key:
+        ai_info = {
+            "name": "Anthropic",
+            "installed": True,
+            "version": anthropic_model,
+            "website": "https://docs.anthropic.com/en/docs/about-claude/models",
+            "latest_models": anthropic_models[:3]
+        }
+        # Check if configured model is the latest
+        if anthropic_model in anthropic_models:
+            idx = anthropic_models.index(anthropic_model)
+            if idx > 0:
+                ai_info["latest_version"] = anthropic_models[0]
+        results.append(ai_info)
+    else:
+        results.append({"name": "Anthropic", "installed": False, "version": None})
+    
+    # Google Gemini
+    gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+    if gemini_key:
+        ai_info = {
+            "name": "Google Gemini",
+            "installed": True,
+            "version": gemini_model,
+            "website": "https://ai.google.dev/gemini-api/docs/models/gemini",
+            "latest_models": []
+        }
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(
+                    f"https://generativelanguage.googleapis.com/v1beta/models?key={gemini_key}"
+                )
+                if response.status_code == 200:
+                    data = response.json()
+                    models = [m.get("name", "").replace("models/", "") for m in data.get("models", [])]
+                    gemini_models = sorted([m for m in models if "gemini" in m.lower() and "exp" not in m.lower()], reverse=True)
+                    ai_info["latest_models"] = gemini_models[:5]
+                    # Check for newer version
+                    if gemini_models and gemini_model not in gemini_models[:1]:
+                        ai_info["latest_version"] = gemini_models[0]
+        except Exception:
+            pass
+        results.append(ai_info)
+    else:
+        results.append({"name": "Google Gemini", "installed": False, "version": None})
+    
+    return {"tools": results}
+
+
+@app.get("/ai/check-updates")
+async def check_ai_updates(db: Session = Depends(get_db)):
+    """Check for newer AI model versions and find models not in our DB"""
+    import httpx
+    
+    # Get models already in our database
+    existing_models = db.query(AIModelConfig).filter(AIModelConfig.isActive == True).all()
+    existing_model_ids = {m.modelId.lower() for m in existing_models}
+    
+    results = {}
+    
+    # OpenAI
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if openai_key:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(
+                    "https://api.openai.com/v1/models",
+                    headers={"Authorization": f"Bearer {openai_key}"}
+                )
+                if response.status_code == 200:
+                    data = response.json()
+                    all_models = [m["id"] for m in data.get("data", [])]
+                    # Filter interesting models (gpt-5, gpt-4, o1, o3, o4)
+                    interesting = [m for m in all_models if any(x in m.lower() for x in ['gpt-5', 'gpt-4', 'o1', 'o3', 'o4'])]
+                    interesting = sorted(interesting, reverse=True)
+                    # Find models NOT in our database
+                    new_models = [m for m in interesting if m.lower() not in existing_model_ids]
+                    results["OpenAI"] = {
+                        "latest_version": interesting[0] if interesting else None,
+                        "url": "https://platform.openai.com/docs/models",
+                        "all_available": interesting[:10],
+                        "new_models": new_models[:10],  # Models not in DB
+                        "new_count": len(new_models)
+                    }
+        except Exception as e:
+            results["OpenAI"] = {"error": str(e)}
+    
+    # Anthropic - check against our DB
+    anthropic_models = [
+        "claude-opus-4-5-20250929",
+        "claude-sonnet-4-5-20250929",
+        "claude-haiku-4-5-20250929",
+        "claude-sonnet-4-20250514",
+        "claude-3-5-sonnet-20241022",
+        "claude-3-opus-20240229"
+    ]
+    new_anthropic = [m for m in anthropic_models if m.lower() not in existing_model_ids]
+    results["Anthropic"] = {
+        "latest_version": "claude-opus-4-5-20250929",
+        "url": "https://docs.anthropic.com/en/docs/about-claude/models",
+        "all_available": anthropic_models,
+        "new_models": new_anthropic[:10],
+        "new_count": len(new_anthropic)
+    }
+    
+    # Gemini
+    gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if gemini_key:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(
+                    f"https://generativelanguage.googleapis.com/v1beta/models?key={gemini_key}"
+                )
+                if response.status_code == 200:
+                    data = response.json()
+                    models = [m.get("name", "").replace("models/", "") for m in data.get("models", [])]
+                    gemini_models = sorted([m for m in models if "gemini" in m.lower()], reverse=True)
+                    new_gemini = [m for m in gemini_models if m.lower() not in existing_model_ids]
+                    results["Google Gemini"] = {
+                        "latest_version": gemini_models[0] if gemini_models else None,
+                        "url": "https://ai.google.dev/gemini-api/docs/models/gemini",
+                        "all_available": gemini_models[:10],
+                        "new_models": new_gemini[:10],
+                        "new_count": len(new_gemini)
+                    }
+        except Exception as e:
+            results["Google Gemini"] = {"error": str(e)}
+    else:
+        # No API key, return known models
+        gemini_known = ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-pro"]
+        new_gemini = [m for m in gemini_known if m.lower() not in existing_model_ids]
+        results["Google Gemini"] = {
+            "latest_version": "gemini-2.5-pro",
+            "url": "https://ai.google.dev/gemini-api/docs/models/gemini",
+            "all_available": gemini_known,
+            "new_models": new_gemini,
+            "new_count": len(new_gemini)
+        }
+    
+    return {"updates": results}
+
+
+@app.get("/ai/usage-stats")
+async def get_ai_usage_stats(
+    period: str = "7d",  # 1d, 7d, 30d, 90d, 1y, all
+    user_id: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    """Get AI usage statistics for a time period"""
+    from datetime import datetime, timedelta
+    from sqlalchemy import func
+    
+    # Calculate date range
+    now = datetime.utcnow()
+    if period == "1d":
+        start_date = now - timedelta(days=1)
+    elif period == "7d":
+        start_date = now - timedelta(days=7)
+    elif period == "30d":
+        start_date = now - timedelta(days=30)
+    elif period == "90d":
+        start_date = now - timedelta(days=90)
+    elif period == "1y":
+        start_date = now - timedelta(days=365)
+    else:  # "all"
+        start_date = datetime(2000, 1, 1)
+    
+    # Base query filters
+    base_filters = [
+        DBScan.useAI == True,
+        DBScan.status == "COMPLETED",
+        DBScan.completedAt >= start_date
+    ]
+    if user_id:
+        base_filters.append(DBScan.userId == user_id)
+    
+    # Get totals
+    total_scans = db.query(DBScan).filter(*base_filters).count()
+    
+    # Sum tokens and cost
+    totals = db.query(
+        func.sum(DBScan.aiTokensUsed).label("total_tokens"),
+        func.sum(DBScan.aiCostUsd).label("total_cost")
+    ).filter(*base_filters).first()
+    
+    total_tokens = totals.total_tokens or 0
+    total_cost = totals.total_cost or 0.0
+    
+    # Breakdown by provider
+    provider_stats = db.query(
+        DBScan.aiProvider,
+        func.count(DBScan.id).label("scan_count"),
+        func.sum(DBScan.aiTokensUsed).label("tokens"),
+        func.sum(DBScan.aiCostUsd).label("cost")
+    ).filter(
+        *base_filters,
+        DBScan.aiProvider.isnot(None)
+    ).group_by(DBScan.aiProvider).all()
+    
+    by_provider = {}
+    for stat in provider_stats:
+        by_provider[stat.aiProvider] = {
+            "scans": stat.scan_count,
+            "tokens": stat.tokens or 0,
+            "cost": round(float(stat.cost or 0), 6)
+        }
+    
+    # Breakdown by model
+    model_stats = db.query(
+        DBScan.aiModel,
+        DBScan.aiProvider,
+        func.count(DBScan.id).label("scan_count"),
+        func.sum(DBScan.aiTokensUsed).label("tokens"),
+        func.sum(DBScan.aiCostUsd).label("cost")
+    ).filter(
+        *base_filters,
+        DBScan.aiModel.isnot(None)
+    ).group_by(DBScan.aiModel, DBScan.aiProvider).order_by(func.sum(DBScan.aiCostUsd).desc()).all()
+    
+    by_model = []
+    for stat in model_stats:
+        by_model.append({
+            "model": stat.aiModel,
+            "provider": stat.aiProvider,
+            "scans": stat.scan_count,
+            "tokens": stat.tokens or 0,
+            "cost": round(float(stat.cost or 0), 6)
+        })
+    
+    # Daily breakdown for charts
+    daily_stats = db.query(
+        func.date(DBScan.completedAt).label("date"),
+        func.count(DBScan.id).label("scans"),
+        func.sum(DBScan.aiTokensUsed).label("tokens"),
+        func.sum(DBScan.aiCostUsd).label("cost")
+    ).filter(*base_filters).group_by(func.date(DBScan.completedAt)).order_by(func.date(DBScan.completedAt)).all()
+    
+    daily = []
+    for stat in daily_stats:
+        daily.append({
+            "date": str(stat.date),
+            "scans": stat.scans,
+            "tokens": stat.tokens or 0,
+            "cost": round(float(stat.cost or 0), 6)
+        })
+    
+    return {
+        "period": period,
+        "start_date": start_date.isoformat(),
+        "end_date": now.isoformat(),
+        "summary": {
+            "total_scans": total_scans,
+            "total_tokens": total_tokens,
+            "total_cost_usd": round(float(total_cost), 4),
+            "avg_tokens_per_scan": round(total_tokens / total_scans) if total_scans > 0 else 0,
+            "avg_cost_per_scan": round(total_cost / total_scans, 4) if total_scans > 0 else 0
+        },
+        "by_provider": by_provider,
+        "by_model": by_model,
+        "daily": daily
+    }
 
 
 # ============================================================================
@@ -2433,6 +2825,7 @@ async def login(request: LoginRequest, db: Session = Depends(get_db)):
                     "organization": user.organization,
                     "isActive": user.isActive,
                     "canUseAI": user.canUseAI,
+                    "aiAnalysisEnabled": user.aiAnalysisEnabled,
                     "maxScansPerDay": user.maxScansPerDay,
                     "requires2FA": True
                 })
@@ -2464,6 +2857,7 @@ async def login(request: LoginRequest, db: Session = Depends(get_db)):
                         "organization": user.organization,
                         "isActive": user.isActive,
                         "canUseAI": user.canUseAI,
+                        "aiAnalysisEnabled": user.aiAnalysisEnabled,
                         "maxScansPerDay": user.maxScansPerDay,
                         "requires2FA": False
                     },
@@ -2484,6 +2878,7 @@ async def login(request: LoginRequest, db: Session = Depends(get_db)):
             "organization": user.organization,
             "isActive": user.isActive,
             "canUseAI": user.canUseAI,
+            "aiAnalysisEnabled": user.aiAnalysisEnabled,
             "maxScansPerDay": user.maxScansPerDay,
             "requires2FA": False
         })
@@ -2528,6 +2923,7 @@ async def verify_temp_token(request: VerifyTempTokenRequest, db: Session = Depen
                 "organization": user.organization,
                 "isActive": user.isActive,
                 "canUseAI": user.canUseAI,
+                "aiAnalysisEnabled": user.aiAnalysisEnabled,
                 "maxScansPerDay": user.maxScansPerDay
             }
         }

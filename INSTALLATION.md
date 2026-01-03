@@ -113,9 +113,44 @@ pip install -r requirements.txt
 
 ## 6. Install Security Tools
 
+The automated script installs all required security tools:
+
 ```bash
 chmod +x scripts/install_tools.sh
 ./scripts/install_tools.sh
+```
+
+### Installed Tools Summary
+
+| Tool | Category | Purpose |
+|------|----------|---------|
+| **Nmap** | Reconnaissance | Port scanning, service detection |
+| **Nikto** | Vulnerability Scanning | Web server vulnerability scanner |
+| **SQLMap** | Injection Testing | SQL injection detection & exploitation |
+| **Nuclei** | Vulnerability Scanning | Template-based CVE scanner |
+| **Gobuster** | Directory Enumeration | Directory/file brute-forcing |
+| **FFUF** | Directory Enumeration | Fast web fuzzer |
+| **Subfinder** | Reconnaissance | Subdomain discovery |
+| **Httpx** | Reconnaissance | HTTP probing & tech detection |
+| **Katana** | Reconnaissance | Deep web crawler |
+| **Naabu** | Reconnaissance | Fast port scanner |
+| **Dalfox** | Injection Testing | Advanced XSS scanner |
+| **Ghauri** | Injection Testing | Advanced SQL injection scanner |
+| **Arjun** | Reconnaissance | HTTP parameter discovery |
+| **Dirsearch** | Directory Enumeration | Smart directory scanner |
+
+### Manual Installation (if script fails)
+
+**Go-based tools (dalfox, katana, naabu):**
+```bash
+go install github.com/hahwul/dalfox/v2@latest
+go install github.com/projectdiscovery/katana/cmd/katana@latest
+go install github.com/projectdiscovery/naabu/v2/cmd/naabu@latest
+```
+
+**Python-based tools (arjun, ghauri, dirsearch):**
+```bash
+pip3 install arjun ghauri dirsearch
 ```
 
 ---

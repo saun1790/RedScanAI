@@ -12,6 +12,7 @@ import Link from 'next/link'
 import { getAIProviders, getProviderModels, fetchAIModels } from '@/lib/ai-models'
 import { AIProvider } from '@/types'
 import { Switch } from '@/components/ui/switch'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -83,6 +84,8 @@ export default function NewScanPage() {
     aiProvider: '',
     aiModel: '',
     deepScan: false,
+    useExploitAgent: false,
+    agentMaxIterations: 5,
   })
 
   // Load saved endpoints
@@ -755,6 +758,50 @@ export default function NewScanPage() {
                           )
                         })}
                       </div>
+                    </div>
+                  )}
+
+                  {/* Exploit Agent Mode */}
+                  {formData.aiProvider && formData.aiModel && (
+                    <div className="space-y-4 p-4 bg-red-50 dark:bg-red-900/20 border-2 border-red-200 dark:border-red-700 rounded-lg">
+                      <div className="flex items-start gap-3">
+                        <Checkbox
+                          id="useExploitAgent"
+                          checked={formData.useExploitAgent}
+                          onCheckedChange={(checked) =>
+                            setFormData({ ...formData, useExploitAgent: checked === true })
+                          }
+                          className="mt-1"
+                        />
+                        <div className="flex-1">
+                          <Label htmlFor="useExploitAgent" className="text-base font-semibold text-red-700 dark:text-red-300 flex items-center gap-2">
+                            🤖 Enable Exploit Agent Mode
+                          </Label>
+                          <p className="text-sm text-red-600 dark:text-red-400 mt-1">
+                            <strong>Advanced:</strong> The AI will EXECUTE real commands (curl, sqlmap, nuclei, etc.) 
+                            to validate vulnerabilities. This provides more accurate results but takes longer.
+                          </p>
+                        </div>
+                      </div>
+                      
+                      {formData.useExploitAgent && (
+                        <div className="mt-4 space-y-2">
+                          <Label className="text-sm font-medium">Max iterations per vulnerability</Label>
+                          <select
+                            value={formData.agentMaxIterations}
+                            onChange={(e) => setFormData({ ...formData, agentMaxIterations: parseInt(e.target.value) })}
+                            className="w-full p-2 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
+                          >
+                            <option value={3}>3 iterations (Fast)</option>
+                            <option value={5}>5 iterations (Balanced)</option>
+                            <option value={8}>8 iterations (Thorough)</option>
+                            <option value={10}>10 iterations (Deep)</option>
+                          </select>
+                          <p className="text-xs text-slate-500">
+                            More iterations = deeper exploitation attempts, but longer scan time and higher API costs.
+                          </p>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

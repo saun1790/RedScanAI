@@ -339,6 +339,30 @@ export default function ArchitecturePage() {
                         <td className="py-2 px-3"><Key className="h-3 w-3 inline" /></td>
                         <td className="py-2 px-3">Update AI settings (encrypted)</td>
                       </tr>
+                      <tr className="border-b dark:border-slate-700">
+                        <td className="py-2 px-3"><Badge className="bg-green-500">GET</Badge></td>
+                        <td className="py-2 px-3"><code>/ai/usage-stats</code></td>
+                        <td className="py-2 px-3">-</td>
+                        <td className="py-2 px-3">AI token/cost usage by period</td>
+                      </tr>
+                      <tr className="border-b dark:border-slate-700">
+                        <td className="py-2 px-3"><Badge className="bg-green-500">GET</Badge></td>
+                        <td className="py-2 px-3"><code>/ai/versions</code></td>
+                        <td className="py-2 px-3">-</td>
+                        <td className="py-2 px-3">Get configured AI models</td>
+                      </tr>
+                      <tr className="border-b dark:border-slate-700">
+                        <td className="py-2 px-3"><Badge className="bg-green-500">GET</Badge></td>
+                        <td className="py-2 px-3"><code>/ai/check-updates</code></td>
+                        <td className="py-2 px-3">-</td>
+                        <td className="py-2 px-3">Detect new AI models from providers</td>
+                      </tr>
+                      <tr className="border-b dark:border-slate-700">
+                        <td className="py-2 px-3"><Badge className="bg-blue-500">POST</Badge></td>
+                        <td className="py-2 px-3"><code>/ai/models</code></td>
+                        <td className="py-2 px-3"><Key className="h-3 w-3 inline" /></td>
+                        <td className="py-2 px-3">Add new AI model to database</td>
+                      </tr>
                     </tbody>
                   </table>
                 </div>
@@ -405,10 +429,11 @@ export default function ArchitecturePage() {
                   </h4>
                   <ul className="text-xs text-slate-600 dark:text-slate-400 space-y-1">
                     <li>• <code>enhanced_ai_analyzer.py</code></li>
-                    <li>• 3-phase analysis</li>
-                    <li>• Type inference</li>
-                    <li>• Exploit generation</li>
-                    <li>• Risk scoring</li>
+                    <li>• Self-Refine (Generate→Critique→Refine)</li>
+                    <li>• 21+ models (GPT-5, Claude 4, Gemini)</li>
+                    <li>• Token/cost tracking per scan</li>
+                    <li>• Auto-detection new models</li>
+                    <li>• Exploit generation & risk scoring</li>
                   </ul>
                 </div>
               </div>

@@ -79,19 +79,26 @@ class WordPressScanner:
             readme_url = urljoin(self.url, '/readme.html')
             resp = self.session.get(readme_url, timeout=5, verify=False)
             if resp.status_code == 200:
-                version_match = re.search(r'Version ([0-9.]+)', resp.text)
-                if version_match:
-                    self.wp_version = version_match.group(1)
-                    print(f"[+] WordPress version from readme.html: {self.wp_version}")
+                content = resp.text.lower()
+                
+                # Validate it's not SPA fallback
+                is_spa = '<app-root>' in content or '<div id="root">' in content or '<div id="app">' in content
+                
+                if not is_spa:
+                    version_match = re.search(r'Version ([0-9.]+)', resp.text)
+                    if version_match:
+                        self.wp_version = version_match.group(1)
+                        print(f"[+] WordPress version from readme.html: {self.wp_version}")
 
-                    self.vulnerabilities.append({
-                        'type': 'Information Disclosure',
-                        'severity': 'LOW',
-                        'description': 'readme.html is publicly accessible',
-                        'url': readme_url,
-                        'recommendation': 'Remove or restrict access to readme.html'
-                    })
-                    return
+                        self.vulnerabilities.append({
+                            'type': 'Information Disclosure',
+                            'severity': 'LOW',
+                            'description': 'readme.html is publicly accessible',
+                            'url': readme_url,
+                            'recommendation': 'Remove or restrict access to readme.html',
+                            'confidence': 0.90
+                        })
+                        return
 
             # Method 3: RSS feed
             feed_url = urljoin(self.url, '/feed/')
@@ -140,9 +147,15 @@ class WordPressScanner:
             readme_url = urljoin(self.url, f'wp-content/plugins/{plugin_name}/readme.txt')
             resp = self.session.get(readme_url, timeout=5, verify=False)
             if resp.status_code == 200:
-                version_match = re.search(r'Stable tag:\s*([0-9.]+)', resp.text)
-                if version_match:
-                    return version_match.group(1)
+                content = resp.text.lower()
+                
+                # Validate it's not HTML/SPA fallback
+                is_html = '<html' in content or '<head>' in content or '<app-root>' in content
+                
+                if not is_html:
+                    version_match = re.search(r'Stable tag:\s*([0-9.]+)', resp.text)
+                    if version_match:
+                        return version_match.group(1)
         except:
             pass
         return None

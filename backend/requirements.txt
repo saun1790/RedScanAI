@@ -43,9 +43,9 @@ cryptography==44.0.0
 pyjwt==2.8.0
 
 # AI Integration
-openai==1.57.2
-anthropic==0.40.0
-google-generativeai==0.8.3
+openai>=1.60.0  # Updated for GPT-5 support (Jan 2026)
+anthropic>=0.75.0  # Updated for Claude Sonnet 4 (Jan 2026)
+google-generativeai>=0.8.6  # Updated for Gemini 2.0 (Jan 2026)
 
 # Data Processing
 pandas==2.2.3

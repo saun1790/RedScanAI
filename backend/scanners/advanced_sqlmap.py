@@ -180,7 +180,7 @@ class AdvancedSQLMap:
             '-p', target['parameter'],  # Test ONLY this parameter
             '--batch',
             '--random-agent',
-            '--technique=B',  # OPTIMIZED: Boolean-based only (fastest)
+            '--technique=BT',  # IMPROVED: Boolean + Time-based (more effective)
             '--level=1',      # OPTIMIZED: Reduced from 2 to 1
             '--risk=1',       # OPTIMIZED: Reduced from 2 to 1
             '--threads=5',    # OPTIMIZED: Increased from 4 to 5
@@ -195,11 +195,14 @@ class AdvancedSQLMap:
         if self.database_type:
             cmd.extend(['--dbms', self.database_type.lower()])
 
+        # ADVANCED: WAF bypass with tamper scripts
         if aggressive:
             cmd.extend([
-                '--level=2',  # OPTIMIZED: Max level 2 (was 3)
+                '--level=2',
                 '--risk=2',
-                '--tamper=space2comment'
+                '--tamper=space2comment,between,randomcase',
+                '--delay=1',
+                '--randomize=parameter'
             ])
 
         return cmd

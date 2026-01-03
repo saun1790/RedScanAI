@@ -389,6 +389,9 @@ class TechDetector:
             # Detect versions
             self.detect_versions(html, headers)
 
+            # Detect GraphQL endpoints
+            self.detect_graphql()
+
             # Check for known vulnerabilities
             self.check_vulnerabilities()
             
@@ -405,6 +408,39 @@ class TechDetector:
             print(f"[!] Error detecting technologies: {e}")
 
         return self.technologies, self.vulnerabilities
+
+    def detect_graphql(self):
+        """Detect GraphQL endpoint presence"""
+        graphql_paths = ['/graphql', '/api/graphql', '/v1/graphql', '/query', '/gql']
+        
+        for path in graphql_paths:
+            try:
+                test_url = urljoin(self.url, path)
+                resp = self.session.post(
+                    test_url,
+                    json={'query': '{__typename}'},
+                    timeout=5,
+                    verify=False
+                )
+                
+                if resp.status_code in [200, 400]:
+                    try:
+                        data = resp.json()
+                        if 'data' in data or 'errors' in data:
+                            print(f"[+] GraphQL endpoint detected: {test_url}")
+                            self.technologies['frameworks'].append({
+                                'name': 'GraphQL',
+                                'endpoint': path,
+                                'confidence': 'high',
+                                'source': 'Endpoint probe'
+                            })
+                            return True
+                    except:
+                        pass
+            except:
+                continue
+        
+        return False
 
     def detect_from_headers(self, headers):
         """Detect from HTTP headers"""
@@ -929,7 +965,21 @@ class TechDetector:
                     
                     if response.status_code == 200:
                         content = response.text
+                        content_lower = content.lower()
                         content_type = response.headers.get('Content-Type', '').lower()
+                        
+                        # Validate it's not HTML/SPA fallback
+                        is_spa_fallback = any([
+                            '<app-root>' in content_lower,
+                            '<div id="root">' in content_lower,
+                            '<div id="app">' in content_lower,
+                        ]) and all([
+                            '<html' in content_lower,
+                            '<head>' in content_lower or '<body>' in content_lower
+                        ])
+                        
+                        if is_spa_fallback:
+                            continue  # Skip SPA fallback responses
                         
                         # Directory listing detection
                         if 'Index of' in content or 'Directory listing' in content:
@@ -947,14 +997,14 @@ class TechDetector:
                         
                         # Log file detection
                         elif 'log' in path.lower():
-                            if 'Stack trace' in content or 'Exception' in content or 'error' in content.lower():
+                            if 'Stack trace' in content or 'Exception' in content or 'error' in content_lower:
                                 is_exposed = True
                                 evidence_details = "Log file with error details exposed"
                         
                         # Config file detection
                         elif 'config' in path.lower() or path.endswith('.php') or path.endswith('.yml') or path.endswith('.yaml'):
-                            if ('<?php' in content or 'password' in content.lower() or 
-                                'database' in content.lower() or 'secret' in content.lower()):
+                            if ('<?php' in content or 'password' in content_lower or 
+                                'database' in content_lower or 'secret' in content_lower):
                                 is_exposed = True
                                 evidence_details = "Configuration file with potential credentials exposed"
                         

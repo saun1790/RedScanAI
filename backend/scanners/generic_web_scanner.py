@@ -258,7 +258,8 @@ class GenericWebScanner:
                     missing_headers.append(f"{header} ({description})")
 
             if missing_headers:
-                severity = 'HIGH' if len(missing_headers) >= 4 else 'MEDIUM'
+                # Headers faltantes son MEDIUM máximo (no representan exploit directo)
+                severity = 'MEDIUM' if len(missing_headers) >= 5 else 'LOW'
                 self._add_vuln(
                     vtype='Missing Security Headers',
                     severity=severity,
@@ -522,7 +523,30 @@ class GenericWebScanner:
                 # Source maps
                 elif file.endswith('.map'):
                     ctype = resp.headers.get('Content-Type', '').lower()
-                    content_ok = 'json' in ctype or 'javascript' in ctype or body.strip().startswith('{')
+                    body_lower = body.lower()
+                    
+                    # Validate it's actually a source map and not HTML/SPA fallback
+                    is_html = any([
+                        '<html' in body_lower,
+                        '<!doctype html>' in body_lower,
+                        '<head>' in body_lower,
+                        '<body>' in body_lower,
+                        '<app-root>' in body_lower,
+                        '<div id="root">' in body_lower,
+                        '<div id="app">' in body_lower,
+                    ])
+                    
+                    if is_html:
+                        print(f"[*] {file} returns HTML (SPA fallback) - not a real source map")
+                        continue
+                    
+                    # Source maps should have these properties
+                    is_sourcemap = (
+                        ('json' in ctype or 'javascript' in ctype) or 
+                        (body.strip().startswith('{') and ('"version":' in body or '"sources":' in body or '"mappings":' in body))
+                    )
+                    
+                    content_ok = is_sourcemap
                     
                 # PHP files
                 elif file.endswith('.php'):
@@ -733,9 +757,30 @@ class GenericWebScanner:
                 try:
                     test_file = f"{filename}{ext}"
                     url = urljoin(self.url, test_file)
-                    resp = self.session.head(url, timeout=3, verify=False)
+                    resp = self.session.get(url, timeout=3, verify=False)  # Changed from HEAD to GET
 
                     if resp.status_code == 200:
+                        content = resp.text.lower()
+                        
+                        # Validate it's actually a backup file and not HTML/SPA fallback
+                        is_html = any([
+                            '<html' in content,
+                            '<!doctype html>' in content,
+                            '<head>' in content,
+                            '<body>' in content,
+                            '<script' in content and ('<app-root>' in content or '<div id="root">' in content or '<div id="app">' in content),
+                        ])
+                        
+                        if is_html:
+                            print(f"[*] {test_file} returns HTML (SPA fallback) - not a real backup file")
+                            continue
+                        
+                        # Additional validation: backup files shouldn't be too large (likely HTML)
+                        content_length = len(resp.content)
+                        if content_length > 100000:  # 100KB - backup files are usually smaller
+                            print(f"[*] {test_file} is too large ({content_length} bytes) - likely HTML page")
+                            continue
+                        
                         self._add_vuln(
                             vtype='Exposed Backup File',
                             severity='HIGH',
@@ -743,9 +788,10 @@ class GenericWebScanner:
                             recommendation='Remove backup files from web root',
                             verification=f"curl -I {url}",
                             url=url,
-                            confidence=0.85
+                            confidence=0.85,
+                            evidence=f'HTTP 200, {content_length} bytes, non-HTML content'
                         )
-                except:
+                except Exception as e:
                     pass
 
     def check_admin_panels(self):

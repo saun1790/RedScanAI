@@ -1,12 +1,14 @@
 'use client'
 
 import { useState, useEffect, useMemo } from 'react'
+import { useSession } from 'next-auth/react'
 import { formatDateTime as formatDate } from '@/lib/timezone'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -62,11 +64,17 @@ interface Endpoint {
 }
 
 export default function EndpointsPage() {
+  const { data: session } = useSession()
   const [endpoints, setEndpoints] = useState<Endpoint[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [editingEndpoint, setEditingEndpoint] = useState<Endpoint | null>(null)
   const [testingEndpoint, setTestingEndpoint] = useState<string | null>(null)
+  
+  // Check if user can use AI
+  const userCanUseAI = session?.user?.canUseAI ?? false
+  const userAIEnabled = session?.user?.aiAnalysisEnabled ?? false
+  const canEnableAI = userCanUseAI && userAIEnabled
   
   // Scan configuration dialog
   const [scanDialogOpen, setScanDialogOpen] = useState(false)
@@ -78,6 +86,8 @@ export default function EndpointsPage() {
     aiModel: '',
     database: '',
     deepScan: false,
+    useExploitAgent: false,
+    agentMaxIterations: 5,
   })
   
   // Search and pagination state
@@ -208,6 +218,8 @@ export default function EndpointsPage() {
       aiModel: '',
       database: endpoint.database || '',
       deepScan: false,
+      useExploitAgent: false,
+      agentMaxIterations: 5,
     })
     setScanDialogOpen(true)
   }
@@ -226,6 +238,8 @@ export default function EndpointsPage() {
           aiModel: scanConfig.useAI ? scanConfig.aiModel : undefined,
           database: scanConfig.database || undefined,
           deepScan: scanConfig.deepScan,
+          useExploitAgent: scanConfig.useExploitAgent,
+          agentMaxIterations: scanConfig.agentMaxIterations,
           tags: selectedScanEndpoint.name,
           targetType: selectedScanEndpoint.targetType || 'web',
           technologies: selectedScanEndpoint.technologies || [],
@@ -566,10 +580,16 @@ export default function EndpointsPage() {
                   <p className="text-sm text-slate-500 dark:text-slate-400">
                     Enhanced vulnerability detection and recommendations
                   </p>
+                  {!canEnableAI && (
+                    <p className="text-sm text-red-600 dark:text-red-400 mt-1 font-medium">
+                      ⚠️ AI analysis is not available for your account.
+                    </p>
+                  )}
                 </div>
                 <Switch
                   checked={scanConfig.useAI}
                   onCheckedChange={(checked) => setScanConfig(prev => ({ ...prev, useAI: checked }))}
+                  disabled={!canEnableAI}
                 />
               </div>
 
@@ -647,6 +667,46 @@ export default function EndpointsPage() {
                 onCheckedChange={(checked) => setScanConfig(prev => ({ ...prev, deepScan: checked }))}
               />
             </div>
+
+            {/* Exploit Agent Mode */}
+            {scanConfig.useAI && scanConfig.aiProvider && scanConfig.aiModel && (
+              <div className="space-y-4 p-4 bg-red-50 dark:bg-red-900/20 border-2 border-red-200 dark:border-red-700 rounded-lg">
+                <div className="flex items-start gap-3">
+                  <Checkbox
+                    id="useExploitAgent"
+                    checked={scanConfig.useExploitAgent}
+                    onCheckedChange={(checked) =>
+                      setScanConfig(prev => ({ ...prev, useExploitAgent: checked === true }))
+                    }
+                    className="mt-1"
+                  />
+                  <div className="flex-1">
+                    <Label htmlFor="useExploitAgent" className="text-base font-semibold text-red-700 dark:text-red-300 flex items-center gap-2">
+                      🤖 Enable Exploit Agent Mode
+                    </Label>
+                    <p className="text-sm text-red-600 dark:text-red-400 mt-1">
+                      <strong>Advanced:</strong> AI executes real commands to validate vulnerabilities.
+                    </p>
+                  </div>
+                </div>
+                
+                {scanConfig.useExploitAgent && (
+                  <div className="mt-4 space-y-2">
+                    <Label className="text-sm font-medium">Max iterations per vulnerability</Label>
+                    <select
+                      value={scanConfig.agentMaxIterations}
+                      onChange={(e) => setScanConfig(prev => ({ ...prev, agentMaxIterations: parseInt(e.target.value) }))}
+                      className="w-full p-2 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
+                    >
+                      <option value={3}>3 iterations (Fast)</option>
+                      <option value={5}>5 iterations (Balanced)</option>
+                      <option value={8}>8 iterations (Thorough)</option>
+                      <option value={10}>10 iterations (Deep)</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <DialogFooter>

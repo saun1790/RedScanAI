@@ -324,12 +324,76 @@ export default function UserGuidePage() {
               </ul>
             </div>
           </div>
+          
+          {/* Self-Refine */}
+          <div className="p-4 bg-purple-50 dark:bg-purple-900/20 rounded-lg border border-purple-200 dark:border-purple-700">
+            <h4 className="font-semibold text-slate-900 dark:text-white mb-2">🔄 Self-Refine Analysis</h4>
+            <p className="text-sm text-slate-600 dark:text-slate-400 mb-3">
+              Advanced 3-phase iterative analysis for higher quality results:
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="p-3 bg-white dark:bg-slate-800 rounded-lg text-center">
+                <div className="text-lg font-bold text-purple-600 dark:text-purple-400">1. Generate</div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Initial vulnerability analysis</p>
+              </div>
+              <div className="p-3 bg-white dark:bg-slate-800 rounded-lg text-center">
+                <div className="text-lg font-bold text-orange-600 dark:text-orange-400">2. Critique</div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">AI self-evaluation & improvements</p>
+              </div>
+              <div className="p-3 bg-white dark:bg-slate-800 rounded-lg text-center">
+                <div className="text-lg font-bold text-green-600 dark:text-green-400">3. Refine</div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Final enhanced output</p>
+              </div>
+            </div>
+          </div>
+
           <div className="p-4 bg-slate-100 dark:bg-slate-900 rounded-lg">
             <p className="text-sm font-mono text-slate-700 dark:text-slate-300">
               <strong>Generated PoC Example:</strong><br/>
               <code className="text-green-600 dark:text-green-400">
                 curl -X POST https://target.com/register -d "email=test@mail.com&password=weak" --rate 100/min
               </code>
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* AI Usage & Cost Tracking */}
+      <Card className="dark:bg-slate-800 dark:border-slate-700">
+        <CardHeader>
+          <CardTitle className="flex items-center text-slate-900 dark:text-white">
+            <Zap className="h-5 w-5 mr-2 text-yellow-600" />
+            AI Usage & Cost Tracking
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-slate-600 dark:text-slate-300">
+            Monitor your AI token consumption and costs in real-time:
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="p-4 border dark:border-slate-700 rounded-lg">
+              <h4 className="font-semibold text-slate-900 dark:text-white mb-2">📊 Usage Statistics</h4>
+              <ul className="text-sm text-slate-600 dark:text-slate-400 space-y-1">
+                <li>• View usage by time period (24h to all time)</li>
+                <li>• Total tokens consumed per scan</li>
+                <li>• Breakdown by AI provider & model</li>
+                <li>• Average cost per scan</li>
+              </ul>
+            </div>
+            <div className="p-4 border dark:border-slate-700 rounded-lg">
+              <h4 className="font-semibold text-slate-900 dark:text-white mb-2">💰 Cost Control</h4>
+              <ul className="text-sm text-slate-600 dark:text-slate-400 space-y-1">
+                <li>• Real-time cost estimation per scan</li>
+                <li>• Token budget limits (configurable)</li>
+                <li>• Per-model pricing tracking</li>
+                <li>• Historical cost trends</li>
+              </ul>
+            </div>
+          </div>
+          <div className="p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              <strong>💡 Tip:</strong> Access AI usage statistics from <strong>AI Status</strong> in the admin menu. 
+              Configure token limits in <code>.env</code> with <code>AI_MAX_TOKENS_PER_SCAN</code>.
             </p>
           </div>
         </CardContent>
@@ -445,19 +509,23 @@ export default function UserGuidePage() {
             <ul className="space-y-2">
               <li className="flex items-start">
                 <CheckCircle2 className="h-4 w-4 mr-2 mt-1 text-green-500 flex-shrink-0" />
-                AI Providers: OpenAI, Anthropic, Google
+                AI Providers: OpenAI, Anthropic, Google Gemini
               </li>
               <li className="flex items-start">
                 <CheckCircle2 className="h-4 w-4 mr-2 mt-1 text-green-500 flex-shrink-0" />
-                Models: GPT-4, Claude 3, Gemini Pro
+                21+ AI models: GPT-5, GPT-4o, Claude 4, Gemini 2.5
               </li>
               <li className="flex items-start">
                 <CheckCircle2 className="h-4 w-4 mr-2 mt-1 text-green-500 flex-shrink-0" />
-                API keys encrypted at rest
+                API keys encrypted with Fernet (AES-128)
               </li>
               <li className="flex items-start">
                 <CheckCircle2 className="h-4 w-4 mr-2 mt-1 text-green-500 flex-shrink-0" />
-                Connectivity test before scanning
+                Token usage & cost tracking per scan
+              </li>
+              <li className="flex items-start">
+                <CheckCircle2 className="h-4 w-4 mr-2 mt-1 text-green-500 flex-shrink-0" />
+                Self-Refine mode for enhanced analysis
               </li>
             </ul>
           </CardContent>
