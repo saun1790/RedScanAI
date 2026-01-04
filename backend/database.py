@@ -124,8 +124,13 @@ class Scan(Base):
     useAI = Column(Boolean, nullable=False, default=False)
     aiProvider = Column(String(20), nullable=True)
     aiModel = Column(String(100), nullable=True)
+    aiAgentId = Column(String(50), nullable=True, default='passive-recon-v1')
     aiTokensUsed = Column(Integer, nullable=True)
     aiCostUsd = Column(Float, nullable=True)
+    
+    # Exploit Agent Configuration
+    useExploitAgent = Column(Boolean, nullable=False, default=False)
+    agentMaxIterations = Column(Integer, nullable=False, default=5)
 
     # Results
     totalVulnerabilities = Column(Integer, nullable=True)

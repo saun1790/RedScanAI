@@ -120,6 +120,7 @@ class ScanRequest(BaseModel):
     use_ai: bool = Field(False, description="Enable AI-powered analysis")
     ai_provider: AIProvider = Field(AIProvider.NONE, description="AI provider to use")
     ai_model: Optional[str] = Field(None, description="AI model to use (e.g., gpt-4o, claude-3-opus)")
+    ai_agent_id: Optional[str] = Field("passive-recon-v1", description="AI agent to use (e.g., passive-recon-v1, active-exploit-v1)")
     ai_api_key: Optional[str] = Field(None, description="API key for AI provider")
     use_exploit_agent: bool = Field(False, description="Enable AI Exploit Agent that EXECUTES real commands")
     agent_max_iterations: int = Field(5, description="Max iterations per vulnerability for exploit agent")
@@ -149,8 +150,12 @@ class ScanStatusResponse(BaseModel):
     use_ai: Optional[bool] = None
     ai_provider: Optional[str] = None
     ai_model: Optional[str] = None
+    ai_agent_id: Optional[str] = None
     ai_tokens_used: Optional[int] = None
     ai_cost_usd: Optional[float] = None
+    # Exploit Agent fields
+    use_exploit_agent: Optional[bool] = None
+    agent_max_iterations: Optional[int] = None
 
 class VulnerabilitySummary(BaseModel):
     total: int
@@ -718,6 +723,9 @@ async def create_scan(
         "useAI": request.use_ai,
         "aiProvider": ai_provider_db,
         "aiModel": request.ai_model,  # Set from request if provided
+        "aiAgentId": request.ai_agent_id or "passive-recon-v1",
+        "useExploitAgent": request.use_exploit_agent,
+        "agentMaxIterations": request.agent_max_iterations,
         # Store timestamps as UTC-aware so frontend can shift to display TZ
         "createdAt": datetime.now(timezone.utc)
     }
@@ -746,6 +754,7 @@ async def create_scan(
         scan_options["use_exploit_agent"] = request.use_exploit_agent
         scan_options["agent_max_iterations"] = request.agent_max_iterations
         scan_options["ai_model"] = request.ai_model  # Pass AI model to Celery
+        scan_options["ai_agent_id"] = request.ai_agent_id or "passive-recon-v1"  # Pass AI agent to Celery
         
         task = run_scan.apply_async(
             args=[
@@ -1196,8 +1205,11 @@ async def get_scan_status(
         use_ai=scan.useAI,
         ai_provider=scan.aiProvider,
         ai_model=scan.aiModel,
+        ai_agent_id=scan.aiAgentId,
         ai_tokens_used=scan.aiTokensUsed,
-        ai_cost_usd=scan.aiCostUsd
+        ai_cost_usd=scan.aiCostUsd,
+        use_exploit_agent=scan.useExploitAgent,
+        agent_max_iterations=scan.agentMaxIterations
     )
 
 @app.get("/scans/{scan_id}/results")
@@ -3503,6 +3515,139 @@ async def get_2fa_status(
     return {
         "enabled": user.twoFactorEnabled if hasattr(user, 'twoFactorEnabled') else False
     }
+
+
+# ============================================================================
+# AI AGENTS MANAGEMENT
+# ============================================================================
+
+@app.get("/ai-agents")
+async def list_ai_agents():
+    """
+    List all available AI agents with their metadata
+    """
+    try:
+        from ai_agents import get_agent_loader
+        loader = get_agent_loader()
+        agents = loader.list_agents()
+        return {"agents": agents, "total": len(agents)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error loading agents: {str(e)}")
+
+
+@app.get("/ai-agents/{agent_id}")
+async def get_ai_agent(agent_id: str):
+    """
+    Get detailed information about a specific AI agent
+    """
+    try:
+        from ai_agents import get_agent_loader
+        loader = get_agent_loader()
+        agent = loader.get_agent(agent_id)
+        
+        if not agent:
+            raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
+        
+        # Get agent info from config
+        agent_info = {
+            'id': agent.config.id,
+            'name': agent.config.name,
+            'description': agent.config.description,
+            'type': agent.config.type,
+            'safety_level': agent.config.safety_level,
+            'version': agent.config.version,
+            'system_prompt': agent.config.system_prompt,
+            'capabilities': agent.config.capabilities,
+            'limitations': agent.config.limitations,
+            'playbooks': agent.config.playbooks,
+        }
+        return agent_info
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error loading agent: {str(e)}")
+
+
+class AgentUpdateRequest(BaseModel):
+    """Request model for updating an AI agent"""
+    name: Optional[str] = None
+    description: Optional[str] = None
+    system_prompt: Optional[str] = None
+    playbooks: Optional[Dict[str, Any]] = None
+    capabilities: Optional[List[str]] = None
+    limitations: Optional[List[str]] = None
+
+
+@app.put("/ai-agents/{agent_id}")
+async def update_ai_agent(
+    agent_id: str,
+    update_data: AgentUpdateRequest,
+    current_user: dict = Depends(get_current_user_from_token)
+):
+    """
+    Update an AI agent configuration
+    Requires authentication
+    """
+    try:
+        from ai_agents import get_agent_loader
+        import json
+        
+        # Get agent loader
+        loader = get_agent_loader()
+        agent = loader.get_agent(agent_id)
+        
+        if not agent:
+            raise HTTPException(status_code=404, detail=f"Agent '{agent_id}' not found")
+        
+        # Get agent file path
+        agent_file = BACKEND_DIR / "ai_agents" / "agents" / f"{agent_id}.json"
+        
+        if not agent_file.exists():
+            raise HTTPException(status_code=404, detail=f"Agent file not found")
+        
+        # Read current config
+        with open(agent_file, 'r') as f:
+            config = json.load(f)
+        
+        # Update fields that were provided
+        if update_data.name is not None:
+            config['name'] = update_data.name
+        if update_data.description is not None:
+            config['description'] = update_data.description
+        if update_data.system_prompt is not None:
+            config['system_prompt'] = update_data.system_prompt
+        if update_data.playbooks is not None:
+            config['playbooks'] = update_data.playbooks
+        if update_data.capabilities is not None:
+            config['capabilities'] = update_data.capabilities
+        if update_data.limitations is not None:
+            config['limitations'] = update_data.limitations
+        
+        # Update version and timestamp
+        version_parts = config.get('version', '1.0.0').split('.')
+        version_parts[-1] = str(int(version_parts[-1]) + 1)  # Increment patch version
+        config['version'] = '.'.join(version_parts)
+        config['updated_at'] = datetime.now(timezone.utc).isoformat()
+        config['updated_by'] = current_user.get('email', 'unknown')
+        
+        # Write updated config
+        with open(agent_file, 'w') as f:
+            json.dump(config, f, indent=2)
+        
+        # Clear agent cache by reloading
+        loader._load_all_agents()
+        
+        return {
+            "status": "updated",
+            "agent_id": agent_id,
+            "version": config['version'],
+            "message": "Agent configuration updated successfully"
+        }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error updating agent: {str(e)}")
 
 
 # ============================================================================

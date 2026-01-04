@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """
-XXE (XML External Entity) Scanner (v6.0)
+XXE (XML External Entity) Scanner (v6.0) - OPTIMIZED
 Tests for XML External Entity injection vulnerabilities
 """
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 import re
 from urllib.parse import urljoin
 
@@ -15,13 +17,24 @@ class XXEScanner:
         self.url = url
         self.output_dir = output_dir
         self.session = requests.Session()
+        
+        # OPTIMIZED: Connection pooling and fast timeouts
+        retry_strategy = Retry(total=1, backoff_factor=0.1)
+        adapter = HTTPAdapter(pool_connections=10, pool_maxsize=20, max_retries=retry_strategy)
+        self.session.mount('http://', adapter)
+        self.session.mount('https://', adapter)
+        
         self.session.headers.update({
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
         })
         self.vulnerabilities = []
         self.xml_endpoints = []
+        
+        # OPTIMIZED: Reduced timeouts for faster scanning
+        self.timeout_fast = 3  # For detection (was 5)
+        self.timeout_test = 5  # For XXE tests (was 10)
 
-    # XXE Payloads
+    # XXE Payloads (ordered by speed: file read -> parameter -> SSRF -> wrappers -> DoS)
     XXE_PAYLOADS = [
         {
             'name': 'Basic XXE - File Read',
@@ -94,7 +107,7 @@ class XXEScanner:
         return self.vulnerabilities
 
     def find_xml_endpoints(self):
-        """Find endpoints that accept XML"""
+        """Find endpoints that accept XML with Content-Type pre-checking"""
         print("[*] Finding XML endpoints...")
 
         # Common XML endpoints
@@ -114,8 +127,23 @@ class XXEScanner:
             try:
                 test_url = urljoin(self.url, path)
                 
-                # Try GET first
-                resp = self.session.get(test_url, timeout=5, verify=False)
+                # OPTIMIZED: HEAD request first (faster)
+                try:
+                    head_resp = self.session.head(test_url, timeout=self.timeout_fast, verify=False)
+                    content_type = head_resp.headers.get('Content-Type', '').lower()
+                    if 'xml' in content_type or 'soap' in content_type:
+                        self.xml_endpoints.append({
+                            'url': test_url,
+                            'method': 'POST',
+                            'accepts_xml': True
+                        })
+                        print(f"[+] Found XML endpoint (HEAD): {path}")
+                        continue
+                except:
+                    pass
+                
+                # Try GET
+                resp = self.session.get(test_url, timeout=self.timeout_fast, verify=False)
                 
                 # Check if it accepts XML
                 content_type = resp.headers.get('Content-Type', '').lower()
@@ -128,13 +156,13 @@ class XXEScanner:
                     print(f"[+] Found XML endpoint: {path}")
                     continue
 
-                # Try POST with XML
+                # Try POST with XML (only if previous checks failed)
                 test_xml = '<?xml version="1.0"?><test>data</test>'
                 resp = self.session.post(
                     test_url,
                     data=test_xml,
                     headers={'Content-Type': 'application/xml'},
-                    timeout=5,
+                    timeout=self.timeout_fast,
                     verify=False
                 )
 
@@ -155,7 +183,7 @@ class XXEScanner:
         # Check for SOAP services
         try:
             wsdl_url = urljoin(self.url, '?wsdl')
-            resp = self.session.get(wsdl_url, timeout=5, verify=False)
+            resp = self.session.get(wsdl_url, timeout=self.timeout_fast, verify=False)
             if 'wsdl' in resp.text.lower() or 'soap' in resp.text.lower():
                 self.xml_endpoints.append({
                     'url': self.url,
@@ -194,7 +222,7 @@ class XXEScanner:
                     endpoint['url'],
                     data=test_payload,
                     headers={'Content-Type': 'application/xml'},
-                    timeout=10,
+                    timeout=self.timeout_test,
                     verify=False
                 )
 

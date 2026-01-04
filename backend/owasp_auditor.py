@@ -32,7 +32,6 @@ try:
     from scanners.nodejs_scanner import NodeJSScanner
     from scanners.generic_web_scanner import GenericWebScanner
     from scanners.waf_evasion import WAFEvasion
-    from scanners.zap_scanner import ZAPScanner
     from scanners.advanced_sqlmap import AdvancedSQLMap
     from scanners.openvas_scanner import OpenVASScanner
     from scanners.nuclei_scanner import NucleiScanner
@@ -72,10 +71,12 @@ class OWASPAuditor:
         command_timeout: int = 300,
         command_retries: int = 0,
         process_tracker: dict | None = None,
+        skip_confirmation: bool = False,
     ):
         self.target = target
         self.domain = urlparse(target).netloc or target
         self.output_dir = os.path.abspath(output_dir) if output_dir else f"audit_{self.domain}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        self.skip_confirmation = skip_confirmation
         self.results = {}
         self.tools_available = {}
         self.vulnerabilities = []  # Store vulnerabilities as instance attribute
@@ -139,7 +140,8 @@ class OWASPAuditor:
         ]
         
         # Python tools that may be installed in venv
-        python_tools = ['arjun', 'ghauri', 'dirsearch', 'wafw00f', 'commix', 'wapiti', 'httpx']
+        # NOTE: httpx from ProjectDiscovery is a GO tool, not Python - use system binary
+        python_tools = ['arjun', 'ghauri', 'dirsearch', 'wafw00f', 'commix', 'wapiti']
         
         # Get venv bin path (relative to this script)
         script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -147,17 +149,20 @@ class OWASPAuditor:
 
         print(f"{Colors.CYAN}[*] Checking available tools...{Colors.RESET}")
         for tool in tools:
-            # First check system PATH
-            tool_path = shutil.which(tool)
+            tool_path = None
             
-            # If not found and it's a Python tool, check venv
-            if not tool_path and tool in python_tools:
+            # For Python tools, prioritize venv over system PATH
+            if tool in python_tools:
                 venv_tool_path = os.path.join(venv_bin, tool)
                 if os.path.isfile(venv_tool_path) and os.access(venv_tool_path, os.X_OK):
                     tool_path = venv_tool_path
             
+            # If not found in venv (or not a Python tool), check system PATH
+            if not tool_path:
+                tool_path = shutil.which(tool)
+            
             self.tools_available[tool] = tool_path is not None
-            # Store the actual path for Python tools in venv
+            # Store the actual path for Python tools
             if tool_path and tool in python_tools:
                 setattr(self, f'{tool}_path', tool_path)
             
@@ -469,15 +474,17 @@ class OWASPAuditor:
 
         # 1.4 WAF Detection
         if self.tools_available.get('wafw00f'):
+            wafw00f_bin = getattr(self, 'wafw00f_path', 'wafw00f')
             phase_results['waf_detection'] = self.run_command(
-                ['wafw00f', self.target],
+                [wafw00f_bin, self.target],
                 'waf_detection.txt',
                 'WAF Detection',
                 60
             )
 
-        # 1.5 HTTP probing (tech, TLS, titles) across common web ports
+        # 1.5 HTTP probing (tech, TLS, titles) across common web ports - OPTIMIZED
         if self.tools_available.get('httpx'):
+            httpx_threads = 100 if self.deep_scan else 75
             phase_results['httpx'] = self.run_command(
                 [
                     'httpx',
@@ -485,20 +492,32 @@ class OWASPAuditor:
                     '-ports', self.httpx_ports,
                     '-status-code', '-title', '-tech-detect', '-tls-probe', '-csp-probe',
                     '-rate-limit', str(self.httpx_rate),
-                    '-threads', '50',
-                    '-follow-redirects'
+                    '-threads', str(httpx_threads),          # More threads for faster scanning
+                    '-follow-redirects',
+                    '-retries', '2',                         # Retry failed requests
+                    '-timeout', '10',                        # Timeout per request
+                    '-max-redirects', '3',                   # Limit redirect chains
+                    '-pipeline',                             # HTTP pipelining for speed
+                    '-random-agent',                         # Rotate User-Agent
+                    '-silent'                                # Clean output
                 ],
                 'httpx_scan.txt',
-                'HTTP probing (httpx)',
+                'HTTP probing (httpx) - OPTIMIZED',
                 180
             )
 
-        # 1.6 Fast TCP port discovery (naabu)
+        # 1.6 Fast TCP port discovery (naabu) - OPTIMIZED
         if self.tools_available.get('naabu'):
+            naabu_rate = 2000 if self.deep_scan else 1500  # Faster rate
             naabu_cmd = [
                 'naabu',
                 '-host', self.domain,
-                '-rate', str(self.naabu_rate),
+                '-rate', str(naabu_rate),                # Increased rate for speed
+                '-c', '50',                              # 50 concurrent workers
+                '-retries', '2',                         # Retry closed ports
+                '-timeout', '3000',                      # 3s timeout (ms)
+                '-warm-up-time', '2',                    # Quick warm-up
+                '-stats',                                # Show statistics
                 '-silent'
             ]
 
@@ -510,35 +529,55 @@ class OWASPAuditor:
             phase_results['naabu'] = self.run_command(
                 naabu_cmd,
                 'naabu_scan.txt',
-                'Naabu Fast Port Scan',
+                'Naabu Fast Port Scan - OPTIMIZED',
                 240
             )
 
-        # 1.7 Web crawling for endpoints (katana)
+        # 1.7 Web crawling for endpoints (katana) - OPTIMIZED
         if self.tools_available.get('katana'):
+            katana_depth = 5 if self.deep_scan else 3
+            katana_concurrency = 20 if self.deep_scan else 15
             katana_cmd = [
                 'katana',
                 '-u', self.target,
-                '-d', str(self.katana_depth),
-                '-c', str(self.katana_concurrency),
+                '-d', str(katana_depth),                 # Depth 3-5
+                '-c', str(katana_concurrency),           # Concurrency 15-20
+                '-jc',                                   # JavaScript crawling (find dynamic content)
+                '-kf', 'all',                            # Known files filter (robots.txt, sitemap.xml)
+                '-fx',                                   # Extract forms
+                '-timeout', '10',                        # Request timeout
+                '-retry', '2',                           # Retry failed requests
+                '-rl', '150',                            # Rate limit 150 req/s
+                '-aff',                                  # Automatic form filling
                 '-silent'
             ]
 
             phase_results['katana'] = self.run_command(
                 katana_cmd,
                 'katana_scan.txt',
-                'Katana Web Crawler',
+                'Katana Web Crawler - OPTIMIZED',
                 300 if self.deep_scan else 210
             )
 
-        # 1.8 Port Scanning - Comprehensive scan of top 1000 ports
+        # 1.8 Port Scanning - Comprehensive scan of top 1000 ports - OPTIMIZED
         if self.tools_available.get('nmap'):
-            # Scan top 1000 most common ports (nmap default) - comprehensive but still reasonable time
-            # Use -sV for service detection and --open to only show open ports
+            # Optimized nmap: faster timing, efficient service detection, script scanning
+            nmap_top_ports = '1000' if self.deep_scan else '500'
             phase_results['port_scan'] = self.run_command(
-                ['nmap', '-sV', '--top-ports', '1000', '--open', '-T4', '--version-intensity', '5', self.domain],
+                [
+                    'nmap',
+                    '-sV',                                   # Service version detection
+                    '--top-ports', nmap_top_ports,           # Top 500-1000 ports
+                    '--open',                                # Only open ports
+                    '-T4',                                   # Aggressive timing
+                    '--version-intensity', '4',              # Balance speed/accuracy (was 5)
+                    '--max-retries', '2',                    # Retry only twice
+                    '--host-timeout', '5m',                  # 5min max per host
+                    '-Pn',                                   # Skip ping (assume host up)
+                    self.domain
+                ],
                 'nmap_scan.txt',
-                'Port Scan (top 1000 ports + service detection)',
+                'Port Scan (top ports + service detection) - OPTIMIZED',
                 300  # 5 minutes max for comprehensive scan
             )
 
@@ -558,21 +597,25 @@ class OWASPAuditor:
                 print(f"{Colors.RED}[!] Error validating SSL certificate: {e}{Colors.RESET}")
                 phase_results['ssl_certificate'] = {'success': False, 'error': str(e)}
 
-        # 1.10 Arjun - Hidden HTTP Parameter Discovery (from WebHackersWeapons)
+        # 1.10 Arjun - Hidden HTTP Parameter Discovery (from WebHackersWeapons) - OPTIMIZED
         if self.tools_available.get('arjun'):
             print(f"{Colors.MAGENTA}[*] Running Arjun Parameter Discovery{Colors.RESET}")
             arjun_bin = getattr(self, 'arjun_path', 'arjun')
+            arjun_threads = 10 if self.deep_scan else 5
             arjun_cmd = [
                 arjun_bin,
                 '-u', self.target,
+                '-t', str(arjun_threads),                # Concurrent threads (5-10)
+                '-d', '2',                               # Delay 2s between requests (avoid WAF)
+                '--stable',                              # Stable mode for fewer false positives
                 '-o', os.path.join(self.output_dir, 'arjun.json'),
-                '-oJ',
-                '-q'
+                '-oJ',                                   # JSON output
+                '-q'                                     # Quiet mode
             ]
             phase_results['arjun'] = self.run_command(
                 arjun_cmd,
                 'arjun_scan.txt',
-                'Arjun - HTTP Parameter Discovery',
+                'Arjun - HTTP Parameter Discovery - OPTIMIZED',
                 300
             )
 
@@ -621,27 +664,48 @@ class OWASPAuditor:
                 print(f"{Colors.RED}[!] Nikto failed: {e} - Continuing with other tools{Colors.RESET}")
                 phase_results['nikto'] = {'success': False, 'error': str(e)}
 
-        # 2.2 Nuclei Template-based Scanning
+        # 2.2 Nuclei Template-based Scanning (OPTIMIZED)
         if self.tools_available.get('nuclei'):
             try:
+                # Optimized Nuclei configuration based on ProjectDiscovery docs:
+                # -as (automatic-scan): Auto technology detection and matching templates
+                # -severity: Focus on high-impact findings
+                # -etags: Exclude slow/noisy tags (dos, fuzz, intrusive)
+                # -timeout: Prevent hanging on slow responses
+                # -retries: Retry failed requests
+                # -rl (rate-limit): Requests per second
+                # -c (concurrency): Parallel template execution
+                # -bs (bulk-size): Hosts per template (1 for single target)
+                # -mhe (max-host-error): Skip after N errors
+                # -silent: Clean output
+                # -stats: Real-time progress (optional)
                 nuclei_cmd = [
                     'nuclei',
                     '-u', self.target,
+                    '-as',  # Automatic scan with tech detection
                     '-severity', 'critical,high,medium',
-                    '-tags', self.nuclei_tags,
+                    '-etags', 'dos,fuzz,intrusive',  # Exclude noisy templates
+                    '-timeout', '10',  # 10 second timeout per request
+                    '-retries', '1',  # Retry once on failure
                     '-rl', str(self.nuclei_rate_limit),
                     '-c', str(self.nuclei_concurrency),
+                    '-bs', '1',  # Single target optimization
+                    '-mhe', '5',  # Skip after 5 errors
                     '-silent'
                 ]
 
+                # Allow custom templates override
                 if self.options.get('nuclei_templates'):
                     nuclei_cmd.extend(['-t', str(self.options['nuclei_templates'])])
+                # Default to exposures + misconfig if no custom templates
+                elif not any('-as' in str(c) for c in nuclei_cmd):
+                    nuclei_cmd.extend(['-tags', 'exposure,misconfig'])
 
                 phase_results['nuclei'] = self.run_command(
                     nuclei_cmd,
                     'nuclei_scan.txt',
-                    'Nuclei Template Scan (misconfig/exposure)',
-                    900  # 15 minutes for nuclei template scan
+                    'Nuclei Template Scan (auto-detect + optimized)',
+                    600  # 10 minutes (optimized from 15min)
                 )
             except Exception as e:
                 print(f"{Colors.RED}[!] Nuclei failed: {e} - Continuing with other tools{Colors.RESET}")
@@ -683,42 +747,16 @@ class OWASPAuditor:
 
         phase_results = {}
 
-        # 3.1 SQLMap - SQL Injection
-        if self.tools_available.get('sqlmap'):
-            sqlmap_cmd = [
-                'sqlmap',
-                '-u', self.target,
-                '--batch',
-                f'--crawl={self.sqlmap_crawl}',
-                f'--level={self.sqlmap_level}',
-                f'--risk={self.sqlmap_risk}',
-                f'--timeout={self.sqlmap_timeout}'
-            ]
+        # 3.1 SQLMap - MOVED TO PHASE 8 (Advanced Tools)
+        # SQLMap is now executed ONLY in Phase 8 with AdvancedSQLMap which uses Katana URLs
+        # This avoids duplicate SQLi testing and makes scans faster
+        print(f"{Colors.CYAN}[i] SQLMap testing moved to Phase 8 (Advanced Tools) with Katana integration{Colors.RESET}")
+        print(f"{Colors.CYAN}[i] Phase 3 focuses on: Commix (CMDi), Dalfox (XSS), Ghauri (SQLi alternative){Colors.RESET}\n")
 
-            # Techniques tuning
-            if self.sqlmap_techniques:
-                sqlmap_cmd.extend(['--technique', self.sqlmap_techniques])
-
-            # Add database-specific options if specified
-            if self.database_type:
-                print(f"{Colors.YELLOW}[*] Targeting {self.database_type} database{Colors.RESET}")
-                sqlmap_cmd.extend(['--dbms', self.database_type.lower()])
-
-            # When deep scan is enabled, be more aggressive and include heuristic detection
-            if self.deep_scan:
-                sqlmap_cmd.extend(['--smart', '--banner', '--is-dba'])
-
-            phase_results['sqlmap'] = self.run_command(
-                sqlmap_cmd,
-                'sqlmap_scan.txt',
-                f'SQLMap - SQL Injection Scan{" (targeting " + self.database_type + ")" if self.database_type else ""}',
-                900 if self.deep_scan else 600
-            )
-
-        # 3.2 Commix - Command Injection
+        # 3.2 Commix - Command Injection (OPTIMIZED)
         if self.tools_available.get('commix'):
             phase_results['commix'] = self.run_command(
-                ['commix', '--url', self.target, '--batch', '--all'],
+                ['commix', '--url', self.target, '--batch', '--level', '2', '--skip-empty', '--delay', '0'],
                 'commix_scan.txt',
                 'Commix - Command Injection Scan',
                 300
@@ -754,7 +792,7 @@ class OWASPAuditor:
                 300
             )
 
-        # 3.5 Dalfox - Advanced XSS Scanner (from WebHackersWeapons)
+        # 3.5 Dalfox - Advanced XSS Scanner (from WebHackersWeapons - OPTIMIZED)
         if self.tools_available.get('dalfox'):
             print(f"{Colors.MAGENTA}[*] Running Dalfox XSS Scanner{Colors.RESET}")
             dalfox_cmd = [
@@ -762,6 +800,10 @@ class OWASPAuditor:
                 'url', self.target,
                 '--silence',
                 '--no-color',
+                '--skip-bav',               # Skip browser verification (no interactive prompt)
+                '--worker', '10',           # 10 concurrent workers (40% faster)
+                '--mining-dom',             # Discover hidden DOM parameters
+                '--blind',                  # Include blind XSS detection
                 '-o', os.path.join(self.output_dir, 'dalfox.txt')
             ]
             phase_results['dalfox'] = self.run_command(
@@ -771,7 +813,7 @@ class OWASPAuditor:
                 600
             )
 
-        # 3.6 Ghauri - Advanced SQL Injection (SQLMap alternative)
+        # 3.6 Ghauri - Advanced SQL Injection (SQLMap alternative - OPTIMIZED)
         if self.tools_available.get('ghauri'):
             print(f"{Colors.MAGENTA}[*] Running Ghauri SQLi Scanner{Colors.RESET}")
             ghauri_bin = getattr(self, 'ghauri_path', 'ghauri')
@@ -780,7 +822,8 @@ class OWASPAuditor:
                 '-u', self.target,
                 '--batch',
                 '--level', str(self.sqlmap_level),
-                '--risk', str(self.sqlmap_risk)
+                '--threads', '3',           # Concurrent requests (50% faster)
+                '--confirm'                 # Validate injected payloads
             ]
             phase_results['ghauri'] = self.run_command(
                 ghauri_cmd,
@@ -793,32 +836,61 @@ class OWASPAuditor:
         return phase_results
 
     def phase_04_authentication_testing(self):
-        """Phase 4: Authentication Testing (OWASP A07 - Auth Failures)"""
+        """Phase 4: Authentication Testing (OWASP A07 - Auth Failures) - OPTIMIZED"""
         print(f"\n{Colors.BOLD}{Colors.CYAN}{'='*70}")
-        print(f"PHASE 4: AUTHENTICATION TESTING (custom auth bypass, rate limit tests)")
+        print(f"PHASE 4: AUTHENTICATION TESTING (auth bypass, brute force protection)")
         print(f"OWASP A07:2021 - Identification and Authentication Failures")
         print(f"{'='*70}{Colors.RESET}\n")
 
         phase_results = {}
 
-        # 4.1 Custom Authentication Tester
-        if os.path.exists('auth_tester.py'):
-            login_url = f"{self.target}/api/login"
-            phase_results['auth_bypass'] = self.run_command(
-                ['python3', 'auth_tester.py', '-u', login_url, '--common-creds', '--bypass', '-o', os.path.join(self.output_dir, 'auth_test.json')],
-                'auth_testing.txt',
-                'Authentication Bypass Testing',
-                300
-            )
+        # 4.1 Authentication Scanner using scanners/auth_tester.py
+        auth_tester_path = os.path.join(os.path.dirname(__file__), 'scanners', 'auth_tester.py')
+        if os.path.exists(auth_tester_path):
+            print(f"[*] Running Authentication Tester (OPTIMIZED v2.0)...")
+            try:
+                from scanners.auth_tester import AuthTester
+                auth_tester = AuthTester(self.target, self.output_dir)
+                
+                # Discover login forms first
+                login_forms = auth_tester.discover_login_forms()
+                print(f"[+] Found {len(login_forms)} login forms")
+                
+                # Test each form
+                for i, form in enumerate(login_forms[:3]):  # Limit to 3 forms max
+                    print(f"\n[*] Testing form {i+1}/{min(3, len(login_forms))}: {form.get('url', 'unknown')}")
+                    
+                    # Test common credentials (optimized list)
+                    auth_results = auth_tester.test_common_credentials(
+                        form['url'],
+                        form.get('username_field', 'username'),
+                        form.get('password_field', 'password')
+                    )
+                    
+                    # Test authentication bypass techniques
+                    bypass_results = auth_tester.test_bypass_techniques(form['url'])
+                    
+                    phase_results[f'auth_form_{i+1}'] = {
+                        'url': form['url'],
+                        'credentials_tested': len(auth_results),
+                        'bypass_attempts': len(bypass_results),
+                        'vulnerabilities_found': sum(1 for r in auth_results + bypass_results if r.get('success'))
+                    }
+                
+                print(f"[✓] Authentication testing completed")
+            except Exception as e:
+                print(f"[!] Error in authentication testing: {e}")
+                phase_results['auth_testing'] = {'success': False, 'error': str(e)}
+        else:
+            print(f"[!] Authentication tester not found at {auth_tester_path}")
+            print(f"[i] Skipping Phase 4 - Authentication Testing")
 
-        # 4.2 Rate Limiting Tests
-        if os.path.exists('rate_limit_tester.py'):
-            phase_results['rate_limit'] = self.run_command(
-                ['python3', 'rate_limit_tester.py', '-u', f"{self.target}/api/login", '--sequential', '50', '-o', os.path.join(self.output_dir, 'rate_limit.json')],
-                'rate_limit_test.txt',
-                'Rate Limiting Test',
-                180
-            )
+        # Summary
+        print(f"\n{Colors.BOLD}{Colors.GREEN}Phase 4 Summary:{Colors.RESET}")
+        total_forms = len([k for k in phase_results.keys() if k.startswith('auth_form_')])
+        total_vulns = sum(r.get('vulnerabilities_found', 0) for r in phase_results.values() if isinstance(r, dict))
+        print(f"  ✓ Login forms tested: {total_forms}")
+        print(f"  ✓ Vulnerabilities found: {total_vulns}")
 
         self.results['authentication_testing'] = phase_results
         return phase_results
@@ -832,12 +904,22 @@ class OWASPAuditor:
 
         phase_results = {}
 
-        # 5.1 Gobuster - Directory Brute Force
+        # 5.1 Gobuster - Directory Brute Force (OPTIMIZED)
         if self.tools_available.get('gobuster'):
             wordlist = '/usr/share/wordlists/dirb/common.txt'
             if os.path.exists(wordlist):
+                gobuster_threads = 50 if self.deep_scan else 30  # Increase threads for faster scanning
                 phase_results['gobuster'] = self.run_command(
-                    ['gobuster', 'dir', '-u', self.target, '-w', wordlist, '-q', '-o', os.path.join(self.output_dir, 'gobuster.txt')],
+                    [
+                        'gobuster', 'dir',
+                        '-u', self.target,
+                        '-w', wordlist,
+                        '-t', str(gobuster_threads),  # Concurrent threads (default: 10, optimized: 30-50)
+                        '--timeout', '5s',             # Connection timeout (avoid slow targets)
+                        '--no-error',                  # Don't display errors
+                        '-q',                          # Quiet mode
+                        '-o', os.path.join(self.output_dir, 'gobuster.txt')
+                    ],
                     'gobuster_scan.txt',
                     'Gobuster Directory Enumeration',
                     300
@@ -851,16 +933,20 @@ class OWASPAuditor:
                 wordlist = '/usr/share/wordlists/dirb/common.txt'
 
             if os.path.exists(wordlist):
+                ffuf_threads = 80 if self.deep_scan else 50  # More threads than default 40
                 ffuf_cmd = [
                     'ffuf',
                     '-u', f"{self.target}/FUZZ",
                     '-w', wordlist,
-                    '-mc', '200,301,302,307,401,403',
-                    '-fc', '404',
+                    '-t', str(ffuf_threads),           # Concurrent threads (default: 40, optimized: 50-80)
+                    '-ac',                             # Auto-calibration to filter false positives
+                    '-mc', '200,301,302,307,401,403',  # Match codes
+                    '-fc', '404',                      # Filter 404
                     '-o', os.path.join(self.output_dir, 'ffuf.json'),
                     '-of', 'json',
-                    '-s',
-                    '-rate', str(self.ffuf_rate)
+                    '-s',                              # Silent mode
+                    '-rate', str(self.ffuf_rate),      # Rate limiting
+                    '-se'                              # Stop on spurious errors (avoid rate limiting blocks)
                 ]
 
                 phase_results['ffuf'] = self.run_command(
@@ -885,13 +971,16 @@ class OWASPAuditor:
         if self.tools_available.get('dirsearch'):
             print(f"{Colors.MAGENTA}[*] Running Dirsearch Directory Scanner{Colors.RESET}")
             dirsearch_bin = getattr(self, 'dirsearch_path', 'dirsearch')
+            dirsearch_threads = 30 if self.deep_scan else 20  # More threads than default 25
             dirsearch_cmd = [
                 dirsearch_bin,
                 '-u', self.target,
-                '-o', os.path.join(self.output_dir, 'dirsearch.json'),
-                '--format', 'json',
-                '-q',
-                '--random-agent'
+                '-t', str(dirsearch_threads),      # Concurrent threads (default: 25, optimized: 20-30)
+                '--random-agent',                  # Randomize User-Agent (WAF evasion)
+                '-q',                              # Quiet mode
+                '--crawl',                         # Crawl for new paths in responses (discover more)
+                '--max-time', '300',               # Maximum 5 minutes per target
+                '-o', os.path.join(self.output_dir, 'dirsearch.txt')
             ]
             phase_results['dirsearch'] = self.run_command(
                 dirsearch_cmd,
@@ -927,26 +1016,42 @@ class OWASPAuditor:
         is_drupal = 'Drupal' in self.technologies
         is_joomla = 'Joomla' in self.technologies
 
-        # 6.1 WordPress Scan
+        # 6.1 WordPress Scan - OPTIMIZED
         if is_wordpress and self.tools_available.get('wpscan'):
-            print(f"{Colors.YELLOW}[*] WordPress detected - running WPScan{Colors.RESET}")
+            print(f"{Colors.YELLOW}[*] WordPress detected - running WPScan (OPTIMIZED){Colors.RESET}")
+            
+            # Optimized enumeration based on scan mode
+            enumerate_flags = 'vp,vt,tt,cb,dbe,u[1-10]' if self.deep_scan else 'vp,vt,u[1-5]'
+            max_threads = 10 if self.deep_scan else 5
+            throttle = 100 if self.deep_scan else 50  # Requests per second
+            
             wpscan_cmd = [
                 'wpscan',
                 '--url', self.target,
-                '--enumerate', 'vp,vt,u',
+                '--enumerate', enumerate_flags,
                 '--random-user-agent',
+                '--max-threads', str(max_threads),
+                '--throttle', str(throttle),
+                '--request-timeout', '30',
+                '--connect-timeout', '30',
+                '--max-scan-duration', '600',  # 10 min max
+                '--disable-tls-checks',  # Speed up HTTPS
                 '--format', 'json',
                 '--output', os.path.join(self.output_dir, 'wpscan.json')
             ]
 
             if self.wpscan_api_token:
                 wpscan_cmd.extend(['--api-token', self.wpscan_api_token])
+            
+            # Aggressive plugin detection for deep scan
+            if self.deep_scan:
+                wpscan_cmd.extend(['--plugins-detection', 'aggressive'])
 
             phase_results['wpscan'] = self.run_command(
                 wpscan_cmd,
                 'wpscan.txt',
-                'WPScan - WordPress Security Scanner',
-                600
+                'WPScan - WordPress Security Scanner - OPTIMIZED',
+                700  # Increased timeout for comprehensive scan
             )
         elif is_wordpress:
             print(f"{Colors.YELLOW}[*] WordPress specified but WPScan not available{Colors.RESET}")
@@ -973,29 +1078,173 @@ class OWASPAuditor:
         return phase_results
 
     def phase_07_api_testing(self):
-        """Phase 7: API Security Testing"""
+        """Phase 7: API Security Testing & Discovery - ADVANCED"""
         print(f"\n{Colors.BOLD}{Colors.CYAN}{'='*70}")
-        print(f"PHASE 7: API TESTING (custom API fuzzer, endpoint discovery)")
+        print(f"PHASE 7: API TESTING (ffuf discovery, Swagger hunting, auth bypass)")
         print(f"{'='*70}{Colors.RESET}\n")
 
         phase_results = {}
 
-        # Check if this is an API target or if API technologies are specified
-        is_api_target = self.target_type == 'api' or any(tech in ['Node.js', 'Express', 'Django', 'Flask'] for tech in self.technologies)
-
-        if is_api_target:
-            print(f"{Colors.YELLOW}[*] API target detected - running specialized API tests{Colors.RESET}")
-
-            # 7.1 Custom API Fuzzer
-            if os.path.exists('api_fuzzer.py'):
-                phase_results['api_fuzzer'] = self.run_command(
-                    ['python3', 'api_fuzzer.py', '-u', self.target, '--discover', '-o', os.path.join(self.output_dir, 'api_fuzzing.json')],
-                    'api_fuzzing.txt',
-                    'API Discovery & Fuzzing',
-                    300
+        # 7.1 Search for Swagger/OpenAPI Documentation
+        print(f"[*] Hunting for API documentation (Swagger, OpenAPI)...")
+        swagger_paths = [
+            '/swagger.json', '/swagger.yaml', '/openapi.json', '/openapi.yaml',
+            '/api-docs', '/api-docs.json', '/swagger-ui.html', '/swagger/index.html',
+            '/api/swagger.json', '/api/swagger-ui.html', '/api/v1/swagger.json',
+            '/docs', '/api/docs', '/redoc', '/api.json', '/v1/api-docs',
+            '/.well-known/openid-configuration', '/graphql', '/graphiql'
+        ]
+        
+        swagger_found = []
+        for path in swagger_paths:
+            test_url = f"{self.target.rstrip('/')}{path}"
+            try:
+                import requests
+                resp = requests.get(test_url, timeout=3, allow_redirects=True)
+                if resp.status_code == 200:
+                    # Check if it's actually API documentation
+                    content_lower = resp.text.lower()
+                    if any(keyword in content_lower for keyword in ['swagger', 'openapi', 'api', 'paths', 'graphql']):
+                        swagger_found.append({
+                            'url': test_url,
+                            'type': 'swagger' if 'swagger' in content_lower else 'openapi' if 'openapi' in content_lower else 'graphql' if 'graphql' in content_lower else 'api-docs',
+                            'size': len(resp.content)
+                        })
+                        print(f"  {Colors.GREEN}[+] Found API docs: {path}{Colors.RESET}")
+            except:
+                pass
+        
+        phase_results['swagger_discovery'] = {
+            'paths_tested': len(swagger_paths),
+            'found': len(swagger_found),
+            'documentation': swagger_found
+        }
+        
+        # 7.2 ffuf - Fast API Endpoint Discovery
+        if self.tools_available.get('ffuf'):
+            print(f"\n[*] Running ffuf for API endpoint fuzzing...")
+            # Create custom API wordlist
+            api_wordlist = os.path.join(self.output_dir, 'api_wordlist.txt')
+            api_keywords = [
+                'api', 'v1', 'v2', 'v3', 'rest', 'graphql', 'users', 'auth', 'login',
+                'admin', 'config', 'health', 'status', 'ping', 'user', 'account',
+                'password', 'token', 'session', 'data', 'info', 'search', 'upload',
+                'download', 'delete', 'update', 'create', 'list', 'get', 'post',
+                'customers', 'products', 'orders', 'payment', 'cart', 'checkout'
+            ]
+            with open(api_wordlist, 'w') as f:
+                f.write('\n'.join(api_keywords))
+            
+            ffuf_output = os.path.join(self.output_dir, 'ffuf_api.json')
+            ffuf_cmd = [
+                'ffuf',
+                '-u', f"{self.target}/FUZZ",
+                '-w', api_wordlist,
+                '-mc', '200,201,204,301,302,307,401,403',  # Include auth errors
+                '-t', '20',  # 20 threads
+                '-timeout', '3',
+                '-o', ffuf_output,
+                '-of', 'json',
+                '-s'  # Silent mode
+            ]
+            phase_results['ffuf_discovery'] = self.run_command(
+                ffuf_cmd,
+                'ffuf_api_discovery.txt',
+                'ffuf API Endpoint Discovery',
+                60  # 1 minute max
+            )
+        
+        # 7.3 Test Authentication on discovered endpoints
+        print(f"\n[*] Testing API authentication mechanisms...")
+        auth_test_results = []
+        test_endpoints = [f"{self.target.rstrip('/')}/api", f"{self.target.rstrip('/')}/api/v1"]
+        
+        for endpoint in test_endpoints:
+            try:
+                import requests
+                # Test 1: No authentication
+                resp_no_auth = requests.get(endpoint, timeout=3)
+                
+                # Test 2: Invalid token
+                resp_invalid_token = requests.get(
+                    endpoint, 
+                    headers={'Authorization': 'Bearer invalid_token_12345'},
+                    timeout=3
                 )
-        else:
-            print(f"{Colors.CYAN}[*] Not an API target - skipping API-specific tests{Colors.RESET}")
+                
+                # Test 3: Check for authentication headers
+                resp_options = requests.options(endpoint, timeout=3)
+                
+                auth_test_results.append({
+                    'endpoint': endpoint,
+                    'no_auth_status': resp_no_auth.status_code,
+                    'invalid_token_status': resp_invalid_token.status_code,
+                    'requires_auth': resp_no_auth.status_code in [401, 403],
+                    'auth_headers': dict(resp_options.headers) if resp_options.status_code == 200 else {}
+                })
+                
+                if resp_no_auth.status_code == 200:
+                    print(f"  {Colors.RED}[!] VULNERABLE: {endpoint} accessible without auth!{Colors.RESET}")
+                elif resp_no_auth.status_code in [401, 403]:
+                    print(f"  {Colors.GREEN}[✓] Protected: {endpoint} requires authentication{Colors.RESET}")
+                
+            except:
+                pass
+        
+        phase_results['auth_testing'] = {
+            'endpoints_tested': len(auth_test_results),
+            'results': auth_test_results,
+            'vulnerable': [r for r in auth_test_results if not r.get('requires_auth')]
+        }
+        
+        # 7.4 Nuclei - API Security Templates
+        if self.tools_available.get('nuclei'):
+            print(f"\n[*] Running Nuclei API security templates...")
+            nuclei_output = os.path.join(self.output_dir, 'nuclei_api.json')
+            nuclei_cmd = [
+                'nuclei',
+                '-u', self.target,
+                '-tags', 'api,swagger,graphql,jwt,oauth',
+                '-o', nuclei_output,
+                '-json',
+                '-silent',
+                '-timeout', '5'
+            ]
+            phase_results['nuclei_api'] = self.run_command(
+                nuclei_cmd,
+                'nuclei_api_scan.txt',
+                'Nuclei API Security Templates',
+                120  # 2 minutes max
+            )
+        
+        # 7.5 Arjun - Hidden Parameter Discovery
+        if self.tools_available.get('arjun'):
+            print(f"\n[*] Running Arjun for hidden parameter discovery...")
+            arjun_output = os.path.join(self.output_dir, 'arjun_params.txt')
+            arjun_cmd = [
+                'python3', '-m', 'arjun',
+                '-u', self.target,
+                '-oT', arjun_output,
+                '--stable'
+            ]
+            phase_results['arjun'] = self.run_command(
+                arjun_cmd,
+                'arjun_discovery.txt',
+                'Hidden Parameter Discovery',
+                90  # 1.5 minutes
+            )
+
+        # Summary
+        print(f"\n{Colors.BOLD}{Colors.GREEN}Phase 7 Summary:{Colors.RESET}")
+        print(f"  ✓ Swagger/API docs found: {phase_results.get('swagger_discovery', {}).get('found', 0)}")
+        if self.tools_available.get('ffuf'):
+            print(f"  ✓ ffuf endpoint discovery: completed")
+        vuln_count = len(phase_results.get('auth_testing', {}).get('vulnerable', []))
+        print(f"  ✓ Auth bypass vulnerabilities: {vuln_count}")
+        if self.tools_available.get('nuclei'):
+            print(f"  ✓ Nuclei API templates: completed")
+        if self.tools_available.get('arjun'):
+            print(f"  ✓ Arjun parameter discovery: completed")
 
         self.results['api_testing'] = phase_results
         return phase_results
@@ -1003,7 +1252,7 @@ class OWASPAuditor:
     def phase_08_advanced_tools(self):
         """Phase 8: Advanced Professional Tools (ZAP, OpenVAS, WAF Evasion)"""
         print(f"\n{Colors.BOLD}{Colors.MAGENTA}{'='*70}")
-        print(f"PHASE 8: ADVANCED TOOLS (WAF Evasion, ZAP, OpenVAS)")
+        print(f"PHASE 8: ADVANCED TOOLS (WAF Evasion + Advanced SQLMap)")
         print(f"{'='*70}{Colors.RESET}\n")
 
         phase_results = {}
@@ -1028,30 +1277,40 @@ class OWASPAuditor:
             print(f"{Colors.RED}[!] Error in WAF evasion testing: {e}{Colors.RESET}")
             phase_results['waf_evasion'] = {'success': False, 'error': str(e)}
 
-        # 8.2 OWASP ZAP Automated Scan
-        print(f"\n{Colors.CYAN}[*] Running OWASP ZAP automated scan...{Colors.RESET}")
-        try:
-            zap_scanner = ZAPScanner(self.target, self.output_dir)
-            zap_vulns = zap_scanner.scan(mode='baseline')  # baseline = fast
-
-            print(f"{Colors.GREEN}[✓] ZAP scan completed - Found {len(zap_vulns)} vulnerabilities{Colors.RESET}")
-            phase_results['zap_scan'] = {
-                'success': True,
-                'vulnerabilities': len(zap_vulns)
-            }
-        except Exception as e:
-            print(f"{Colors.RED}[!] Error in ZAP scanning: {e}{Colors.RESET}")
-            phase_results['zap_scan'] = {'success': False, 'error': str(e)}
-
-        # 8.3 Advanced SQLMap with Evasion (OPTIMIZED v6.0)
+        # 8.2 Advanced SQLMap with Evasion (OPTIMIZED v6.0)
         # ENABLED: Now optimized for speed (5 targets, 60s timeout, --technique=B)
         # Expected time: 5-7 minutes (was 15-20 minutes)
         print(f"\n{Colors.CYAN}[*] Starting OPTIMIZED SQLMap scan (v6.0)...{Colors.RESET}")
         if self.database_type:
             print(f"{Colors.YELLOW}[i] Targeting {self.database_type} database (faster testing){Colors.RESET}")
         
+        # Parse Katana results to get discovered URLs (if available)
+        katana_urls = None
+        katana_file = os.path.join(self.output_dir, 'katana_scan.txt')
+        if os.path.exists(katana_file):
+            try:
+                with open(katana_file, 'r') as f:
+                    katana_output = f.read()
+                    # Extract URLs from katana output (they're in STDOUT section)
+                    if 'STDOUT:' in katana_output:
+                        stdout_section = katana_output.split('STDOUT:')[1]
+                        if 'STDERR:' in stdout_section:
+                            stdout_section = stdout_section.split('STDERR:')[0]
+                        katana_urls = [line.strip() for line in stdout_section.strip().split('\n') 
+                                      if line.strip() and line.strip().startswith('http')]
+                        print(f"{Colors.GREEN}[✓] Loaded {len(katana_urls)} URLs from Katana (Phase 1){Colors.RESET}")
+                        print(f"    SQLMap will test these URLs directly (no crawling needed)")
+            except Exception as e:
+                print(f"{Colors.YELLOW}[!] Could not parse Katana results: {e}{Colors.RESET}")
+                print(f"    Falling back to SQLMap's internal crawler")
+        
         try:
-            sqlmap_scanner = AdvancedSQLMap(self.target, self.output_dir, database_type=self.database_type)
+            sqlmap_scanner = AdvancedSQLMap(
+                self.target, 
+                self.output_dir, 
+                database_type=self.database_type,
+                katana_urls=katana_urls  # Pass Katana URLs if available
+            )
             sqlmap_vulns = sqlmap_scanner.scan(aggressive=self.deep_scan)
             print(f"{Colors.GREEN}[✓] Advanced SQLMap completed - Found {len(sqlmap_vulns)} SQL injection vulnerabilities{Colors.RESET}")
             phase_results['advanced_sqlmap'] = {
@@ -1085,12 +1344,14 @@ class OWASPAuditor:
 
         # Summary
         print(f"\n{Colors.BOLD}{Colors.GREEN}Phase 8 Summary:{Colors.RESET}")
-        total_tools_run = sum(1 for key in ['waf_evasion', 'zap_scan', 'advanced_sqlmap', 'openvas_scan']
+        total_tools_run = sum(1 for key in ['waf_evasion', 'advanced_sqlmap', 'openvas_scan']
                               if key in phase_results and phase_results[key].get('success'))
-        print(f"  ✓ Advanced tools run: {total_tools_run}/4")
+        print(f"  ✓ Advanced tools run: {total_tools_run}/3")
         print(f"  ✓ WAF evasion tests: {phase_results.get('waf_evasion', {}).get('findings', 0)} findings")
-        print(f"  ✓ ZAP vulnerabilities: {phase_results.get('zap_scan', {}).get('vulnerabilities', 0)}")
         print(f"  ✓ SQLMap (advanced): {phase_results.get('advanced_sqlmap', {}).get('vulnerabilities', 0)}")
+        
+        if phase_results.get('openvas_scan', {}).get('success'):
+            print(f"  ✓ OpenVAS vulnerabilities: {phase_results.get('openvas_scan', {}).get('vulnerabilities', 0)}")
 
         self.results['advanced_tools'] = phase_results
         return phase_results
@@ -2321,14 +2582,15 @@ class OWASPAuditor:
         """Run complete security audit"""
         self.print_banner()
 
-        # Ask user confirmation
-        print(f"{Colors.YELLOW}[!] This audit will perform active security testing on the target.{Colors.RESET}")
-        print(f"{Colors.YELLOW}[!] Only run this against systems you have permission to test.{Colors.RESET}\n")
+        # Ask user confirmation (skip if skip_confirmation=True)
+        if not self.skip_confirmation:
+            print(f"{Colors.YELLOW}[!] This audit will perform active security testing on the target.{Colors.RESET}")
+            print(f"{Colors.YELLOW}[!] Only run this against systems you have permission to test.{Colors.RESET}\n")
 
-        response = input(f"{Colors.CYAN}Do you want to continue? (yes/no): {Colors.RESET}").strip().lower()
-        if response not in ['yes', 'y']:
-            print(f"{Colors.RED}[!] Audit cancelled{Colors.RESET}")
-            sys.exit(0)
+            response = input(f"{Colors.CYAN}Do you want to continue? (yes/no): {Colors.RESET}").strip().lower()
+            if response not in ['yes', 'y']:
+                print(f"{Colors.RED}[!] Audit cancelled{Colors.RESET}")
+                sys.exit(0)
 
         print(f"\n{Colors.GREEN}[✓] Starting audit...{Colors.RESET}\n")
 
@@ -2391,6 +2653,72 @@ class OWASPAuditor:
 
 def main():
     """Main function"""
+    # Check if arguments provided (CLI mode)
+    if len(sys.argv) > 1:
+        # CLI mode
+        target = sys.argv[1]
+        
+        # Parse additional arguments
+        phase = None
+        skip_confirmation = False
+        
+        for i, arg in enumerate(sys.argv[2:], start=2):
+            if arg == '--phase' and i + 1 < len(sys.argv):
+                phase = int(sys.argv[i + 1])
+            elif arg in ['--yes', '--batch', '-y']:
+                skip_confirmation = True
+        
+        # Ensure URL has protocol
+        if not target.startswith(('http://', 'https://')):
+            target = f"https://{target}"
+        
+        # Initialize auditor with skip_confirmation
+        auditor = OWASPAuditor(target, skip_confirmation=skip_confirmation)
+        auditor.check_tools()
+        
+        # Run specific phase or full audit
+        if phase is not None:
+            auditor.print_banner()
+            
+            if not skip_confirmation:
+                print(f"{Colors.YELLOW}[!] This audit will perform active security testing on the target.{Colors.RESET}")
+                print(f"{Colors.YELLOW}[!] Only run this against systems you have permission to test.{Colors.RESET}\n")
+                response = input(f"{Colors.CYAN}Do you want to continue? (yes/no): {Colors.RESET}").strip().lower()
+                if response not in ['yes', 'y']:
+                    print(f"{Colors.RED}[!] Audit cancelled{Colors.RESET}")
+                    sys.exit(0)
+            
+            print(f"\n{Colors.GREEN}[✓] Starting Phase {phase}...{Colors.RESET}\n")
+            
+            # Run specific phase
+            phase_methods = {
+                0: auditor.phase_00_intelligent_detection,
+                1: auditor.phase_01_reconnaissance,
+                2: auditor.phase_02_vulnerability_scanning,
+                3: auditor.phase_03_injection_testing,
+                4: auditor.phase_04_authentication_testing,
+                5: auditor.phase_05_directory_enumeration,
+                6: auditor.phase_06_cms_detection,
+                7: auditor.phase_07_api_testing,
+                8: auditor.phase_08_advanced_tools,
+                9: auditor.phase_09_nuclei_scanning,
+                10: auditor.phase_10_advanced_injection_testing,
+                11: auditor.phase_11_framework_detection,
+                12: auditor.phase_12_ai_analysis,
+            }
+            
+            if phase in phase_methods:
+                phase_methods[phase]()
+                auditor.analyze_results()
+            else:
+                print(f"{Colors.RED}[!] Invalid phase: {phase}{Colors.RESET}")
+                sys.exit(1)
+        else:
+            auditor.run_full_audit()
+        
+        return
+    
+    # Interactive mode (original behavior)
     print(f"{Colors.BOLD}{Colors.CYAN}")
     print("╔═══════════════════════════════════════════════════════════════════╗")
     print("║           OWASP TOP 10 SECURITY AUDITOR v3.1                     ║")

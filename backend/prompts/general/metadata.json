@@ -25,8 +25,10 @@
       "Security Misconfiguration: Missing X-Content-Type-Options",
       "Missing Content-Security-Policy",
       "Web Security: Active Test Finding",
-      "Web Security: Server Version Disclosure"
+      "Web Security: Server Version Disclosure",
+      "Web Security: Insecure Connection",
+      "WAF/Firewall: Dangerous HTTP Method Enabled"
     ]
   },
-  "total": 101
+  "total": 105
 }

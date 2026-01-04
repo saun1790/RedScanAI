@@ -18,9 +18,20 @@ class WAFEvasion:
         self.url = url
         self.output_dir = output_dir
         self.session = requests.Session()
+        self.session.timeout = 5  # OPTIMIZED: 5s default timeout
         self.vulnerabilities = []
         self.waf_detected = False
         self.waf_name = "Unknown"
+        
+        # OPTIMIZED: Configure session for speed
+        self.session.max_redirects = 3
+        adapter = requests.adapters.HTTPAdapter(
+            pool_connections=10,
+            pool_maxsize=20,
+            max_retries=1  # Fast fail
+        )
+        self.session.mount('http://', adapter)
+        self.session.mount('https://', adapter)
 
         # User agents for rotation
         self.user_agents = [
@@ -65,11 +76,11 @@ class WAFEvasion:
         print("[*] Detecting WAF/Firewall...")
 
         try:
-            # Test with malicious payload
+            # Test with malicious payload - OPTIMIZED: 3s timeout
             test_payload = "' OR '1'='1"
             test_url = f"{self.url}?test={test_payload}"
 
-            response = self.session.get(test_url, timeout=10, verify=False)
+            response = self.session.get(test_url, timeout=3, verify=False)
 
             # WAF signatures
             waf_signatures = {
@@ -124,15 +135,15 @@ class WAFEvasion:
         print("[*] Testing User-Agent evasion...")
 
         try:
-            # Test with normal UA
-            normal_response = self.session.get(self.url, timeout=10, verify=False)
+            # Test with normal UA - OPTIMIZED: 3s timeout
+            normal_response = self.session.get(self.url, timeout=3, verify=False)
             normal_status = normal_response.status_code
 
             # Test with Googlebot UA (often whitelisted)
             googlebot_headers = {
                 'User-Agent': 'Googlebot/2.1 (+http://www.google.com/bot.html)'
             }
-            googlebot_response = self.session.get(self.url, headers=googlebot_headers, timeout=10, verify=False)
+            googlebot_response = self.session.get(self.url, headers=googlebot_headers, timeout=3, verify=False)
 
             if googlebot_response.status_code == 200 and normal_status in [403, 503]:
                 print(f"[+] User-Agent bypass successful!")
@@ -165,7 +176,7 @@ class WAFEvasion:
 
         try:
             for header in bypass_headers:
-                response = self.session.get(self.url, headers=header, timeout=5, verify=False)
+                response = self.session.get(self.url, headers=header, timeout=2, verify=False)  # OPTIMIZED: 2s
 
                 if response.status_code == 200:
                     header_name = list(header.keys())[0]
@@ -189,7 +200,7 @@ class WAFEvasion:
         try:
             for encoding_type, payload in test_payloads.items():
                 test_url = f"{self.url}?test={payload}"
-                response = self.session.get(test_url, timeout=5, verify=False)
+                response = self.session.get(test_url, timeout=2, verify=False)  # OPTIMIZED: 2s
 
                 # Check if payload was executed (not blocked)
                 if response.status_code == 200 and 'error' not in response.text.lower():

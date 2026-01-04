@@ -22,6 +22,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog'
 import { toast } from 'sonner'
+import AgentSelector from '@/components/ai/AgentSelector'
 
 interface Endpoint {
   id: string;
@@ -83,6 +84,7 @@ export default function NewScanPage() {
     useAI: false,
     aiProvider: '',
     aiModel: '',
+    aiAgentId: 'passive-recon-v1', // Default agent
     deepScan: false,
     useExploitAgent: false,
     agentMaxIterations: 5,
@@ -674,6 +676,8 @@ export default function NewScanPage() {
                         useAI: checked,
                         aiProvider: checked ? formData.aiProvider : '',
                         aiModel: checked ? formData.aiModel : '',
+                        aiAgentId: checked ? formData.aiAgentId : 'passive-recon-v1',
+                        useExploitAgent: checked ? formData.useExploitAgent : false,
                     })
                   }
                   disabled={isLoading || !canEnableAI}
@@ -762,7 +766,7 @@ export default function NewScanPage() {
                   )}
 
                   {/* Exploit Agent Mode */}
-                  {formData.aiProvider && formData.aiModel && (
+                  {formData.useAI && formData.aiProvider && formData.aiModel && (
                     <div className="space-y-4 p-4 bg-red-50 dark:bg-red-900/20 border-2 border-red-200 dark:border-red-700 rounded-lg">
                       <div className="flex items-start gap-3">
                         <Checkbox
@@ -785,21 +789,32 @@ export default function NewScanPage() {
                       </div>
                       
                       {formData.useExploitAgent && (
-                        <div className="mt-4 space-y-2">
-                          <Label className="text-sm font-medium">Max iterations per vulnerability</Label>
-                          <select
-                            value={formData.agentMaxIterations}
-                            onChange={(e) => setFormData({ ...formData, agentMaxIterations: parseInt(e.target.value) })}
-                            className="w-full p-2 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
-                          >
-                            <option value={3}>3 iterations (Fast)</option>
-                            <option value={5}>5 iterations (Balanced)</option>
-                            <option value={8}>8 iterations (Thorough)</option>
-                            <option value={10}>10 iterations (Deep)</option>
-                          </select>
-                          <p className="text-xs text-slate-500">
-                            More iterations = deeper exploitation attempts, but longer scan time and higher API costs.
-                          </p>
+                        <div className="mt-4 space-y-4">
+                          {/* AI Agent Selector */}
+                          <div>
+                            <AgentSelector
+                              value={formData.aiAgentId}
+                              onChange={(agentId) => setFormData({ ...formData, aiAgentId: agentId })}
+                            />
+                          </div>
+
+                          {/* Max Iterations */}
+                          <div className="space-y-2">
+                            <Label className="text-sm font-medium">Max iterations per vulnerability</Label>
+                            <select
+                              value={formData.agentMaxIterations}
+                              onChange={(e) => setFormData({ ...formData, agentMaxIterations: parseInt(e.target.value) })}
+                              className="w-full p-2 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
+                            >
+                              <option value={3}>3 iterations (Fast)</option>
+                              <option value={5}>5 iterations (Balanced)</option>
+                              <option value={8}>8 iterations (Thorough)</option>
+                              <option value={10}>10 iterations (Deep)</option>
+                            </select>
+                            <p className="text-xs text-slate-500">
+                              More iterations = deeper exploitation attempts, but longer scan time and higher API costs.
+                            </p>
+                          </div>
                         </div>
                       )}
                     </div>

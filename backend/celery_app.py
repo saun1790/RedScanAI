@@ -1023,6 +1023,29 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
                 print(f"[SCAN {scan_id}] ⚠ Warning during connectivity check: {str(e)[:100]}")
                 print(f"[SCAN {scan_id}] Proceeding with scan anyway...")
 
+            # Save scan configuration to file for reference
+            scan_config = {
+                'scan_id': scan_id,
+                'target': target,
+                'created_at': datetime.utcnow().isoformat(),
+                'use_ai': use_ai,
+                'ai_provider': ai_provider if use_ai else None,
+                'ai_model': options.get('ai_model'),
+                'ai_agent_id': options.get('ai_agent_id', 'passive-recon-v1'),
+                'use_exploit_agent': options.get('use_exploit_agent', False),
+                'agent_max_iterations': options.get('agent_max_iterations', 5),
+                'deep_scan': options.get('deep_scan', False),
+                'target_type': options.get('target_type', 'web'),
+                'technologies': options.get('technologies', []),
+                'database': options.get('database_type'),
+                'verify_ssl': verify_ssl,
+                'command_timeout': command_timeout,
+            }
+            config_file = output_dir / 'scan_config.json'
+            with open(config_file, 'w') as f:
+                json.dump(scan_config, f, indent=2, default=str)
+            print(f"[SCAN {scan_id}] ✓ Scan configuration saved to {config_file}")
+
             auditor = OWASPAuditor(
                 target,
                 str(output_dir),
@@ -1267,16 +1290,24 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
                         # Check if exploit agent mode is enabled
                         use_exploit_agent = options.get('use_exploit_agent', False)
                         agent_max_iterations = options.get('agent_max_iterations', 5)
+                        agent_id = options.get('ai_agent_id', 'passive-recon-v1')  # Get agent ID from options
+                        
+                        print(f"[SCAN {scan_id}] DEBUG options: {options}")
+                        print(f"[SCAN {scan_id}] DEBUG use_exploit_agent: {use_exploit_agent}, iterations: {agent_max_iterations}")
+                        print(f"[SCAN {scan_id}] DEBUG agent_id: {agent_id}")
                         
                         if use_exploit_agent:
-                            print(f"[SCAN {scan_id}] 🤖 Exploit Agent MODE - Commands will be EXECUTED")
+                            print(f"[SCAN {scan_id}] 🤖 Exploit Agent MODE - Commands will be EXECUTED with agent: {agent_id}")
+                        else:
+                            print(f"[SCAN {scan_id}] Standard AI Analysis with agent: {agent_id}")
                         
                         analyzer = AIVulnerabilityAnalyzer(
                             provider=ai_provider, 
                             api_key=ai_api_key, 
                             model=ai_model,
                             use_exploit_agent=use_exploit_agent,
-                            agent_max_iterations=agent_max_iterations
+                            agent_max_iterations=agent_max_iterations,
+                            agent_id=agent_id  # Pass agent_id to analyzer
                         )
 
                         ai_analysis = analyzer.analyze_vulnerabilities(

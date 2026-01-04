@@ -1,12 +1,12 @@
 {
   "cwe": null,
-  "vuln_type": "Web Server Vulnerability",
-  "finding_summary": "+ /: The X-Content-Type-Options header is not set. This could allow the user agent to render the content of the site in a different fashion to the MIME type. See: https://www.netsparker.com/web-vulnerability-scanner/vulnerabilities/missing-content-type-header/",
+  "vuln_type": "Web Security: Missing Security Headers",
+  "finding_summary": "Missing 7 security headers",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.32,
+    "confidence": 0.8,
     "explanation": "",
-    "poc": "Goal: prove `X-Content-Type-Options` is missing on the final response for `/`.\n\n1) Capture redirect chain and final headers:\n- Request: GET https://pentest-ground.com:5013/\n- Evidence: final HTTP status line + all response headers\n- Confirm: there is NO `X-Content-Type-Options:` header on the final response.\n\n2) (Optional impact demonstration) If the site serves any user-uploaded or attacker-controlled content under the same origin, and any response has an incorrect/ambiguous `Content-Type` (e.g., `text/plain` for HTML), browsers may MIME-sniff and execute content. This is typically a defense-in-depth header; impact depends on presence of content-type confusion or upload endpoints.\n\nAttach to report:\n- Output showing `Server: nginx/1.29.4` (if present)\n- `Content-Type: ...`\n- Absence of `X-Content-Type-Options`"
+    "poc": "Goal: Demonstrate that multiple standard security headers are missing from the HTTP response of http://demo.testfire.net/.\n\n1) Send a request to the root URL and capture full response headers.\n\n   Raw HTTP request:\n   GET / HTTP/1.1\n   Host: demo.testfire.net\n   User-Agent: security-validator\n   Accept: */*\n   Connection: close\n\n2) Inspect the response headers. You will see something similar to:\n\n   HTTP/1.1 200 OK\n   Server: Apache-Coyote/1.1\n   Content-Type: text/html;charset=ISO-8859-1\n   Content-Length: ...\n   Date: ...\n   [other basic headers]\n\n3) Confirm that the following headers are **absent** (no line starting with these names):\n   - Content-Security-Policy\n   - X-Frame-Options\n   - X-Content-Type-Options\n   - Referrer-Policy\n   - Permissions-Policy (or Feature-Policy)\n   - Strict-Transport-Security (on the HTTPS endpoint, if tested)\n   - X-XSS-Protection (legacy but still commonly checked)\n\n4) (Optional) Verify that no CSP is enforced via meta tag in the HTML:\n   - Save the body to a file (e.g., index.html) and search for:\n     <meta http-equiv=\"Content-Security-Policy\"\n   - Absence of such a meta tag confirms no CSP is applied at all.\n\nThe absence of these headers across responses confirms the scanner's finding of \"Missing 7 security headers\" is accurate."
   },
-  "timestamp": "2026-01-03T20:44:47.858661+00:00"
+  "timestamp": "2026-01-04T03:38:07.551181+00:00"
 }

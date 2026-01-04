@@ -85,8 +85,75 @@ class ZAPScanner:
         output_file = os.path.join(self.output_dir, 'zap_baseline.html')
         json_file = os.path.join(self.output_dir, 'zap_baseline.json')
 
+        # Check if zap.sh CLI is available (priority over Docker)
+        returncode_check, _, _ = safe_subprocess_run(['which', 'zap.sh'], timeout=5)
+        
+        if returncode_check == 0:
+            # Use native ZAP CLI with baseline script (comprehensive scan)
+            print("[*] Using native ZAP CLI (zap-baseline.py)...")
+            
+            # Find zap-baseline.py script (usually in /Applications/ZAP.app/Contents/Java/)
+            zap_baseline_paths = [
+                '/Applications/ZAP.app/Contents/Java/zap-baseline.py',
+                '/usr/local/bin/zap-baseline.py',
+                'zap-baseline.py'  # Try PATH
+            ]
+            
+            zap_baseline_script = None
+            for path in zap_baseline_paths:
+                if os.path.exists(path):
+                    zap_baseline_script = path
+                    break
+            
+            if not zap_baseline_script:
+                # Try to find via which command
+                ret, stdout, _ = safe_subprocess_run(['which', 'zap-baseline.py'], timeout=5)
+                if ret == 0:
+                    zap_baseline_script = stdout.strip()
+            
+            if zap_baseline_script:
+                try:
+                    # Full baseline scan with ZAP CLI
+                    cmd = [
+                        'python3', zap_baseline_script,
+                        '-t', self.url,
+                        '-J', os.path.basename(json_file),
+                        '-r', os.path.basename(output_file),
+                        '-m', '5',  # 5 minutes max
+                        '-I'  # Ignore warnings for speed
+                    ]
+
+                    print(f"[*] Running: python3 zap-baseline.py -t {self.url} -m 5 ...")
+                    returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=600, cwd=self.output_dir)
+
+                    # ZAP baseline returns: 0=no alerts, 1=warnings, 2=high/medium alerts
+                    if returncode in [0, 1, 2]:
+                        print(f"[+] ZAP baseline scan completed (exit code: {returncode})")
+                        if os.path.exists(os.path.join(self.output_dir, json_file)):
+                            self.parse_zap_report(os.path.join(self.output_dir, json_file))
+                        elif os.path.exists(os.path.join(self.output_dir, output_file)):
+                            self.parse_html_report(os.path.join(self.output_dir, output_file))
+                    else:
+                        print(f"[!] ZAP scan returned code {returncode}")
+                        if stderr:
+                            print(f"[!] Error: {stderr[:200]}")
+
+                except subprocess.TimeoutExpired:
+                    print("[!] ZAP scan timed out (>10 minutes)")
+                except Exception as e:
+                    print(f"[!] Error running ZAP baseline: {e}")
+            else:
+                print("[!] zap-baseline.py not found, trying Docker fallback...")
+                self._try_docker_scan(output_file, json_file)
+        else:
+            # Fallback to Docker if CLI not available
+            print("[*] ZAP CLI not found, trying Docker...")
+            self._try_docker_scan(output_file, json_file)
+    
+    def _try_docker_scan(self, output_file, json_file):
+        """Try running ZAP via Docker (fallback method)"""
         try:
-            # Try Docker first (most common deployment)
+            # OPTIMIZED: Added -m (minutes), -j for AJAX crawling, -I to ignore warnings
             cmd = [
                 'docker', 'run', '--rm',
                 '-v', f'{self.output_dir}:/zap/wrk:rw',
@@ -94,10 +161,13 @@ class ZAPScanner:
                 'zap-baseline.py',
                 '-t', self.url,
                 '-J', 'zap_baseline.json',
-                '-r', 'zap_baseline.html'
+                '-r', 'zap_baseline.html',
+                '-m', '5',  # 5 minutes max per scan
+                '-j',  # Use AJAX spider for JS-heavy apps
+                '-I'  # Ignore warnings (speed up)
             ]
 
-            print(f"[*] Running: {' '.join(cmd[:6])}...")
+            print(f"[*] Running: docker run owasp/zap2docker-stable zap-baseline.py...")
             returncode, stdout, stderr = safe_subprocess_run(cmd, timeout=600)
 
             if returncode in [0, 1, 2]:  # ZAP returns 1-2 for vulnerabilities found
@@ -109,10 +179,9 @@ class ZAPScanner:
         except subprocess.TimeoutExpired:
             print("[!] ZAP scan timed out (>10 minutes)")
         except FileNotFoundError:
-            # Try native ZAP
-            self.baseline_scan_native()
+            print("[!] Docker not available - ZAP scan skipped")
         except Exception as e:
-            print(f"[!] Error running ZAP baseline: {e}")
+            print(f"[!] Error running ZAP Docker: {e}")
 
     def baseline_scan_native(self):
         """Run ZAP using native installation"""

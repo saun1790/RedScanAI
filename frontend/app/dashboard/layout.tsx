@@ -20,7 +20,8 @@ import {
   Wrench,
   Activity,
   GitBranch,
-  Sparkles
+  Sparkles,
+  Brain
 } from 'lucide-react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -31,6 +32,7 @@ import AnimatedBackground from '@/components/AnimatedBackground'
 const navItems = [
   { href: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
   { href: '/dashboard/endpoints', icon: Globe, label: 'Endpoints' },
+  { href: '/dashboard/ai-agents', icon: Brain, label: 'AI Agents' },
   { href: '/dashboard/schedule', icon: Calendar, label: 'Schedule' },
   { href: '/dashboard/reports', icon: FileText, label: 'Reports' },
 ]

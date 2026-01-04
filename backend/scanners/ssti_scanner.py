@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """
-SSTI (Server-Side Template Injection) Scanner (v6.0)
+SSTI (Server-Side Template Injection) Scanner (v6.0) - OPTIMIZED
 Tests for template injection in Jinja2, Twig, Smarty, Freemarker, etc.
 """
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 import re
 from urllib.parse import urljoin, urlparse, parse_qs, urlencode, urlunparse
 
@@ -15,11 +17,22 @@ class SSTIScanner:
         self.url = url
         self.output_dir = output_dir
         self.session = requests.Session()
+        
+        # OPTIMIZED: Connection pooling and fast timeouts
+        retry_strategy = Retry(total=1, backoff_factor=0.1)
+        adapter = HTTPAdapter(pool_connections=10, pool_maxsize=20, max_retries=retry_strategy)
+        self.session.mount('http://', adapter)
+        self.session.mount('https://', adapter)
+        
         self.session.headers.update({
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
         })
         self.vulnerabilities = []
         self.detected_engine = None
+        
+        # OPTIMIZED: Reduced timeouts for faster scanning
+        self.timeout_fast = 3  # For detection (was 5-10)
+        self.timeout_test = 5  # For injection tests (was 10)
 
     # Template engine detection and payloads
     TEMPLATE_ENGINES = {
@@ -130,12 +143,33 @@ class SSTIScanner:
         return self.vulnerabilities
 
     def detect_template_engine(self):
-        """Try to detect which template engine is being used"""
+        """Try to detect which template engine is being used with polyglot payloads (tplmap method)"""
         print("[*] Detecting template engine...")
 
         try:
+            # Test polyglot payloads first (faster multi-engine detection)
+            polyglot_tests = [
+                {'payload': '{{7*7}}', 'expected': '49', 'engines': ['jinja2', 'twig']},
+                {'payload': '${7*7}', 'expected': '49', 'engines': ['freemarker', 'velocity']},
+                {'payload': '<%= 7*7 %>', 'expected': '49', 'engines': ['ejs']},
+                {'payload': '{7*7}', 'expected': '49', 'engines': ['smarty']}
+            ]
+            
+            for test in polyglot_tests:
+                try:
+                    test_url = urljoin(self.url, f'/?test={test["payload"]}')
+                    resp = self.session.get(test_url, timeout=self.timeout_fast, verify=False)
+                    if test['expected'] in resp.text:
+                        for engine in test['engines']:
+                            if engine in self.TEMPLATE_ENGINES:
+                                self.detected_engine = engine
+                                print(f"[+] Detected via polyglot: {engine}")
+                                return
+                except:
+                    pass
+            
             # Check headers and response
-            resp = self.session.get(self.url, timeout=10, verify=False)
+            resp = self.session.get(self.url, timeout=self.timeout_fast, verify=False)
             headers = resp.headers
             content = resp.text.lower()
 

@@ -15,10 +15,11 @@ from .smart_crawler import SmartCrawler
 class AdvancedSQLMap:
     """Intelligent SQLMap scanner with smart target discovery"""
 
-    def __init__(self, url, output_dir, database_type=None):
+    def __init__(self, url, output_dir, database_type=None, katana_urls=None):
         self.url = url
         self.output_dir = output_dir
         self.database_type = database_type  # mysql, postgresql, mssql, oracle, etc.
+        self.katana_urls = katana_urls  # Pre-discovered URLs from Katana crawler
         self.vulnerabilities = []
         self.injection_points = []
         self.tested_targets = 0
@@ -39,13 +40,29 @@ class AdvancedSQLMap:
                 print("[!] SQLMap not installed - skipping")
                 return []
 
-            # STEP 1: Smart crawling to find injection points
-            print("[STEP 1/3] Smart crawling to discover injection points...")
-            print(f"           (This finds forms & parameters BEFORE testing)")
-            print()
+            # STEP 1: Get injection points (from Katana or SmartCrawler)
+            if self.katana_urls:
+                print("[STEP 1/3] Using pre-discovered URLs from Katana crawler...")
+                print(f"           (Skipping crawl - using {len(self.katana_urls)} URLs from Phase 1)")
+                print()
+                
+                # Parse Katana URLs into injection points
+                self.injection_points = self._parse_katana_urls(self.katana_urls)
+                
+                if self.injection_points:
+                    print(f"[+] Extracted {len(self.injection_points)} injection points from Katana")
+                else:
+                    print("[!] No parameters found in Katana URLs, falling back to SmartCrawler")
+                    crawler = SmartCrawler(self.url, max_pages=50, timeout=10)
+                    self.injection_points = crawler.crawl()
+            else:
+                # Fallback to SmartCrawler if no Katana URLs provided
+                print("[STEP 1/3] Smart crawling to discover injection points...")
+                print(f"           (This finds forms & parameters BEFORE testing)")
+                print()
 
-            crawler = SmartCrawler(self.url, max_pages=50, timeout=10)
-            self.injection_points = crawler.crawl()
+                crawler = SmartCrawler(self.url, max_pages=50, timeout=10)
+                self.injection_points = crawler.crawl()
 
             if not self.injection_points:
                 print("[!] No injection points found. No forms or parameters discovered.")
@@ -56,12 +73,15 @@ class AdvancedSQLMap:
                 return []
 
             # Show summary
-            summary = crawler.export_to_dict()['summary']
-            print(f"\n[+] Injection points discovered:")
-            print(f"    HIGH priority:   {summary['HIGH']:3} targets")
-            print(f"    MEDIUM priority: {summary['MEDIUM']:3} targets")
-            print(f"    LOW priority:    {summary['LOW']:3} targets")
-            print(f"    TOTAL:           {len(self.injection_points):3} targets\n")
+            if hasattr(self, '_injection_summary'):
+                summary = self._injection_summary
+                print(f"\n[+] Injection points discovered:")
+                print(f"    HIGH priority:   {summary.get('HIGH', 0):3} targets")
+                print(f"    MEDIUM priority: {summary.get('MEDIUM', 0):3} targets")
+                print(f"    LOW priority:    {summary.get('LOW', 0):3} targets")
+                print(f"    TOTAL:           {len(self.injection_points):3} targets\n")
+            else:
+                print(f"\n[+] Total injection points: {len(self.injection_points)}\n")
 
             # STEP 2: Prioritize and select top targets
             print("[STEP 2/3] Selecting top targets for SQLMap testing...")
@@ -349,6 +369,71 @@ class AdvancedSQLMap:
             print(f"[+] Intelligent SQLMap report saved: {report_file}")
         except Exception as e:
             print(f"[!] Error saving report: {e}")
+
+    def _parse_katana_urls(self, katana_urls):
+        """
+        Parse Katana URLs and extract injection points (URLs with parameters)
+        
+        Args:
+            katana_urls: List of URLs discovered by Katana
+            
+        Returns:
+            List of injection point dictionaries with priority scoring
+        """
+        from urllib.parse import urlparse, parse_qs
+        
+        injection_points = []
+        priority_counts = {'HIGH': 0, 'MEDIUM': 0, 'LOW': 0}
+        
+        for url in katana_urls:
+            try:
+                parsed = urlparse(url)
+                params = parse_qs(parsed.query)
+                
+                # Only include URLs with parameters (potential injection points)
+                if params:
+                    for param_name in params.keys():
+                        # Assign priority based on parameter name (common SQLi targets)
+                        sqli_keywords = ['id', 'user', 'page', 'cat', 'item', 'product', 'search', 
+                                        'query', 'article', 'post', 'view', 'file', 'download',
+                                        'artist', 'album', 'author', 'category', 'ref']
+                        
+                        if param_name.lower() in sqli_keywords:
+                            priority = 'HIGH'
+                        elif any(keyword in param_name.lower() for keyword in ['name', 'type', 'sort', 'order']):
+                            priority = 'MEDIUM'
+                        else:
+                            priority = 'LOW'
+                        
+                        priority_counts[priority] += 1
+                        
+                        injection_points.append({
+                            'url': url.split('?')[0],  # Base URL without params
+                            'parameter': param_name,
+                            'method': 'GET',  # Katana primarily finds GET params
+                            'priority': priority,
+                            'source': 'katana'
+                        })
+            except Exception as e:
+                # Skip malformed URLs
+                continue
+        
+        # Sort by priority: HIGH > MEDIUM > LOW
+        priority_order = {'HIGH': 0, 'MEDIUM': 1, 'LOW': 2}
+        injection_points.sort(key=lambda x: priority_order[x['priority']])
+        
+        # Store summary for display
+        self._injection_summary = priority_counts
+        
+        print(f"[+] Parsed Katana URLs:")
+        print(f"    Total URLs processed: {len(katana_urls)}")
+        print(f"    URLs with parameters: {len(injection_points)}")
+        print(f"    HIGH priority params: {priority_counts['HIGH']}")
+        print(f"    MEDIUM priority params: {priority_counts['MEDIUM']}")
+        print(f"    LOW priority params: {priority_counts['LOW']}")
+        print()
+        
+        return injection_points
 
 
 if __name__ == '__main__':

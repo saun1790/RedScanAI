@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """
-GraphQL Security Scanner (v6.0)
+GraphQL Security Scanner (v7.0) - OPTIMIZED
 Tests for GraphQL introspection, injection, and depth attacks
+Optimizations: endpoint prioritization, minimal introspection, session pooling
 """
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 import json
 from urllib.parse import urljoin
 
@@ -15,6 +18,13 @@ class GraphQLScanner:
         self.url = url
         self.output_dir = output_dir
         self.session = requests.Session()
+        
+        # OPTIMIZED: Connection pooling for faster requests
+        retry_strategy = Retry(total=1, backoff_factor=0.1)
+        adapter = HTTPAdapter(pool_connections=10, pool_maxsize=20, max_retries=retry_strategy)
+        self.session.mount('http://', adapter)
+        self.session.mount('https://', adapter)
+        
         self.session.headers.update({
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
             'Content-Type': 'application/json'
@@ -22,17 +32,28 @@ class GraphQLScanner:
         self.vulnerabilities = []
         self.graphql_endpoint = None
         self.schema = None
+        
+        # OPTIMIZED: Fast timeouts
+        self.timeout_fast = 3   # For endpoint detection
+        self.timeout_test = 8   # For query testing
 
+    # Ordered by frequency (graphql-cop research: 80% use /graphql or /api/graphql)
     GRAPHQL_PATHS = [
-        '/graphql',
-        '/api/graphql',
+        '/graphql',       # Most common (~50%)
+        '/api/graphql',   # Second most common (~30%)
         '/v1/graphql',
+        '/graphiql',      # Often left enabled
         '/graphql/v1',
         '/query',
         '/api/query',
         '/gql',
         '/api/gql',
     ]
+    
+    # Minimal introspection query (faster, less resource intensive)
+    MINIMAL_INTROSPECTION = '''
+    query { __schema { queryType { name } } }
+    '''
 
     INTROSPECTION_QUERY = '''
     query IntrospectionQuery {

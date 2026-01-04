@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """
-NoSQL Injection Scanner (v6.0)
+NoSQL Injection Scanner (v6.0) - OPTIMIZED
 Tests for MongoDB, Redis, CouchDB injection vulnerabilities
 """
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 import json
 import re
 from urllib.parse import urljoin, urlparse, parse_qs, urlencode, urlunparse
@@ -16,11 +18,22 @@ class NoSQLScanner:
         self.url = url
         self.output_dir = output_dir
         self.session = requests.Session()
+        
+        # OPTIMIZED: Connection pooling and fast timeouts
+        retry_strategy = Retry(total=1, backoff_factor=0.1)
+        adapter = HTTPAdapter(pool_connections=10, pool_maxsize=20, max_retries=retry_strategy)
+        self.session.mount('http://', adapter)
+        self.session.mount('https://', adapter)
+        
         self.session.headers.update({
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
         })
         self.vulnerabilities = []
         self.detected_db = None
+        
+        # OPTIMIZED: Reduced timeouts for faster scanning
+        self.timeout_fast = 3  # For detection (was 5-10)
+        self.timeout_test = 5  # For injection tests (was 10)
 
     # MongoDB injection payloads
     MONGODB_PAYLOADS = [
@@ -94,7 +107,7 @@ class NoSQLScanner:
         print("[*] Detecting NoSQL database type...")
 
         try:
-            response = self.session.get(self.url, timeout=10, verify=False)
+            response = self.session.get(self.url, timeout=self.timeout_fast, verify=False)
             headers = response.headers
             content = response.text.lower()
 
@@ -115,7 +128,7 @@ class NoSQLScanner:
 
             # Check error messages
             test_url = urljoin(self.url, '/_test_nosql_12345')
-            resp = self.session.get(test_url, timeout=5, verify=False)
+            resp = self.session.get(test_url, timeout=self.timeout_fast, verify=False)
             error_content = resp.text.lower()
 
             if 'mongodb' in error_content or 'bson' in error_content:
@@ -162,7 +175,7 @@ class NoSQLScanner:
             for endpoint in api_endpoints:
                 test_url = urljoin(self.url, endpoint)
                 try:
-                    resp = self.session.get(test_url, timeout=5, verify=False)
+                    resp = self.session.get(test_url, timeout=self.timeout_fast, verify=False)
                     if resp.status_code in [200, 400, 401]:
                         # Endpoint exists, might accept POST data
                         injection_points.append({
@@ -185,12 +198,48 @@ class NoSQLScanner:
 
         return injection_points
 
-    def test_mongodb_injection(self, injection_points):
-        """Test MongoDB injection vulnerabilities"""
-        print("[*] Testing MongoDB injection...")
+    def quick_error_detection(self, injection_points):
+        """Quick error-based detection using special characters (NoSQLMap method)"""
+        test_chars = ["'", '"', "\\", ";", "{", "}"]
+        detected_points = []
+        
+        for point in injection_points[:3]:  # Test top 3 points only
+            for char in test_chars:
+                try:
+                    if point['type'] == 'GET':
+                        parsed = urlparse(point['url'])
+                        params = parse_qs(parsed.query)
+                        params[point['parameter']] = [char]
+                        new_query = urlencode(params, doseq=True)
+                        test_url = urlunparse((parsed.scheme, parsed.netloc, parsed.path, 
+                                             parsed.params, new_query, parsed.fragment))
+                        resp = self.session.get(test_url, timeout=self.timeout_fast, verify=False)
+                        
+                        # Check for MongoDB error signatures
+                        error_signatures = ['ReferenceError', 'SyntaxError', 'MongoError', 'ILLEGAL']
+                        if any(sig in resp.text for sig in error_signatures):
+                            detected_points.append(point)
+                            print(f"[+] Error-based detection on {point['parameter']}")
+                            break
+                except:
+                    pass
+        
+        return detected_points if detected_points else injection_points[:5]
 
-        for point in injection_points[:5]:  # Limit to 5 points
-            for payload_data in self.MONGODB_PAYLOADS:
+    def test_mongodb_injection(self, injection_points):
+        """Test MongoDB injection vulnerabilities with optimized payload ordering"""
+        print("[*] Testing MongoDB injection...")
+        
+        # Quick error detection first
+        priority_points = self.quick_error_detection(injection_points)
+
+        for point in priority_points:
+            # Test simple operators first (faster), then complex $where (slower)
+            ordered_payloads = sorted(self.MONGODB_PAYLOADS, 
+                                     key=lambda x: 0 if '$ne' in x['payload'] or '$gt' in x['payload'] 
+                                     else 1 if '$regex' in x['payload'] else 2)
+            
+            for payload_data in ordered_payloads:
                 try:
                     payload = payload_data['payload']
                     
@@ -204,8 +253,8 @@ class NoSQLScanner:
                         test_url = urlunparse((parsed.scheme, parsed.netloc, parsed.path, 
                                              parsed.params, new_query, parsed.fragment))
                         
-                        resp = self.session.get(test_url, timeout=5, verify=False)
-                        baseline_resp = self.session.get(point['url'], timeout=5, verify=False)
+                        resp = self.session.get(test_url, timeout=self.timeout_test, verify=False)
+                        baseline_resp = self.session.get(point['url'], timeout=self.timeout_test, verify=False)
 
                         # Check for different response
                         if self._is_vulnerable_response(resp, baseline_resp):
@@ -227,9 +276,9 @@ class NoSQLScanner:
                             try:
                                 json_payload = json.loads(payload)
                                 data = {point['parameter']: json_payload}
-                                resp = self.session.post(point['url'], json=data, timeout=5, verify=False)
+                                resp = self.session.post(point['url'], json=data, timeout=self.timeout_test, verify=False)
                                 baseline_resp = self.session.post(point['url'], 
-                                    json={point['parameter']: 'normal_value'}, timeout=5, verify=False)
+                                    json={point['parameter']: 'normal_value'}, timeout=self.timeout_test, verify=False)
 
                                 if self._is_vulnerable_response(resp, baseline_resp):
                                     self.vulnerabilities.append({
@@ -267,7 +316,7 @@ class NoSQLScanner:
                         test_url = urlunparse((parsed.scheme, parsed.netloc, parsed.path,
                                              parsed.params, new_query, parsed.fragment))
                         
-                        resp = self.session.get(test_url, timeout=5, verify=False)
+                        resp = self.session.get(test_url, timeout=self.timeout_test, verify=False)
 
                         # Check for Redis error messages
                         if any(keyword in resp.text.lower() for keyword in ['redis', 'resp protocol', 'flushall']):
@@ -296,7 +345,7 @@ class NoSQLScanner:
         for endpoint in couchdb_endpoints:
             try:
                 test_url = urljoin(self.url, endpoint)
-                resp = self.session.get(test_url, timeout=5, verify=False)
+                resp = self.session.get(test_url, timeout=self.timeout_fast, verify=False)
 
                 if resp.status_code == 200:
                     try:

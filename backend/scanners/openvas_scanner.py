@@ -106,16 +106,21 @@ class OpenVASScanner:
         except Exception as e:
             print(f"[!] Error creating target: {e}")
 
-    def create_task(self):
-        """Create scan task"""
+    def create_task(self, scan_mode='fast'):
+        """Create scan task with optimized config"""
         if not self.target_id:
             print("[!] No target ID available")
             return
 
-        print("[*] Creating scan task...")
+        print(f"[*] Creating {scan_mode} scan task...")
 
-        # Use Full and fast scan config
-        config_id = "daba56c8-73ec-11df-a475-002264764cea"  # Full and fast
+        # OPTIMIZED: Use faster scan configs
+        scan_configs = {
+            'fast': 'daba56c8-73ec-11df-a475-002264764cea',  # Full and fast (DEFAULT)
+            'full': '085569ce-73ed-11df-83c3-002264764cea',   # Full and very deep
+            'discovery': '8715c877-47a0-438d-98a3-27c7a6ab2196'  # Discovery only (fastest)
+        }
+        config_id = scan_configs.get(scan_mode, scan_configs['fast'])
 
         cmd = [
             'gvm-cli',
@@ -161,12 +166,12 @@ class OpenVASScanner:
         except Exception as e:
             print(f"[!] Error starting scan: {e}")
 
-    def wait_for_completion(self, timeout=3600):
+    def wait_for_completion(self, timeout=2700):  # OPTIMIZED: 45 min (was 60)
         """Wait for scan to complete"""
         if not self.task_id:
             return
 
-        print("[*] Waiting for scan to complete (this may take 30-60 minutes)...")
+        print("[*] Waiting for scan to complete (max 45 minutes)...")
 
         start_time = time.time()
 
@@ -187,16 +192,21 @@ class OpenVASScanner:
 
                     if task is not None:
                         status = task.find('status').text
+                        
+                        # OPTIMIZED: Show progress
+                        progress = task.find('progress')
+                        if progress is not None:
+                            print(f"[i] Scan progress: {progress.text}%", end='\r')
 
                         if status == 'Done':
-                            print(f"[+] Scan completed!")
+                            print(f"\n[+] Scan completed!")
                             return
                         elif status in ['Stopped', 'Interrupted']:
-                            print(f"[!] Scan stopped/interrupted")
+                            print(f"\n[!] Scan stopped/interrupted")
                             return
 
-                # Wait before checking again
-                time.sleep(60)  # Check every minute
+                # OPTIMIZED: Check every 30s (was 60s)
+                time.sleep(30)
 
             except Exception as e:
                 print(f"[!] Error checking status: {e}")

@@ -442,11 +442,157 @@ class TechDetector:
         
         return False
 
+    def detect_from_cookies(self, cookies_dict):
+        """Detect language/framework from cookies - HIGHLY RELIABLE"""
+        cookie_signatures = {
+            'JSESSIONID': ('Java', 'high', 'Session cookie indicates Java Servlet/JSP application'),
+            'PHPSESSID': ('PHP', 'high', 'Session cookie indicates PHP application'),
+            'ASP.NET_SessionId': ('.NET', 'high', 'Session cookie indicates ASP.NET application'),
+            'ASPSESSIONID': ('.NET Classic ASP', 'high', 'Classic ASP session'),
+            '__RequestVerificationToken': ('.NET MVC', 'high', 'ASP.NET MVC anti-forgery token'),
+            'laravel_session': ('Laravel', 'high', 'Laravel framework session'),
+            'XSRF-TOKEN': ('Laravel/Angular', 'medium', 'CSRF protection (Laravel or Angular)'),
+            'connect.sid': ('Node.js/Express', 'high', 'Express.js session cookie'),
+            'rack.session': ('Ruby/Rails', 'high', 'Ruby on Rails session'),
+            '_session_id': ('Rails/Sinatra', 'high', 'Ruby framework session'),
+            'sessionid': ('Django/Python', 'medium', 'Django or Python framework'),
+            'csrftoken': ('Django', 'high', 'Django CSRF token'),
+            '__cfduid': ('Cloudflare', 'high', 'Cloudflare CDN'),
+            '_ga': ('Google Analytics', 'medium', 'Google Analytics tracking'),
+            'AWSALB': ('AWS ALB', 'high', 'AWS Application Load Balancer'),
+        }
+        
+        for cookie_name, (tech, confidence, description) in cookie_signatures.items():
+            if cookie_name in cookies_dict:
+                # Determine if it's language, framework, or server
+                if tech in ['Java', 'PHP', '.NET', '.NET Classic ASP', 'Ruby', 'Python']:
+                    if not any(t['name'] == tech for t in self.technologies['languages']):
+                        self.technologies['languages'].append({
+                            'name': tech,
+                            'confidence': confidence,
+                            'source': f'Cookie: {cookie_name}',
+                            'evidence': description
+                        })
+                elif tech in ['Laravel', 'Rails', 'Django', 'Node.js/Express']:
+                    if not any(t['name'] == tech for t in self.technologies['frameworks']):
+                        self.technologies['frameworks'].append({
+                            'name': tech,
+                            'confidence': confidence,
+                            'source': f'Cookie: {cookie_name}',
+                            'evidence': description
+                        })
+                else:
+                    if not any(t['name'] == tech for t in self.technologies['servers']):
+                        self.technologies['servers'].append({
+                            'name': tech,
+                            'confidence': confidence,
+                            'source': f'Cookie: {cookie_name}'
+                        })
+    
     def detect_from_headers(self, headers):
         """Detect from HTTP headers"""
+        # Check cookies first - most reliable
+        cookies_str = headers.get('Set-Cookie', '')
+        cookies_dict = {}
+        if cookies_str:
+            for cookie_part in cookies_str.split(';'):
+                if '=' in cookie_part:
+                    key = cookie_part.split('=')[0].strip()
+                    cookies_dict[key] = True
+        self.detect_from_cookies(cookies_dict)
+        
+        # X-Powered-By header - direct language/framework detection
+        if 'X-Powered-By' in headers:
+            powered_by = headers['X-Powered-By']
+            
+            # PHP detection with version
+            php_match = re.search(r'PHP[/\s]*([\d.]+)', powered_by, re.IGNORECASE)
+            if php_match:
+                version = php_match.group(1)
+                self.technologies['languages'].append({
+                    'name': 'PHP',
+                    'version': version,
+                    'confidence': 'high',
+                    'source': 'X-Powered-By header'
+                })
+                # Check if PHP is outdated
+                if version.startswith('5.') or version.startswith('7.0') or version.startswith('7.1'):
+                    self._add_vuln(
+                        'Outdated Software',
+                        'HIGH',
+                        f'PHP {version} is End-of-Life and unsupported',
+                        f'X-Powered-By header or meta tag shows PHP/{version}',
+                        'high',
+                        'php version detection',
+                        recommendation='Upgrade to PHP 8.1 or higher',
+                        cve='Multiple CVEs exist for old PHP versions'
+                    )
+            
+            # ASP.NET detection
+            if 'ASP.NET' in powered_by:
+                self.technologies['languages'].append({
+                    'name': '.NET',
+                    'confidence': 'high',
+                    'source': 'X-Powered-By header'
+                })
+                if 'ASP.NET MVC' in powered_by:
+                    self.technologies['frameworks'].append({
+                        'name': 'ASP.NET MVC',
+                        'confidence': 'high',
+                        'source': 'X-Powered-By header'
+                    })
+        
+        # X-AspNet-Version - .NET version
+        if 'X-AspNet-Version' in headers:
+            version = headers['X-AspNet-Version']
+            self.technologies['languages'].append({
+                'name': '.NET',
+                'version': version,
+                'confidence': 'high',
+                'source': 'X-AspNet-Version header'
+            })
+        
+        # X-AspNetMvc-Version - MVC version
+        if 'X-AspNetMvc-Version' in headers:
+            version = headers['X-AspNetMvc-Version']
+            self.technologies['frameworks'].append({
+                'name': 'ASP.NET MVC',
+                'version': version,
+                'confidence': 'high',
+                'source': 'X-AspNetMvc-Version header'
+            })
+        
         # Server detection
         if 'Server' in headers:
             server = headers['Server']
+            
+            # Apache Tomcat (commonly used with Java)
+            if 'Coyote' in server or 'Tomcat' in server:
+                # Extract version if present
+                tomcat_match = re.search(r'Tomcat[/\s]*([\d.]+)', server, re.IGNORECASE)
+                if tomcat_match:
+                    version = tomcat_match.group(1)
+                    self.technologies['servers'].append({
+                        'name': 'Apache Tomcat',
+                        'version': version,
+                        'confidence': 'high',
+                        'source': 'Server header'
+                    })
+                else:
+                    self.technologies['servers'].append({
+                        'name': 'Apache Tomcat',
+                        'confidence': 'high',
+                        'source': 'Server header (Coyote connector)'
+                    })
+                
+                # If Tomcat detected and no Java yet, add Java
+                if not any(t['name'] == 'Java' for t in self.technologies['languages']):
+                    self.technologies['languages'].append({
+                        'name': 'Java',
+                        'confidence': 'high',
+                        'source': 'Apache Tomcat detected'
+                    })
+            
             self.technologies['servers'].append({
                 'name': server,
                 'confidence': 'high',
@@ -552,6 +698,66 @@ class TechDetector:
                 })
         
         # Detect PHP from .php file references in HTML
+        if '.php' in html and not any(t['name'] == 'PHP' for t in self.technologies['languages']):
+            self.technologies['languages'].append({
+                'name': 'PHP',
+                'confidence': 'medium',
+                'source': '.php file references in HTML'
+            })
+        
+        # Detect Java/JSP from .jsp file references
+        if '.jsp' in html and not any(t['name'] == 'Java' for t in self.technologies['languages']):
+            self.technologies['languages'].append({
+                'name': 'Java',
+                'confidence': 'high',
+                'source': '.jsp file references in HTML'
+            })
+        
+        # Detect ASP.NET from .aspx file references
+        if '.aspx' in html and not any(t['name'] == '.NET' for t in self.technologies['languages']):
+            self.technologies['languages'].append({
+                'name': '.NET',
+                'confidence': 'high',
+                'source': '.aspx file references in HTML'
+            })
+        
+        # Detect Ruby from .rb file references
+        if '.rb' in html and not any(t['name'] == 'Ruby' for t in self.technologies['languages']):
+            self.technologies['languages'].append({
+                'name': 'Ruby',
+                'confidence': 'medium',
+                'source': '.rb file references in HTML'
+            })
+        
+        # Detect Python from .py file references
+        if '.py' in html and not any(t['name'] == 'Python' for t in self.technologies['languages']):
+            self.technologies['languages'].append({
+                'name': 'Python',
+                'confidence': 'medium',
+                'source': '.py file references in HTML'
+            })
+        
+        # Detect databases from error messages or comments
+        database_patterns = {
+            'MySQL': [r'mysql', r'mysqli_', r'PDOException.*mysql'],
+            'PostgreSQL': [r'postgresql', r'pg_query', r'PDOException.*pgsql'],
+            'MongoDB': [r'mongodb', r'MongoClient', r'db\.collection'],
+            'MSSQL': [r'microsoft sql server', r'mssql', r'sqlsrv_'],
+            'Oracle': [r'oracle', r'oci_connect', r'ORA-\d+'],
+            'Redis': [r'redis', r'REDIS', r'redis-server'],
+            'SQLite': [r'sqlite', r'PDOException.*sqlite'],
+        }
+        
+        html_lower = html.lower()
+        for db_name, patterns in database_patterns.items():
+            for pattern in patterns:
+                if re.search(pattern, html_lower) and not any(t['name'] == db_name for t in self.technologies['databases']):
+                    self.technologies['databases'].append({
+                        'name': db_name,
+                        'confidence': 'medium',
+                        'source': 'Pattern match in HTML/errors'
+                    })
+                    break
         if re.search(r'\.php[\"\'\?\s>]', html):
             if not any(tech.get('name') == 'PHP' for tech in self.technologies['languages']):
                 self.technologies['languages'].append({
