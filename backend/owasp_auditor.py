@@ -2022,7 +2022,6 @@ class OWASPAuditor:
                             'description': line.strip(),
                             'source': 'Nikto',
                             'verification': f"nikto -h {self.target} -Tuning 6",
-                            'file': nikto_file,
                             'emoji': '🔍'
                         })
 
@@ -2068,7 +2067,6 @@ class OWASPAuditor:
                                     f"2. Check for SQL errors in response",
                                     f"3. Run: sqlmap -u '{self.target}?id=1' --batch --dbs"
                                 ],
-                                'file': sqlmap_file,
                                 'emoji': '💉'
                             })
 
@@ -2094,7 +2092,6 @@ class OWASPAuditor:
                                 'verification': vuln.get('verification', f"sqlmap -u '{vuln.get('url', self.target)}' -p {vuln.get('parameter', 'id')} --batch"),
                                 'recommendation': vuln.get('recommendation', 'Use prepared statements'),
                                 'cwe_id': vuln.get('cwe_id', 'CWE-89'),
-                                'file': sqlmap_intelligent,
                                 'emoji': '💉'
                             })
             except Exception as e:
@@ -2119,7 +2116,6 @@ class OWASPAuditor:
                                     "2. Inject: ' OR '1'='1",
                                     "3. Check for database errors"
                                 ],
-                                'file': custom_sqli,
                                 'emoji': '💉'
                             })
             except:
@@ -2144,7 +2140,6 @@ class OWASPAuditor:
                                     f"2. Inject in {vuln.get('parameter', 'parameter')}: <script>alert(document.domain)</script>",
                                     "3. Check if alert appears (XSS confirmed)"
                                 ],
-                                'file': custom_xss,
                                 'emoji': '🔓'
                             })
             except:
@@ -2187,7 +2182,6 @@ class OWASPAuditor:
                                         'verification': f"curl '{url}'",
                                         'recommendation': '1. Sanitize user input\n2. Use Content-Security-Policy headers\n3. Encode output data\n4. Validate input on server-side',
                                         'cwe_id': 'CWE-79',
-                                        'file': dalfox_file,
                                         'emoji': '⚡'
                                     })
                             except Exception as e:
@@ -2221,7 +2215,6 @@ class OWASPAuditor:
                                     f"3. Payload: {vuln.get('payload', '../../../etc/passwd')}",
                                     "4. Check if sensitive files are accessible"
                                 ],
-                                'file': lfi_scan,
                                 'emoji': '📁'
                             })
             except Exception as e:
@@ -2241,7 +2234,6 @@ class OWASPAuditor:
                             'description': line.strip(),
                             'source': 'Nuclei',
                             'verification': f"nuclei -u {self.target} -t ~/nuclei-templates/",
-                            'file': nuclei_file,
                             'emoji': '⚠️'
                         })
 
@@ -2271,7 +2263,6 @@ class OWASPAuditor:
                                             "2. Check if page is accessible",
                                             "3. Review exposed information"
                                         ],
-                                        'file': file,
                                         'emoji': '🚪'
                                     })
 
@@ -2301,7 +2292,6 @@ class OWASPAuditor:
                                 'severity': vuln.get('severity', 'MEDIUM'),
                                 'description': vuln.get('description', ''),
                                 'source': 'WordPress Scanner',
-                                'file': wordpress_scan,
                                 'emoji': emoji
                             }
 
@@ -2339,7 +2329,6 @@ class OWASPAuditor:
                                 'severity': vuln.get('severity', 'MEDIUM'),
                                 'description': vuln.get('description', ''),
                                 'source': 'Laravel/PHP Scanner',
-                                'file': laravel_scan,
                                 'emoji': emoji
                             }
 
@@ -2377,7 +2366,6 @@ class OWASPAuditor:
                                 'severity': vuln.get('severity', 'MEDIUM'),
                                 'description': vuln.get('description', ''),
                                 'source': 'Node.js/JavaScript Scanner',
-                                'file': nodejs_scan,
                                 'emoji': emoji
                             }
 
@@ -2415,7 +2403,6 @@ class OWASPAuditor:
                                 'severity': vuln.get('severity', 'MEDIUM'),
                                 'description': vuln.get('description', ''),
                                 'source': 'SSL Certificate Scanner',
-                                'file': ssl_cert_scan,
                                 'emoji': emoji
                             }
 
@@ -2452,7 +2439,6 @@ class OWASPAuditor:
                                 'severity': vuln.get('severity', 'MEDIUM'),
                                 'description': vuln.get('description', ''),
                                 'source': 'Technology Detector',
-                                'file': tech_detection,
                                 'emoji': '🔍'
                             })
             except Exception as e:
@@ -2486,7 +2472,6 @@ class OWASPAuditor:
                                 'severity': vuln.get('severity', 'MEDIUM'),
                                 'description': vuln.get('description', ''),
                                 'source': 'Generic Web Scanner',
-                                'file': generic_scan,
                                 'emoji': emoji
                             }
 
@@ -2515,7 +2500,6 @@ class OWASPAuditor:
                                 'severity': vuln.get('severity', 'MEDIUM'),
                                 'description': vuln.get('description', ''),
                                 'source': 'WAF Evasion Testing',
-                                'file': waf_scan,
                                 'emoji': '🛡️'
                             })
             except Exception as e:
@@ -2534,7 +2518,6 @@ class OWASPAuditor:
                                 'severity': vuln.get('severity', 'MEDIUM'),
                                 'description': vuln.get('description', '')[:200],
                                 'source': 'OWASP ZAP',
-                                'file': zap_scan,
                                 'emoji': '🔍'
                             })
             except Exception as e:
@@ -2553,7 +2536,6 @@ class OWASPAuditor:
                                 'severity': vuln.get('severity', 'CRITICAL'),
                                 'description': vuln.get('description', ''),
                                 'source': 'SQLMap with Evasion',
-                                'file': sqlmap_advanced,
                                 'emoji': '💉'
                             })
             except Exception as e:
@@ -2572,7 +2554,6 @@ class OWASPAuditor:
                                 'severity': vuln.get('severity', 'MEDIUM'),
                                 'description': vuln.get('description', '')[:200],
                                 'source': 'OpenVAS',
-                                'file': openvas_scan,
                                 'emoji': '🔬'
                             })
             except Exception as e:
@@ -2596,7 +2577,6 @@ class OWASPAuditor:
                                 'severity': vuln.get('severity', 'MEDIUM'),
                                 'description': vuln.get('description', '')[:200],
                                 'source': 'Nuclei',
-                                'file': nuclei_scan,
                                 'template_id': vuln.get('template_id', ''),
                                 'emoji': '🚀'
                             })
@@ -2635,7 +2615,6 @@ class OWASPAuditor:
                                         'port': port,
                                         'service': service_info,
                                         'verification': f"nmap -p {port} -sV {self.target.replace('https://', '').replace('http://', '').split('/')[0]}",
-                                        'file': nmap_file,
                                         'emoji': '🔓'
                                     })
             except Exception as e:
