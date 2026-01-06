@@ -41,6 +41,7 @@ import {
 import { toast } from 'sonner'
 import { getAIProvidersAsync, getProviderModels } from '@/lib/ai-models'
 import { AIProvider } from '@/types'
+import AgentSelector from '@/components/ai/AgentSelector'
 
 interface Endpoint {
   id: string
@@ -94,6 +95,9 @@ export default function SchedulePage() {
     useAI: false,
     aiProvider: '',
     aiModel: '',
+    aiAgentId: 'passive-recon-v1', // Default agent
+    useExploitAgent: false,
+    agentMaxIterations: 5,
   })
 
   // Get models for selected provider from aiProviders state
@@ -188,6 +192,9 @@ export default function SchedulePage() {
           useAI: formData.useAI,
           aiProvider: formData.aiProvider || null,
           aiModel: formData.aiModel || null,
+          aiAgentId: formData.aiAgentId || 'passive-recon-v1',
+          useExploitAgent: formData.useExploitAgent || false,
+          agentMaxIterations: formData.agentMaxIterations || 5,
         }),
       })
       
@@ -281,6 +288,9 @@ export default function SchedulePage() {
       useAI: false,
       aiProvider: '',
       aiModel: '',
+      aiAgentId: 'passive-recon-v1',
+      useExploitAgent: false,
+      agentMaxIterations: 5,
     })
   }
 
@@ -490,59 +500,118 @@ export default function SchedulePage() {
                   <Switch
                     id="ai"
                     checked={formData.useAI}
-                    onCheckedChange={(checked) => setFormData({ 
-                      ...formData, 
+                    onCheckedChange={(checked) => setFormData({
+                      ...formData,
                       useAI: checked,
                       aiProvider: checked ? formData.aiProvider : '',
-                      aiModel: checked ? formData.aiModel : ''
+                      aiModel: checked ? formData.aiModel : '',
+                      aiAgentId: checked ? formData.aiAgentId : 'passive-recon-v1',
+                      useExploitAgent: checked ? formData.useExploitAgent : false
                     })}
                     disabled={!canEnableAI}
                   />
                 </div>
                 
                 {formData.useAI && (
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label className="dark:text-slate-300">AI Provider</Label>
-                      <Select
-                        value={formData.aiProvider}
-                        onValueChange={(value) => setFormData({ 
-                          ...formData, 
-                          aiProvider: value,
-                          aiModel: ''
-                        })}
-                      >
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select provider" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {aiProviders.map((p) => (
-                            <SelectItem key={p.id} value={p.id}>
-                              {p.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <Label className="dark:text-slate-300">AI Provider</Label>
+                        <Select
+                          value={formData.aiProvider}
+                          onValueChange={(value) => setFormData({
+                            ...formData,
+                            aiProvider: value,
+                            aiModel: ''
+                          })}
+                        >
+                          <SelectTrigger>
+                            <SelectValue placeholder="Select provider" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {aiProviders.map((p) => (
+                              <SelectItem key={p.id} value={p.id}>
+                                {p.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-2">
+                        <Label className="dark:text-slate-300">Model</Label>
+                        <Select
+                          value={formData.aiModel}
+                          onValueChange={(value) => setFormData({ ...formData, aiModel: value })}
+                          disabled={!formData.aiProvider}
+                        >
+                          <SelectTrigger>
+                            <SelectValue placeholder="Select model" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {selectedProviderModels.map((m) => (
+                              <SelectItem key={m.id} value={m.id}>
+                                {m.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
                     </div>
-                    <div className="space-y-2">
-                      <Label className="dark:text-slate-300">Model</Label>
-                      <Select
-                        value={formData.aiModel}
-                        onValueChange={(value) => setFormData({ ...formData, aiModel: value })}
-                        disabled={!formData.aiProvider}
-                      >
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select model" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {selectedProviderModels.map((m) => (
-                            <SelectItem key={m.id} value={m.id}>
-                              {m.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
+
+                    {/* AI Agent Selector */}
+                    {formData.aiProvider && formData.aiModel && (
+                      <div className="space-y-4 pt-4 border-t dark:border-slate-700">
+                        <div className="space-y-2">
+                          <Label className="dark:text-slate-300">AI Agent</Label>
+                          <AgentSelector
+                            value={formData.aiAgentId}
+                            onChange={(agentId) => setFormData({ ...formData, aiAgentId: agentId })}
+                          />
+                        </div>
+
+                        {/* Exploit Agent Mode */}
+                        <div className="space-y-4 p-4 bg-red-50 dark:bg-red-900/20 border-2 border-red-200 dark:border-red-700 rounded-lg">
+                          <div className="flex items-start gap-3">
+                            <Checkbox
+                              id="useExploitAgent"
+                              checked={formData.useExploitAgent}
+                              onCheckedChange={(checked) =>
+                                setFormData({ ...formData, useExploitAgent: checked === true })
+                              }
+                              className="mt-1"
+                            />
+                            <div className="flex-1">
+                              <Label htmlFor="useExploitAgent" className="text-base font-semibold text-red-700 dark:text-red-300 flex items-center gap-2">
+                                🤖 Enable Exploit Agent Mode
+                              </Label>
+                              <p className="text-sm text-red-600 dark:text-red-400 mt-1">
+                                <strong>Advanced:</strong> The AI will EXECUTE real commands to validate vulnerabilities.
+                                More accurate but takes longer.
+                              </p>
+                            </div>
+                          </div>
+
+                          {formData.useExploitAgent && (
+                            <div className="mt-4 space-y-2">
+                              <Label className="text-sm font-medium">Max iterations per vulnerability</Label>
+                              <select
+                                value={formData.agentMaxIterations}
+                                onChange={(e) => setFormData({ ...formData, agentMaxIterations: parseInt(e.target.value) })}
+                                className="w-full p-2 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
+                              >
+                                <option value={3}>3 iterations (Fast)</option>
+                                <option value={5}>5 iterations (Balanced)</option>
+                                <option value={8}>8 iterations (Thorough)</option>
+                                <option value={10}>10 iterations (Deep)</option>
+                              </select>
+                              <p className="text-xs text-slate-500">
+                                More iterations = deeper exploitation, longer scan time, higher API costs.
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

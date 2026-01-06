@@ -35,6 +35,7 @@ import {
   Sparkles,
   Database,
   Zap,
+  ExternalLink,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { AIProvider } from '@/types'
@@ -408,9 +409,21 @@ export default function EndpointsPage() {
                     </div>
                     <div>
                       <CardTitle className="text-lg">{endpoint.name}</CardTitle>
-                      <CardDescription className="text-xs truncate max-w-[180px]">
-                        {endpoint.url}
-                      </CardDescription>
+                      <div className="flex items-center gap-1.5">
+                        <CardDescription className="text-xs truncate max-w-[160px]">
+                          {endpoint.url}
+                        </CardDescription>
+                        <a
+                          href={endpoint.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-slate-400 hover:text-purple-600 dark:hover:text-green-400 transition-colors flex-shrink-0"
+                          title="Open in new tab"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
                     </div>
                   </div>
                   <span className={`text-xs px-2 py-1 rounded-full ${

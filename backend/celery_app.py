@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 
 from ai.prompt_manager import ensure_prompts_dir
 from ai.self_refine_analyzer import SelfRefineAnalyzer
+from score_calculator import calculate_risk_scores
 
 # Load environment variables from parent directory
 BASE_DIR = Path(__file__).parent
@@ -687,7 +688,8 @@ class ScanTask(Task):
         print(f"[CELERY] Task {task_id} completed successfully")
 
 
-@celery_app.task(bind=True, base=ScanTask, name='celery_app.run_scan')
+@celery_app.task(bind=True, base=ScanTask, name='celery_app.run_scan', 
+                 autoretry_for=(), max_retries=0)  # No autoretry - evitar reintentos costosos
 def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai_api_key: str, options: dict):
     """
     Main task to execute a security scan
@@ -1398,6 +1400,22 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
             except Exception as exc:  # noqa: BLE001
                 print(f"[SCAN {scan_id}] Failed to write final_vulnerabilities.json: {exc}")
 
+            # Get scan to check if AI was used
+            scan = get_scan_by_id(db, scan_id)
+            duration = None
+            if scan and scan.startedAt:
+                duration = int((datetime.utcnow() - scan.startedAt).total_seconds())
+
+            # Calculate both risk scores using the new dual-scoring system
+            print(f"[SCAN {scan_id}] Calculating risk scores (useAI={scan.useAI})...")
+            scoring_result = calculate_risk_scores(vulnerabilities, use_ai=scan.useAI if scan else False)
+
+            # Raw counts (ungrouped, from all scanner findings)
+            raw_counts = scoring_result['raw_counts']
+            scanner_raw_score = scoring_result['scanner_raw_score']
+
+            # Grouped counts (for display, using deduplication)
+            # Note: We still need grouped counts for backward compatibility
             severity_counts = {
                 'critical': len([v for v in vulnerabilities if v.get('severity', '').upper() == 'CRITICAL']),
                 'high': len([v for v in vulnerabilities if v.get('severity', '').upper() == 'HIGH']),
@@ -1405,11 +1423,6 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
                 'low': len([v for v in vulnerabilities if v.get('severity', '').upper() == 'LOW']),
                 'info': len([v for v in vulnerabilities if v.get('severity', '').upper() == 'INFO'])
             }
-
-            scan = get_scan_by_id(db, scan_id)
-            duration = None
-            if scan and scan.startedAt:
-                duration = int((datetime.utcnow() - scan.startedAt).total_seconds())
 
             # Extract AI tokens and cost from ai_analysis
             ai_tokens_used = None
@@ -1421,21 +1434,56 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
                 budget_info = ai_analysis.get('budget', {})
                 ai_cost_usd = budget_info.get('cost_estimate_usd')
 
-            update_scan(db, scan_id, {
+            # Prepare update data
+            update_data = {
                 'status': 'COMPLETED',
                 'progress': 100,
                 'completedAt': datetime.utcnow(),
                 'totalVulnerabilities': len(vulnerabilities),
+
+                # Raw counts (ungrouped)
+                'rawCriticalCount': raw_counts['critical'],
+                'rawHighCount': raw_counts['high'],
+                'rawMediumCount': raw_counts['medium'],
+                'rawLowCount': raw_counts['low'],
+                'rawInfoCount': raw_counts['info'],
+
+                # Grouped counts (for display)
                 'criticalCount': severity_counts['critical'],
                 'highCount': severity_counts['high'],
                 'mediumCount': severity_counts['medium'],
                 'lowCount': severity_counts['low'],
                 'infoCount': severity_counts['info'],
+
+                # Risk scores
+                'scannerRawScore': scanner_raw_score,
+
+                # Other metadata
                 'duration': duration,
                 'aiTokensUsed': ai_tokens_used,
                 'aiCostUsd': ai_cost_usd,
                 'aiModel': ai_model_used
-            })
+            }
+
+            # Add AI validation data only if AI was used
+            if scan and scan.useAI and scoring_result.get('ai_stats'):
+                ai_stats = scoring_result['ai_stats']
+                update_data.update({
+                    'aiValidatedScore': scoring_result['ai_validated_score'],
+                    'aiValidatedCount': ai_stats['validated_count'],
+                    'aiUnvalidatedCount': ai_stats['unvalidated_count'],
+                    'aiConfirmedCritical': ai_stats['confirmed_critical'],
+                    'aiConfirmedHigh': ai_stats['confirmed_high'],
+                    'aiConfirmedMedium': ai_stats['confirmed_medium'],
+                    'aiConfirmedLow': ai_stats['confirmed_low']
+                })
+                print(f"[SCAN {scan_id}] AI-Validated Score: {scoring_result['ai_validated_score']}/100")
+                print(f"[SCAN {scan_id}] AI Stats: {ai_stats['validated_count']} validated, {ai_stats['unvalidated_count']} unvalidated")
+
+            print(f"[SCAN {scan_id}] Scanner Raw Score: {scanner_raw_score}/100")
+            print(f"[SCAN {scan_id}] Raw counts: {raw_counts}")
+
+            update_scan(db, scan_id, update_data)
 
             if scheduled_scan_id:
                 update_scheduled_scan(db, scheduled_scan_id, {

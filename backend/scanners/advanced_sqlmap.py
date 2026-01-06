@@ -148,10 +148,21 @@ class AdvancedSQLMap:
         )
 
         try:
-            print(f"[*] Executing: sqlmap -u {target['url']} -p {target['parameter']}...")
+            # Use the actual URL that will be tested (from GET command builder)
+            if target['method'] == 'GET':
+                from urllib.parse import urlparse, parse_qs
+                parsed = urlparse(target['url'])
+                params = parse_qs(parsed.query)
+                if target['parameter'] not in params:
+                    test_url = f"{target['url']}?{target['parameter']}=1" if not params else f"{target['url']}&{target['parameter']}=1"
+                else:
+                    test_url = target['url']
+                print(f"[*] Executing: sqlmap -u '{test_url}' -p {target['parameter']}...")
+            else:
+                print(f"[*] Executing: sqlmap -u {target['url']} -p {target['parameter']}...")
 
-            # OPTIMIZED: Reduced timeout significantly
-            timeout_seconds = self.time_per_target  # 60 seconds (was 120-180)
+            # FIXED: Increased timeout to prevent false negatives
+            timeout_seconds = self.time_per_target * 2  # 120 seconds (was 60)
 
             # FIX: Use Popen with explicit pipes to avoid "Bad file descriptor" error in Celery
             # The issue occurs because Celery workers don't have proper stdin/stdout
@@ -194,9 +205,27 @@ class AdvancedSQLMap:
     def _build_get_command(self, target, aggressive):
         """Build SQLMap command for GET request (OPTIMIZED)"""
 
+        # FIX: Ensure URL includes the parameter if not already present
+        from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
+
+        parsed = urlparse(target['url'])
+        params = parse_qs(parsed.query)
+
+        # If parameter not in URL, add it with value=1
+        if target['parameter'] not in params:
+            if params:
+                # Already has parameters, add another
+                test_url = f"{target['url']}&{target['parameter']}=1"
+            else:
+                # No parameters, add first one
+                test_url = f"{target['url']}?{target['parameter']}=1"
+        else:
+            # Parameter already in URL
+            test_url = target['url']
+
         cmd = [
             'sqlmap',
-            '-u', target['url'],
+            '-u', test_url,  # FIX: Use URL with parameter
             '-p', target['parameter'],  # Test ONLY this parameter
             '--batch',
             '--random-agent',
@@ -210,6 +239,12 @@ class AdvancedSQLMap:
             '--smart',        # OPTIMIZED: Smart heuristics
             '--output-dir', self.output_dir
         ]
+
+        # DEBUG: Verify the URL has parameters
+        print(f"[DEBUG] _build_get_command: Original URL: {target['url']}")
+        print(f"[DEBUG] _build_get_command: Test URL: {test_url}")
+        print(f"[DEBUG] _build_get_command: Parameter: {target['parameter']}")
+        print(f"[DEBUG] _build_get_command: Has param in URL: {target['parameter'] in params}")
 
         # Add database type if known (speeds up testing)
         if self.database_type:
@@ -406,9 +441,9 @@ class AdvancedSQLMap:
                             priority = 'LOW'
                         
                         priority_counts[priority] += 1
-                        
+
                         injection_points.append({
-                            'url': url.split('?')[0],  # Base URL without params
+                            'url': url,  # FIX: Keep full URL with parameters (SQLMap needs them)
                             'parameter': param_name,
                             'method': 'GET',  # Katana primarily finds GET params
                             'priority': priority,

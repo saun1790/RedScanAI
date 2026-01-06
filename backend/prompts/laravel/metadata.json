@@ -50,8 +50,11 @@
       "Security Misconfiguration: Missing X-Content-Type-Options",
       "Security Misconfiguration: Missing X-Frame-Options",
       "Information Disclosure: X-Powered-By Header",
-      "WAF/Firewall: HTTP Parameter Pollution"
+      "WAF/Firewall: HTTP Parameter Pollution",
+      "Information: Open Port",
+      "Local File Inclusion (LFI)",
+      "Cross-Site Scripting (XSS)"
     ]
   },
-  "total": 263
+  "total": 394
 }

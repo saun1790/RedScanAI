@@ -146,6 +146,17 @@ class ScanStatusResponse(BaseModel):
     severity_counts: Optional[dict] = None  # {critical, high, medium, low, info}
     error: Optional[str]
     is_archived: bool = False
+
+    # Risk Scores (Dual Scoring System)
+    scanner_raw_score: Optional[int] = None  # Score based on all raw scanner findings (ungrouped)
+    ai_validated_score: Optional[int] = None  # Score based on AI-validated findings (only if use_ai=true)
+
+    # Raw counts (ungrouped, from scanners)
+    raw_severity_counts: Optional[dict] = None  # {critical, high, medium, low, info} - ungrouped
+
+    # AI Validation Stats (only if use_ai=true)
+    ai_validation_stats: Optional[dict] = None  # {validated_count, unvalidated_count, confirmed_counts}
+
     # AI fields
     use_ai: Optional[bool] = None
     ai_provider: Optional[str] = None
@@ -1189,6 +1200,33 @@ async def get_scan_status(
             print(f"Warning: Failed to recalculate severity counts: {e}")
             pass
 
+    # Prepare raw severity counts (ungrouped)
+    # Backward compatibility: use getattr to safely access new fields
+    raw_severity_counts = None
+    if hasattr(scan, 'rawCriticalCount') and (scan.rawCriticalCount is not None or getattr(scan, 'rawHighCount', None) is not None):
+        raw_severity_counts = {
+            "critical": getattr(scan, 'rawCriticalCount', 0) or 0,
+            "high": getattr(scan, 'rawHighCount', 0) or 0,
+            "medium": getattr(scan, 'rawMediumCount', 0) or 0,
+            "low": getattr(scan, 'rawLowCount', 0) or 0,
+            "info": getattr(scan, 'rawInfoCount', 0) or 0
+        }
+
+    # Prepare AI validation stats (only if AI was used)
+    # Backward compatibility: use getattr to safely access new fields
+    ai_validation_stats = None
+    if scan.useAI and hasattr(scan, 'aiValidatedCount') and scan.aiValidatedCount is not None:
+        ai_validation_stats = {
+            "validated_count": getattr(scan, 'aiValidatedCount', 0) or 0,
+            "unvalidated_count": getattr(scan, 'aiUnvalidatedCount', 0) or 0,
+            "confirmed_counts": {
+                "critical": getattr(scan, 'aiConfirmedCritical', 0) or 0,
+                "high": getattr(scan, 'aiConfirmedHigh', 0) or 0,
+                "medium": getattr(scan, 'aiConfirmedMedium', 0) or 0,
+                "low": getattr(scan, 'aiConfirmedLow', 0) or 0
+            }
+        }
+
     return ScanStatusResponse(
         scan_id=scan.backendScanId or scan.id,
         status=scan.status.lower() if hasattr(scan.status, 'lower') else scan.status,
@@ -1202,6 +1240,14 @@ async def get_scan_status(
         severity_counts=severity_counts,
         error=scan.error,
         is_archived=bool(scan.isArchived),
+
+        # Risk Scores (backward compatible)
+        scanner_raw_score=getattr(scan, 'scannerRawScore', None),
+        ai_validated_score=getattr(scan, 'aiValidatedScore', None) if scan.useAI else None,
+        raw_severity_counts=raw_severity_counts,
+        ai_validation_stats=ai_validation_stats,
+
+        # AI fields
         use_ai=scan.useAI,
         ai_provider=scan.aiProvider,
         ai_model=scan.aiModel,
@@ -3576,6 +3622,103 @@ class AgentUpdateRequest(BaseModel):
     playbooks: Optional[Dict[str, Any]] = None
     capabilities: Optional[List[str]] = None
     limitations: Optional[List[str]] = None
+
+
+class AgentCreateRequest(BaseModel):
+    """Request model for creating a new AI agent"""
+    id: str
+    name: str
+    description: str
+    type: str
+    safety_level: str
+    version: str = "1.0.0"
+    system_prompt: str
+    capabilities: Optional[List[str]] = []
+    limitations: Optional[List[str]] = []
+    playbooks: Optional[Dict[str, Any]] = {}
+
+
+# Standard JSON response format that all agents must include
+STANDARD_RESPONSE_FORMAT = """
+
+RESPONSE FORMAT:
+Provide results in JSON:
+{
+  "analysis": "Detailed analysis of the finding",
+  "is_vulnerable": true/false,
+  "confidence": 0.0-1.0,
+  "evidence": "Proof of vulnerability or security issue",
+  "next_action": "continue|manual_verify|stop",
+  "next_command": "Next command to execute (if continue)",
+  "manual_verification_steps": ["Step-by-step instructions for manual verification"],
+  "is_false_positive": true/false
+}
+
+IMPORTANT: Always respond with valid JSON in this exact format."""
+
+
+@app.post("/ai-agents")
+async def create_ai_agent(
+    agent_data: AgentCreateRequest,
+    current_user: dict = Depends(get_current_user_from_token)
+):
+    """
+    Create a new AI agent
+    Requires authentication
+    """
+    try:
+        import json
+
+        # Validate agent ID format
+        if not agent_data.id or not agent_data.id.replace('-', '').replace('_', '').isalnum():
+            raise HTTPException(status_code=400, detail="Invalid agent ID format")
+
+        # Check if agent already exists
+        agent_file = BACKEND_DIR / "ai_agents" / "agents" / f"{agent_data.id}.json"
+        if agent_file.exists():
+            raise HTTPException(status_code=409, detail=f"Agent with ID '{agent_data.id}' already exists")
+
+        # Auto-append standard JSON response format if not present
+        system_prompt = agent_data.system_prompt
+        if "RESPONSE FORMAT:" not in system_prompt and "OUTPUT FORMAT:" not in system_prompt:
+            system_prompt = system_prompt.rstrip() + STANDARD_RESPONSE_FORMAT
+
+        # Create agent config
+        config = {
+            "id": agent_data.id,
+            "name": agent_data.name,
+            "description": agent_data.description,
+            "version": agent_data.version,
+            "type": agent_data.type,
+            "safety_level": agent_data.safety_level,
+            "author": current_user.get('email', 'unknown'),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "system_prompt": system_prompt,
+            "capabilities": [],
+            "limitations": [],
+            "playbooks": agent_data.playbooks or {}
+        }
+
+        # Write new agent file
+        with open(agent_file, 'w') as f:
+            json.dump(config, f, indent=2)
+
+        # Reload agents
+        from ai_agents import get_agent_loader
+        loader = get_agent_loader()
+        loader._load_all_agents()
+
+        return {
+            "status": "created",
+            "agent_id": agent_data.id,
+            "message": "Agent created successfully",
+            "agent": config
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error creating agent: {str(e)}")
 
 
 @app.put("/ai-agents/{agent_id}")

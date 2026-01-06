@@ -1,39 +1,46 @@
 version: '3.8'
 
 services:
-  # PostgreSQL Database
-  database:
-    image: postgres:16-alpine
-    container_name: owasp-auditor-db
+  # MySQL Database (Optional - disable if using external database)
+  # To disable: comment out this service or use: docker-compose up -d --scale mysql=0
+  mysql:
+    image: mysql:8.0
+    container_name: openpentest-mysql
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${DB_USER:-owaspauditor}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme123}
-      POSTGRES_DB: ${DB_NAME:-owasp_auditor}
-      PGDATA: /var/lib/postgresql/data/pgdata
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root123}
+      MYSQL_DATABASE: ${DB_NAME:-openpentest}
+      MYSQL_USER: ${DB_USER:-openpentest}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-openpentest123}
+    command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - mysql_data:/var/lib/mysql
+      - ../backend/database_structure.sql:/docker-entrypoint-initdb.d/01_structure.sql
+      - ../backend/migrations:/docker-entrypoint-initdb.d/migrations
     ports:
-      - "5432:5432"
+      - "${DB_PORT:-3306}:3306"
     networks:
-      - owasp-network
+      - openpentest-network
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-owaspauditor}"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-root123}"]
       interval: 10s
       timeout: 5s
       retries: 5
+    profiles:
+      - local-db  # Only starts with: docker-compose --profile local-db up
 
-  # Redis Cache (optional, for session management and caching)
+  # Redis Cache (for Celery and session management)
   redis:
     image: redis:7-alpine
-    container_name: owasp-auditor-redis
+    container_name: openpentest-redis
     restart: unless-stopped
+    command: redis-server --appendonly yes
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
     networks:
-      - owasp-network
+      - openpentest-network
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -45,54 +52,65 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.backend
-    container_name: owasp-auditor-backend
+    container_name: openpentest-backend
     restart: unless-stopped
     environment:
-      # Database Configuration
-      DATABASE_URL: postgresql://${DB_USER:-owaspauditor}:${DB_PASSWORD:-changeme123}@database:5432/${DB_NAME:-owasp_auditor}
+      # Database Configuration (use external DB by setting DB_HOST in .env)
+      DB_HOST: ${DB_HOST:-mysql}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_USER: ${DB_USER:-openpentest}
+      DB_PASSWORD: ${DB_PASSWORD:-openpentest123}
+      DB_NAME: ${DB_NAME:-openpentest}
 
-      # Redis Configuration
-      REDIS_URL: redis://redis:6379/0
+      # Redis Configuration (for Celery)
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
 
       # API Configuration
       API_HOST: 0.0.0.0
       API_PORT: 8000
-      API_WORKERS: 4
+      API_WORKERS: ${API_WORKERS:-4}
 
-      # Security
-      SECRET_KEY: ${SECRET_KEY:-your-super-secret-key-change-in-production}
+      # Security Keys
+      SECRET_KEY: ${SECRET_KEY:-your-secret-key-change-in-production}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-your-nextauth-secret-change-in-production}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-your-encryption-key-change-in-production}
+
+      # URLs
+      NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3000}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://localhost}
 
-      # AI API Keys (loaded from .env)
+      # AI API Keys (optional)
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
 
       # Scan Configuration
       MAX_CONCURRENT_SCANS: ${MAX_CONCURRENT_SCANS:-3}
       SCAN_TIMEOUT: ${SCAN_TIMEOUT:-3600}
+      USER_MAX_ACTIVE_SCANS: ${USER_MAX_ACTIVE_SCANS:-1}
 
     ports:
-      - "8000:8000"
+      - "${BACKEND_PORT:-8000}:8000"
     volumes:
-      # Mount backend code
-      - ../backend:/app
       # Persistent scan results
-      - scan_results:/app/output
-      - scan_results:/app/scans
-      # Docker socket for running ZAP container
-      - /var/run/docker.sock:/var/run/docker.sock
+      - scan_results:/app/storage/scans
+      - scan_logs:/app/logs
+      # Mount backend code for development (comment out for production)
+      # - ../backend:/app
     networks:
-      - owasp-network
+      - openpentest-network
     depends_on:
-      database:
-        condition: service_healthy
       redis:
         condition: service_healthy
+      # Note: If using local MySQL (profile: local-db), it will auto-wait for it
     cap_add:
       - NET_ADMIN
       - NET_RAW
-    privileged: true  # Required for some network scanning tools
+    privileged: true  # Required for some network scanning tools (nmap, etc.)
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
@@ -100,22 +118,73 @@ services:
       retries: 3
       start_period: 40s
 
+  # Celery Worker (background task processing)
+  celery:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.backend
+    container_name: openpentest-celery
+    restart: unless-stopped
+    command: ["/app/venv/bin/celery", "-A", "celery_app", "worker", "--loglevel=info", "-B"]
+    environment:
+      # Database Configuration (use external DB by setting DB_HOST in .env)
+      DB_HOST: ${DB_HOST:-mysql}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_USER: ${DB_USER:-openpentest}
+      DB_PASSWORD: ${DB_PASSWORD:-openpentest123}
+      DB_NAME: ${DB_NAME:-openpentest}
+
+      # Redis Configuration
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+
+      # Security Keys
+      SECRET_KEY: ${SECRET_KEY:-your-secret-key-change-in-production}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-your-encryption-key-change-in-production}
+
+      # AI API Keys
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+
+      # Scan Configuration
+      USER_MAX_ACTIVE_SCANS: ${USER_MAX_ACTIVE_SCANS:-1}
+
+    volumes:
+      # Shared scan results with backend
+      - scan_results:/app/storage/scans
+      - scan_logs:/app/logs
+      # Mount backend code for development (comment out for production)
+      # - ../backend:/app
+    networks:
+      - openpentest-network
+    depends_on:
+      redis:
+        condition: service_healthy
+      # Note: If using local MySQL (profile: local-db), it will auto-wait for it
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    privileged: true
+
   # Frontend Next.js
   frontend:
     build:
       context: ..
       dockerfile: docker/Dockerfile.frontend
-    container_name: owasp-auditor-frontend
+    container_name: openpentest-frontend
     restart: unless-stopped
     environment:
-      # Database for NextAuth
-      DATABASE_URL: postgresql://${DB_USER:-owaspauditor}:${DB_PASSWORD:-changeme123}@database:5432/${DB_NAME:-owasp_auditor}
+      # Database URL for Prisma/NextAuth (use external DB by setting DB_HOST in .env)
+      DATABASE_URL: mysql://${DB_USER:-openpentest}:${DB_PASSWORD:-openpentest123}@${DB_HOST:-mysql}:${DB_PORT:-3306}/${DB_NAME:-openpentest}
 
       # NextAuth Configuration
       NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3000}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-your-nextauth-secret-change-in-production}
 
-      # Backend API URL
+      # Backend API URL (internal Docker network)
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://backend:8000}
       NEXT_PUBLIC_FRONTEND_URL: ${NEXT_PUBLIC_FRONTEND_URL:-http://localhost:3000}
 
@@ -123,55 +192,30 @@ services:
       NODE_ENV: production
 
     ports:
-      - "3000:3000"
+      - "${FRONTEND_PORT:-3000}:3000"
     networks:
-      - owasp-network
+      - openpentest-network
     depends_on:
-      - database
       - backend
+      # Note: If using local MySQL (profile: local-db), it will auto-wait for it
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/api/health"]
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/api/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 60s
 
-  # OWASP ZAP (Optional - can be started on demand)
-  zap:
-    image: owasp/zap2docker-stable:latest
-    container_name: owasp-zap
-    restart: "no"  # Only start when needed
-    command: zap.sh -daemon -host 0.0.0.0 -port 8080 -config api.addrs.addr.name=.* -config api.addrs.addr.regex=true -config api.key=changeme
-    ports:
-      - "8080:8080"
-    networks:
-      - owasp-network
-    profiles:
-      - tools  # Only starts with: docker-compose --profile tools up
-
-  # Adminer (Database Management - Optional)
-  adminer:
-    image: adminer:latest
-    container_name: owasp-auditor-adminer
-    restart: unless-stopped
-    ports:
-      - "8081:8080"
-    networks:
-      - owasp-network
-    environment:
-      ADMINER_DEFAULT_SERVER: database
-    profiles:
-      - admin  # Only starts with: docker-compose --profile admin up
-
 networks:
-  owasp-network:
+  openpentest-network:
     driver: bridge
-    name: owasp-auditor-network
+    name: openpentest-network
 
 volumes:
-  postgres_data:
-    name: owasp-auditor-postgres-data
+  mysql_data:
+    name: openpentest-mysql-data
   redis_data:
-    name: owasp-auditor-redis-data
+    name: openpentest-redis-data
   scan_results:
-    name: owasp-auditor-scan-results
+    name: openpentest-scan-results
+  scan_logs:
+    name: openpentest-scan-logs

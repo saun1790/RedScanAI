@@ -80,7 +80,31 @@ class BaseAgent(ABC):
         
         # Return default playbook
         return playbooks.get('default', {})
-    
+
+    def has_specific_playbook(self, vuln_type: str) -> bool:
+        """
+        Check if agent has specific playbook (not just default)
+
+        Args:
+            vuln_type: Type of vulnerability
+
+        Returns:
+            True if agent has specific playbook, False otherwise
+        """
+        playbooks = self.config.playbooks
+        vuln_key = vuln_type.lower().replace(" ", "_")
+
+        # Try exact match
+        if vuln_key in playbooks:
+            return True
+
+        # Try partial match (but not 'default')
+        for key in playbooks:
+            if key != 'default' and (vuln_key in key or key in vuln_key):
+                return True
+
+        return False
+
     def get_false_positive_patterns(self, vuln_type: str) -> str:
         """
         Get false positive patterns for vulnerability type

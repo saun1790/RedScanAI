@@ -1,12 +1,12 @@
 {
   "cwe": null,
-  "vuln_type": "Web Security: Missing Security Headers",
-  "finding_summary": "Missing 7 security headers",
+  "vuln_type": "Security Misconfiguration: Missing X-Frame-Options",
+  "finding_summary": "Prevents clickjacking attacks",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.8,
+    "confidence": 0.9,
     "explanation": "",
-    "poc": "Goal: Demonstrate that multiple standard security headers are missing from the HTTP response of http://demo.testfire.net/.\n\n1) Send a request to the root URL and capture full response headers.\n\n   Raw HTTP request:\n   GET / HTTP/1.1\n   Host: demo.testfire.net\n   User-Agent: security-validator\n   Accept: */*\n   Connection: close\n\n2) Inspect the response headers. You will see something similar to:\n\n   HTTP/1.1 200 OK\n   Server: Apache-Coyote/1.1\n   Content-Type: text/html;charset=ISO-8859-1\n   Content-Length: ...\n   Date: ...\n   [other basic headers]\n\n3) Confirm that the following headers are **absent** (no line starting with these names):\n   - Content-Security-Policy\n   - X-Frame-Options\n   - X-Content-Type-Options\n   - Referrer-Policy\n   - Permissions-Policy (or Feature-Policy)\n   - Strict-Transport-Security (on the HTTPS endpoint, if tested)\n   - X-XSS-Protection (legacy but still commonly checked)\n\n4) (Optional) Verify that no CSP is enforced via meta tag in the HTML:\n   - Save the body to a file (e.g., index.html) and search for:\n     <meta http-equiv=\"Content-Security-Policy\"\n   - Absence of such a meta tag confirms no CSP is applied at all.\n\nThe absence of these headers across responses confirms the scanner's finding of \"Missing 7 security headers\" is accurate."
+    "poc": "Goal: Demonstrate that https://krisp.ai/ is frameable despite having an X-Frame-Options header, due to the invalid/unsupported value.\n\n1) Verify the misconfigured header\n\nUse curl or a browser devtools network panel to inspect the response headers for the main page:\n\nRequest:\n  GET / HTTP/1.1\n  Host: krisp.ai\n  Connection: close\n\nExpected relevant response header (from the evidence):\n  X-Frame-Options: ALLOW-FROM https://account.krisp.ai https://dev.account.krisp.ai https://stage.account.krisp.ai https://krisp-blog-dev.krisp.ai https://krisp.ai https://highspot.com https://alorica.tech https://alorica.com https://alorica.tech https://alorica.tech/outcomes/products/alorica-clear https://alorica.tech/noisecancelling.html\n\nNote that this value is invalid per spec and ignored by modern browsers.\n\n2) Build a clickjacking test page on an attacker-controlled domain\n\nSave the following HTML as clickjack-test.html on any domain you control (e.g., https://attacker.example):\n\n<!DOCTYPE html>\n<html>\n<head>\n  <title>Clickjacking Test for krisp.ai</title>\n  <style>\n    iframe {\n      width: 1200px;\n      height: 800px;\n      opacity: 0.9; /* or 0 to simulate invisible overlay */\n      position: absolute;\n      top: 0;\n      left: 0;\n      border: 1px solid red;\n    }\n    .lure {\n      position: relative;\n      z-index: 9999;\n      margin-top: 100px;\n      margin-left: 100px;\n      padding: 20px;\n      background: yellow;\n      display: inline-block;\n    }\n  </style>\n</head>\n<body>\n  <div c"
   },
-  "timestamp": "2026-01-04T03:38:07.551181+00:00"
+  "timestamp": "2026-01-06T14:22:38.658390+00:00"
 }

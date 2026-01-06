@@ -1,23 +1,28 @@
-# Dockerfile for OWASP Security Auditor Backend
-# Base: Kali Linux rolling (includes most security tools pre-installed)
+# Dockerfile for OpenPenTest Backend
+# Base: Ubuntu 22.04 (smaller and faster than Kali)
 
-FROM kalilinux/kali-rolling:latest
+FROM ubuntu:22.04
 
 # Metadata
-LABEL maintainer="OWASP Security Auditor"
-LABEL version="4.0"
-LABEL description="Complete security auditing backend with all tools"
+LABEL maintainer="OpenPenTest"
+LABEL version="1.0"
+LABEL description="Complete security auditing backend with all OWASP tools"
 
 # Avoid prompts during package installation
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
 
-# Update and install base packages
-RUN apt-get update && apt-get upgrade -y && \
-    apt-get install -y \
-    python3 \
+# Add deadsnakes PPA for Python 3.11
+RUN apt-get update && apt-get install -y software-properties-common && \
+    add-apt-repository ppa:deadsnakes/ppa -y && \
+    apt-get update
+
+# Install base packages and Python 3.11
+RUN apt-get install -y \
+    python3.11 \
+    python3.11-venv \
+    python3.11-dev \
     python3-pip \
-    python3-dev \
     git \
     curl \
     wget \
@@ -27,10 +32,11 @@ RUN apt-get update && apt-get upgrade -y && \
     libxml2-dev \
     libxslt1-dev \
     zlib1g-dev \
+    default-libmysqlclient-dev \
     ca-certificates \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# Install security scanning tools
+# Install security scanning tools from repositories
 RUN apt-get update && apt-get install -y \
     nmap \
     nikto \
@@ -49,9 +55,6 @@ RUN apt-get update && apt-get install -y \
     net-tools \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# Install sslyze via pip
-RUN pip3 install --no-cache-dir sslyze
-
 # Install testssl.sh
 RUN git clone --depth 1 https://github.com/drwetter/testssl.sh.git /opt/testssl.sh && \
     ln -s /opt/testssl.sh/testssl.sh /usr/local/bin/testssl.sh && \
@@ -59,34 +62,44 @@ RUN git clone --depth 1 https://github.com/drwetter/testssl.sh.git /opt/testssl.
 
 # Install Go (required for ProjectDiscovery tools)
 ENV GO_VERSION=1.22.0
-RUN wget https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz && \
+RUN wget -q https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz && \
     tar -C /usr/local -xzf go${GO_VERSION}.linux-amd64.tar.gz && \
     rm go${GO_VERSION}.linux-amd64.tar.gz
 
 ENV PATH="/usr/local/go/bin:/root/go/bin:${PATH}"
 ENV GOPATH="/root/go"
 
-# Install ProjectDiscovery tools (nuclei, subfinder, httpx, ffuf)
+# Install Go-based security tools (ProjectDiscovery + others)
 RUN go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest && \
     go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest && \
     go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest && \
-    go install -v github.com/ffuf/ffuf/v2@latest
+    go install -v github.com/projectdiscovery/katana/cmd/katana@latest && \
+    go install -v github.com/projectdiscovery/naabu/v2/cmd/naabu@latest && \
+    go install -v github.com/ffuf/ffuf/v2@latest && \
+    go install -v github.com/hahwul/dalfox/v2@latest && \
+    nuclei -update-templates -silent
 
-# Update Nuclei templates
-RUN nuclei -update-templates -silent
-
-# Install Python dependencies
+# Set working directory
 WORKDIR /app
 
-# Copy Python requirements
-COPY backend/requirements.txt /app/
-RUN pip3 install --no-cache-dir -r requirements.txt
-
-# Copy all backend code
+# Copy backend code
 COPY backend/ /app/
 
-# Create output directory
-RUN mkdir -p /app/output /app/scans
+# Create Python virtual environment and install dependencies
+RUN python3.11 -m venv venv && \
+    . venv/bin/activate && \
+    pip install --upgrade pip && \
+    pip install --no-cache-dir -r requirements.txt
+
+# Install Python-based security tools in venv
+RUN . venv/bin/activate && \
+    pip install --no-cache-dir arjun ghauri dirsearch sslyze
+
+# Create necessary directories
+RUN mkdir -p /app/scans /app/logs /app/storage/scans
+
+# Create storage directory structure
+RUN mkdir -p /app/storage/scans
 
 # Expose API port
 EXPOSE 8000
@@ -95,8 +108,5 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:8000/health || exit 1
 
-# Set working directory
-WORKDIR /app
-
-# Default command (can be overridden)
-CMD ["python3", "api_server.py"]
+# Default command (run with uvicorn)
+CMD ["/app/venv/bin/uvicorn", "api_server:app", "--host", "0.0.0.0", "--port", "8000"]

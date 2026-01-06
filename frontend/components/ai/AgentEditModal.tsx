@@ -32,23 +32,46 @@ export default function AgentEditModal({
   onSave,
 }: AgentEditModalProps) {
   const [isSaving, setIsSaving] = useState(false);
+  const [editablePrompt, setEditablePrompt] = useState('');
   const [formData, setFormData] = useState({
     name: '',
     description: '',
     system_prompt: '',
-    capabilities: [] as string[],
-    limitations: [] as string[],
   });
+
+  // Split system prompt into editable and read-only parts
+  const splitSystemPrompt = (prompt: string) => {
+    const markers = ['RESPONSE FORMAT:', 'OUTPUT FORMAT:'];
+
+    for (const marker of markers) {
+      const index = prompt.indexOf(marker);
+      if (index !== -1) {
+        return {
+          editable: prompt.substring(0, index).trim(),
+          readOnly: prompt.substring(index).trim(),
+          hasFormat: true
+        };
+      }
+    }
+
+    return {
+      editable: prompt,
+      readOnly: '',
+      hasFormat: false
+    };
+  };
+
+  const promptParts = splitSystemPrompt(formData.system_prompt);
 
   // Initialize form data when agent changes
   useEffect(() => {
     if (agent) {
+      const parts = splitSystemPrompt(agent.system_prompt || '');
+      setEditablePrompt(parts.editable);
       setFormData({
         name: agent.name || '',
         description: agent.description || '',
         system_prompt: agent.system_prompt || '',
-        capabilities: agent.capabilities || [],
-        limitations: agent.limitations || [],
       });
     }
   }, [agent]);
@@ -63,12 +86,22 @@ export default function AgentEditModal({
         return;
       }
 
-      if (!formData.system_prompt.trim()) {
+      if (!editablePrompt.trim()) {
         toast.error('Validation error: System prompt is required');
         return;
       }
 
-      await onSave(formData);
+      // Combine editable and read-only parts
+      const combinedPrompt = promptParts.hasFormat
+        ? `${editablePrompt}\n\n${promptParts.readOnly}`
+        : editablePrompt;
+
+      const dataToSave = {
+        ...formData,
+        system_prompt: combinedPrompt
+      };
+
+      await onSave(dataToSave);
 
       toast.success('Agent updated successfully');
 
@@ -78,50 +111,6 @@ export default function AgentEditModal({
     } finally {
       setIsSaving(false);
     }
-  };
-
-  const handleAddCapability = () => {
-    setFormData((prev) => ({
-      ...prev,
-      capabilities: [...prev.capabilities, ''],
-    }));
-  };
-
-  const handleUpdateCapability = (index: number, value: string) => {
-    setFormData((prev) => {
-      const newCapabilities = [...prev.capabilities];
-      newCapabilities[index] = value;
-      return { ...prev, capabilities: newCapabilities };
-    });
-  };
-
-  const handleRemoveCapability = (index: number) => {
-    setFormData((prev) => ({
-      ...prev,
-      capabilities: prev.capabilities.filter((_, i) => i !== index),
-    }));
-  };
-
-  const handleAddLimitation = () => {
-    setFormData((prev) => ({
-      ...prev,
-      limitations: [...prev.limitations, ''],
-    }));
-  };
-
-  const handleUpdateLimitation = (index: number, value: string) => {
-    setFormData((prev) => {
-      const newLimitations = [...prev.limitations];
-      newLimitations[index] = value;
-      return { ...prev, limitations: newLimitations };
-    });
-  };
-
-  const handleRemoveLimitation = (index: number) => {
-    setFormData((prev) => ({
-      ...prev,
-      limitations: prev.limitations.filter((_, i) => i !== index),
-    }));
   };
 
   if (!agent) return null;
@@ -153,10 +142,9 @@ export default function AgentEditModal({
           </div>
 
           <Tabs defaultValue="basic" className="w-full">
-            <TabsList className="grid w-full grid-cols-3">
+            <TabsList className="grid w-full grid-cols-2">
               <TabsTrigger value="basic">Basic</TabsTrigger>
               <TabsTrigger value="prompt">System Prompt</TabsTrigger>
-              <TabsTrigger value="features">Features</TabsTrigger>
             </TabsList>
 
             {/* Basic Tab */}
@@ -201,109 +189,51 @@ export default function AgentEditModal({
 
             {/* Prompt Tab */}
             <TabsContent value="prompt" className="space-y-4">
+              {/* Editable Part */}
               <div className="space-y-2">
-                <Label htmlFor="system_prompt">System Prompt</Label>
+                <Label htmlFor="editable_prompt">
+                  System Prompt (Editable)
+                </Label>
                 <Textarea
-                  id="system_prompt"
-                  value={formData.system_prompt}
-                  onChange={(e) =>
-                    setFormData({ ...formData, system_prompt: e.target.value })
-                  }
-                  placeholder="Enter the complete system prompt..."
-                  rows={20}
+                  id="editable_prompt"
+                  value={editablePrompt}
+                  onChange={(e) => setEditablePrompt(e.target.value)}
+                  placeholder="Enter the agent instructions..."
+                  rows={15}
                   className="bg-gray-800 border-gray-700 font-mono text-sm"
                 />
                 <p className="text-xs text-gray-500">
-                  {formData.system_prompt.length} characters
+                  {editablePrompt.length} characters
                 </p>
               </div>
-            </TabsContent>
 
-            {/* Features Tab */}
-            <TabsContent value="features" className="space-y-6">
-              {/* Capabilities */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <Label>Capabilities</Label>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={handleAddCapability}
-                  >
-                    + Add
-                  </Button>
-                </div>
+              {/* Read-Only JSON Format Part */}
+              {promptParts.hasFormat && (
                 <div className="space-y-2">
-                  {formData.capabilities.map((cap, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
-                      <Input
-                        value={cap}
-                        onChange={(e) =>
-                          handleUpdateCapability(idx, e.target.value)
-                        }
-                        placeholder="E.g.: Complete reconnaissance"
-                        className="bg-gray-800 border-gray-700 flex-1"
-                      />
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => handleRemoveCapability(idx)}
-                      >
-                        <X className="w-4 h-4" />
-                      </Button>
-                    </div>
-                  ))}
-                  {formData.capabilities.length === 0 && (
-                    <p className="text-sm text-gray-500 italic">
-                      No capabilities defined
+                  <div className="flex items-center gap-2">
+                    <Label htmlFor="readonly_prompt" className="text-yellow-400">
+                      JSON Response Format (Read-Only)
+                    </Label>
+                    <Badge variant="outline" className="text-yellow-400 border-yellow-400">
+                      Protected
+                    </Badge>
+                  </div>
+                  <div className="p-4 bg-gray-900/50 border border-yellow-500/30 rounded-lg">
+                    <p className="text-xs text-yellow-300 mb-2 flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4" />
+                      This section cannot be modified. The JSON format is required by the backend.
                     </p>
-                  )}
+                    <Textarea
+                      id="readonly_prompt"
+                      value={promptParts.readOnly}
+                      readOnly
+                      disabled
+                      rows={12}
+                      className="bg-gray-950 border-gray-800 font-mono text-sm text-gray-400 cursor-not-allowed opacity-75"
+                    />
+                  </div>
                 </div>
-              </div>
-
-              {/* Limitations */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <Label>Limitations</Label>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={handleAddLimitation}
-                  >
-                    + Add
-                  </Button>
-                </div>
-                <div className="space-y-2">
-                  {formData.limitations.map((lim, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
-                      <Input
-                        value={lim}
-                        onChange={(e) =>
-                          handleUpdateLimitation(idx, e.target.value)
-                        }
-                        placeholder="E.g.: No destructive commands"
-                        className="bg-gray-800 border-gray-700 flex-1"
-                      />
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => handleRemoveLimitation(idx)}
-                      >
-                        <X className="w-4 h-4" />
-                      </Button>
-                    </div>
-                  ))}
-                  {formData.limitations.length === 0 && (
-                    <p className="text-sm text-gray-500 italic">
-                      No limitations defined
-                    </p>
-                  )}
-                </div>
-              </div>
+              )}
             </TabsContent>
           </Tabs>
         </div>

@@ -32,7 +32,7 @@ import AnimatedBackground from '@/components/AnimatedBackground'
 const navItems = [
   { href: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
   { href: '/dashboard/endpoints', icon: Globe, label: 'Endpoints' },
-  { href: '/dashboard/ai-agents', icon: Brain, label: 'AI Agents' },
+  { href: '/dashboard/ai-agents', icon: Brain, label: 'AI Agents', requiresAI: true }, // Only show if user has AI access
   { href: '/dashboard/schedule', icon: Calendar, label: 'Schedule' },
   { href: '/dashboard/reports', icon: FileText, label: 'Reports' },
 ]
@@ -95,6 +95,7 @@ export default function DashboardLayout({
 
   const isAdmin = session.user?.role === 'SUPER_ADMIN' || session.user?.role === 'ADMIN'
   const isSuperAdmin = session.user?.role === 'SUPER_ADMIN'
+  const hasAIAccess = session.user?.canUseAI === true
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex transition-colors duration-200 relative">
@@ -158,28 +159,30 @@ export default function DashboardLayout({
           <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mb-1">
             Main
           </div>
-          {navItems.map((item) => {
-            const Icon = item.icon
-            const active = isActive(item.href)
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`
-                  flex items-center px-3 py-2 rounded-lg text-sm font-medium
-                  transition-colors duration-150
-                  ${active 
-                    ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                  }
-                `}
-              >
-                <Icon className="h-[18px] w-[18px] mr-2.5" />
-                {item.label}
-                {active && <ChevronRight className="h-4 w-4 ml-auto" />}
-              </Link>
-            )
-          })}
+          {navItems
+            .filter((item) => !item.requiresAI || hasAIAccess) // Filter out AI items if user doesn't have access
+            .map((item) => {
+              const Icon = item.icon
+              const active = isActive(item.href)
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`
+                    flex items-center px-3 py-2 rounded-lg text-sm font-medium
+                    transition-colors duration-150
+                    ${active
+                      ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }
+                  `}
+                >
+                  <Icon className="h-[18px] w-[18px] mr-2.5" />
+                  {item.label}
+                  {active && <ChevronRight className="h-4 w-4 ml-auto" />}
+                </Link>
+              )
+            })}
 
           {isAdmin && (
             <>

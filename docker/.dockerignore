@@ -90,14 +90,16 @@ out/
 # Scan results and output
 output/
 scans/
+storage/
 audit_*/
+logs/
 *.log
-*.txt
-*.html
-*.json
-*.xml
-*.csv
-*.pdf
+
+# Keep some specific files
+!backend/database_structure.sql
+!backend/migrations/*.sql
+!backend/requirements.txt
+!frontend/package*.json
 
 # Temporary files
 tmp/

@@ -82,26 +82,30 @@ export default function AgentSelector({
   };
 
   return (
-    <div className="space-y-3">
-      <Label className="text-sm font-medium flex items-center gap-2">
-        <Shield className="w-4 h-4" />
-        AI Agent Mode
+    <div className="space-y-4">
+      <Label className="text-base font-semibold flex items-center gap-2">
+        <Shield className="w-5 h-5" />
+        AI Agent Selection
       </Label>
 
       <Select value={value} onValueChange={onChange} disabled={disabled || isLoading}>
-        <SelectTrigger className="w-full bg-gray-800 border-gray-700">
+        <SelectTrigger className="w-full bg-gray-800 border-gray-700 h-14 text-base">
           <SelectValue placeholder="Select an AI agent..." />
         </SelectTrigger>
-        <SelectContent className="bg-gray-800 border-gray-700">
+        <SelectContent
+          className="bg-gray-800 border-gray-700 max-h-[300px]"
+          position="popper"
+          sideOffset={5}
+        >
           {agents.map((agent) => (
-            <SelectItem key={agent.id} value={agent.id} className="hover:bg-gray-700">
+            <SelectItem key={agent.id} value={agent.id} className="hover:bg-gray-700 py-3">
               <div className="flex items-center gap-3 py-1">
-                <div className={`p-1.5 rounded ${getSafetyColor(agent.safety_level)}`}>
+                <div className={`p-2 rounded ${getSafetyColor(agent.safety_level)}`}>
                   {getAgentIcon(agent.safety_level)}
                 </div>
                 <div className="flex-1">
-                  <div className="font-medium">{agent.name}</div>
-                  <div className="text-xs text-gray-400">{agent.description}</div>
+                  <div className="font-semibold text-base">{agent.name}</div>
+                  <div className="text-xs text-gray-400 mt-0.5">{agent.description}</div>
                 </div>
                 <Badge
                   variant="outline"
@@ -117,17 +121,17 @@ export default function AgentSelector({
 
       {/* Selected Agent Info */}
       {selectedAgent && (
-        <div className="flex items-start gap-2 p-3 bg-blue-500/10 border border-blue-500/20 rounded-lg">
-          <Info className="w-4 h-4 text-blue-400 flex-shrink-0 mt-0.5" />
+        <div className="flex items-start gap-2 p-2.5 bg-blue-500/10 border border-blue-500/20 rounded-lg">
+          <Info className="w-3.5 h-3.5 text-blue-400 flex-shrink-0 mt-0.5" />
           <div className="text-xs text-blue-200">
-            <p className="font-semibold mb-1">
-              {selectedAgent.safety_level === 'passive' ? 'Safe Mode' : 'Active Mode'}
-            </p>
-            <p>
+            <span className="font-medium">
+              {selectedAgent.safety_level === 'passive' ? 'Safe Mode: ' : 'Active Mode: '}
+            </span>
+            <span className="text-blue-300/90">
               {selectedAgent.safety_level === 'passive'
-                ? 'Agent will only perform passive reconnaissance without modifying the target.'
-                : 'Agent can perform controlled exploitation tests on the target.'}
-            </p>
+                ? 'Passive reconnaissance only, no target modification'
+                : 'Controlled exploitation tests allowed'}
+            </span>
           </div>
         </div>
       )}

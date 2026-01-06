@@ -4,14 +4,20 @@ import React, { useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { 
-  Shield, 
-  Activity, 
-  AlertTriangle, 
-  Edit, 
+import {
+  Shield,
+  Activity,
+  AlertTriangle,
+  Edit,
   Eye,
   ChevronRight,
-  Zap
+  Zap,
+  Target,
+  Search,
+  Lock,
+  Unlock,
+  FileSearch,
+  Copy
 } from 'lucide-react';
 
 interface AgentCardProps {
@@ -27,9 +33,10 @@ interface AgentCardProps {
     limitations?: string[];
   };
   onEdit: (agent: any) => void;
+  onClone?: (agent: any) => void;
 }
 
-export default function AgentCard({ agent, onEdit }: AgentCardProps) {
+export default function AgentCard({ agent, onEdit, onClone }: AgentCardProps) {
   const [isFlipped, setIsFlipped] = useState(false);
 
   // Get icon and color based on agent type
@@ -49,13 +56,13 @@ export default function AgentCard({ agent, onEdit }: AgentCardProps) {
   const getSafetyColor = () => {
     switch (agent.safety_level) {
       case 'passive':
-        return 'bg-blue-500/10 text-blue-400 border-blue-500/20';
+        return 'bg-blue-100 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-500/20';
       case 'active':
-        return 'bg-orange-500/10 text-orange-400 border-orange-500/20';
+        return 'bg-orange-100 dark:bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-200 dark:border-orange-500/20';
       case 'critical':
-        return 'bg-red-500/10 text-red-400 border-red-500/20';
+        return 'bg-red-100 dark:bg-red-500/10 text-red-600 dark:text-red-400 border-red-200 dark:border-red-500/20';
       default:
-        return 'bg-gray-500/10 text-gray-400 border-gray-500/20';
+        return 'bg-slate-100 dark:bg-gray-500/10 text-slate-600 dark:text-gray-400 border-slate-200 dark:border-gray-500/20';
     }
   };
 
@@ -63,7 +70,39 @@ export default function AgentCard({ agent, onEdit }: AgentCardProps) {
     if (agent.type === 'passive') return '👁️';
     if (agent.type === 'active') return '⚡';
     if (agent.type === 'custom') return '🎯';
+    if (agent.type === 'reconnaissance') return '🔍';
     return '🤖';
+  };
+
+  // Get feature tags based on agent characteristics
+  const getFeatureTags = () => {
+    const tags: { label: string; icon: any; color: string }[] = [];
+
+    // Based on agent ID and type
+    if (agent.id.includes('exploit') || agent.id.includes('active')) {
+      tags.push({ label: 'Exploitation', icon: Target, color: 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/30' });
+      tags.push({ label: 'Command Execution', icon: Unlock, color: 'bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/30' });
+    } else if (agent.id.includes('balanced')) {
+      tags.push({ label: 'Balanced Testing', icon: Activity, color: 'bg-yellow-500/10 text-yellow-600 dark:text-yellow-400 border-yellow-500/30' });
+      tags.push({ label: 'Safe Active', icon: Shield, color: 'bg-green-500/10 text-green-600 dark:text-green-400 border-green-500/30' });
+    } else if (agent.id.includes('passive') || agent.id.includes('stealth')) {
+      tags.push({ label: 'Reconnaissance', icon: Search, color: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30' });
+      tags.push({ label: 'Read-Only', icon: Lock, color: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30' });
+    }
+
+    // Safety level tags
+    if (agent.safety_level === 'passive') {
+      tags.push({ label: 'Zero Risk', icon: Shield, color: 'bg-green-500/10 text-green-600 dark:text-green-400 border-green-500/30' });
+    } else if (agent.safety_level === 'active') {
+      tags.push({ label: 'Moderate Risk', icon: AlertTriangle, color: 'bg-yellow-500/10 text-yellow-600 dark:text-yellow-400 border-yellow-500/30' });
+    }
+
+    // Add stealth tag if applicable
+    if (agent.id.includes('stealth')) {
+      tags.push({ label: 'Stealth Mode', icon: Eye, color: 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/30' });
+    }
+
+    return tags.slice(0, 3); // Max 3 tags to avoid clutter
   };
 
   return (
@@ -99,28 +138,45 @@ export default function AgentCard({ agent, onEdit }: AgentCardProps) {
             </div>
 
             {/* Title */}
-            <h3 className="text-xl font-bold mb-2 text-white">
+            <h3 className="text-xl font-bold mb-2 text-slate-900 dark:text-white">
               {agent.name}
             </h3>
 
             {/* Description */}
-            <p className="text-sm text-gray-400 mb-4 line-clamp-3">
+            <p className="text-sm text-slate-600 dark:text-gray-400 mb-4 line-clamp-2">
               {agent.description}
             </p>
 
-            {/* Badges */}
-            <div className="flex flex-wrap gap-2 mb-4">
-              <Badge className={`${getSafetyColor()} capitalize`}>
-                {agent.safety_level}
-              </Badge>
-              <Badge variant="outline" className="capitalize">
-                {agent.type}
-              </Badge>
+            {/* Feature Tags */}
+            <div className="space-y-2 mb-4">
+              <div className="flex flex-wrap gap-2">
+                {getFeatureTags().map((tag, idx) => {
+                  const Icon = tag.icon;
+                  return (
+                    <Badge
+                      key={idx}
+                      className={`${tag.color} border flex items-center gap-1.5 px-2 py-1`}
+                    >
+                      <Icon className="w-3 h-3" />
+                      <span className="text-xs font-medium">{tag.label}</span>
+                    </Badge>
+                  );
+                })}
+              </div>
+              {/* Safety level badge */}
+              <div className="flex items-center gap-2">
+                <Badge className={`${getSafetyColor()} capitalize text-xs`}>
+                  {agent.safety_level} Mode
+                </Badge>
+                <Badge variant="outline" className="capitalize text-xs">
+                  {agent.type}
+                </Badge>
+              </div>
             </div>
 
             {/* Footer hint */}
-            <div className="mt-auto pt-4 border-t border-gray-800">
-              <div className="flex items-center justify-between text-sm text-gray-500">
+            <div className="mt-auto pt-4 border-t border-slate-200 dark:border-gray-800">
+              <div className="flex items-center justify-between text-sm text-slate-500 dark:text-gray-500">
                 <span>Click to view details</span>
                 <ChevronRight className="w-4 h-4" />
               </div>
@@ -145,83 +201,52 @@ export default function AgentCard({ agent, onEdit }: AgentCardProps) {
           >
             {/* Back Header */}
             <div className="flex items-center justify-between mb-4">
-              <h4 className="text-lg font-semibold text-white flex items-center gap-2">
+              <h4 className="text-lg font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                 <Zap className="w-5 h-5" />
                 System Prompt
               </h4>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onEdit(agent);
-                }}
-                className="gap-2"
-              >
-                <Edit className="w-4 h-4" />
-                Edit
-              </Button>
+              <div className="flex items-center gap-2">
+                {onClone && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onClone(agent);
+                    }}
+                    className="gap-2"
+                  >
+                    <Copy className="w-4 h-4" />
+                    Clone
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onEdit(agent);
+                  }}
+                  className="gap-2"
+                >
+                  <Edit className="w-4 h-4" />
+                  Edit
+                </Button>
+              </div>
             </div>
 
             {/* Prompt Preview */}
-            <div className="bg-black/40 rounded-lg p-4 mb-4 border border-gray-800">
-              <pre 
-                className="text-xs text-gray-300 whitespace-pre-wrap font-mono max-h-32 overflow-y-auto"
+            <div className="bg-slate-100 dark:bg-black/40 rounded-lg p-4 border border-slate-200 dark:border-gray-800">
+              <pre
+                className="text-xs text-slate-700 dark:text-gray-300 whitespace-pre-wrap font-mono max-h-64 overflow-y-auto"
                 style={{
                   scrollbarWidth: 'thin',
                   scrollbarColor: 'rgba(255,255,255,0.2) rgba(0,0,0,0.2)',
                 }}
               >
-                {agent.system_prompt ? agent.system_prompt.substring(0, 500) : 'No system prompt available'}
-                {agent.system_prompt && agent.system_prompt.length > 500 && '...'}
+                {agent.system_prompt || 'No system prompt available'}
               </pre>
             </div>
-
-            {/* Capabilities */}
-            {agent.capabilities && agent.capabilities.length > 0 && (
-              <div className="mb-4">
-                <h5 className="text-sm font-semibold text-green-400 mb-2 flex items-center gap-2">
-                  <Shield className="w-4 h-4" />
-                  Capabilities
-                </h5>
-                <ul className="text-xs text-gray-400 space-y-1">
-                  {agent.capabilities.slice(0, 4).map((cap, idx) => (
-                    <li key={idx} className="flex items-start gap-2">
-                      <span className="text-green-400">✓</span>
-                      <span>{cap}</span>
-                    </li>
-                  ))}
-                  {agent.capabilities.length > 4 && (
-                    <li className="text-gray-500 italic">
-                      +{agent.capabilities.length - 4} más...
-                    </li>
-                  )}
-                </ul>
-              </div>
-            )}
-
-            {/* Limitations */}
-            {agent.limitations && agent.limitations.length > 0 && (
-              <div>
-                <h5 className="text-sm font-semibold text-red-400 mb-2 flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4" />
-                  Limitations
-                </h5>
-                <ul className="text-xs text-gray-400 space-y-1">
-                  {agent.limitations.slice(0, 3).map((lim, idx) => (
-                    <li key={idx} className="flex items-start gap-2">
-                      <span className="text-red-400">✗</span>
-                      <span>{lim}</span>
-                    </li>
-                  ))}
-                  {agent.limitations.length > 3 && (
-                    <li className="text-gray-500 italic">
-                      +{agent.limitations.length - 3} más...
-                    </li>
-                  )}
-                </ul>
-              </div>
-            )}
           </CardContent>
         </Card>
       </div>

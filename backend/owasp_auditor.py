@@ -116,8 +116,6 @@ class OWASPAuditor:
         self.naabu_top_ports = int(self.options.get('naabu_top_ports', 200 if self.deep_scan else 100))
         self.naabu_port_list = self.options.get('naabu_ports')  # Optional comma-separated ports
 
-        self.wpscan_api_token = self.options.get('wpscan_api_token') or os.getenv('WPSCAN_API_TOKEN')
-
         # Print configuration
         print(f"{Colors.CYAN}[*] Scan Configuration:{Colors.RESET}")
         print(f"    Target Type: {self.target_type}")
@@ -133,7 +131,7 @@ class OWASPAuditor:
     def check_tools(self):
         """Check which Kali tools are available (including venv Python tools)"""
         tools = [
-            'nmap', 'nikto', 'sqlmap', 'dirb', 'gobuster', 'wpscan',
+            'nmap', 'nikto', 'sqlmap', 'dirb', 'gobuster',
             'testssl.sh', 'whatweb', 'wafw00f', 'sslyze', 'nuclei',
             'ffuf', 'subfinder', 'httpx', 'wapiti', 'commix', 'naabu', 'katana',
             'dalfox', 'arjun', 'ghauri', 'dirsearch'
@@ -188,6 +186,143 @@ class OWASPAuditor:
 {Colors.CYAN}{'═' * 70}{Colors.RESET}
 """
         print(banner)
+
+    def run_lfi_scanner(self):
+        """
+        Custom LFI/Path Traversal Scanner
+        Uses Katana URLs to find file inclusion vulnerabilities
+        """
+        vulnerabilities = []
+
+        # LFI-prone parameter names
+        lfi_params = ['file', 'path', 'page', 'doc', 'document', 'folder', 'root',
+                      'pg', 'style', 'pdf', 'template', 'php_path', 'panel']
+
+        # Path traversal payloads
+        payloads = [
+            '../../../etc/passwd',
+            '....//....//....//etc/passwd',
+            '/etc/passwd',
+            '..%2F..%2F..%2Fetc%2Fpasswd',
+            '....\\\\....\\\\....\\\\windows\\\\win.ini',
+            '../../../../../../../etc/passwd',
+            'php://filter/convert.base64-encode/resource=/etc/passwd',
+            'file:///etc/passwd'
+        ]
+
+        # Signatures to detect successful LFI
+        lfi_signatures = [
+            'root:x:0:0',           # Linux /etc/passwd
+            'root:.*:0:0',          # Linux /etc/passwd (regex)
+            'daemon:',              # Linux /etc/passwd
+            'bin:',                 # Linux /etc/passwd
+            'nobody:',              # Linux /etc/passwd
+            'for 16-bit app support',  # Windows win.ini
+            '[fonts]',              # Windows win.ini
+            '[extensions]'          # Windows win.ini
+        ]
+
+        try:
+            # Read Katana URLs
+            katana_file = os.path.join(self.output_dir, 'katana_scan.txt')
+            if not os.path.exists(katana_file):
+                print(f"{Colors.YELLOW}[!] Katana results not found, skipping LFI scan{Colors.RESET}")
+                return []
+
+            with open(katana_file, 'r', errors='ignore') as f:
+                katana_output = f.read()
+
+            # Extract URLs with LFI-prone parameters
+            from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
+            import re
+
+            test_urls = []
+            for line in katana_output.split('\n'):
+                if not line.strip().startswith('http') or '?' not in line:
+                    continue
+
+                url = line.strip()
+                parsed = urlparse(url)
+                params = parse_qs(parsed.query)
+
+                # Check if URL has LFI-prone parameters
+                for param_name in params.keys():
+                    if any(lfi_param in param_name.lower() for lfi_param in lfi_params):
+                        test_urls.append((url, param_name, params))
+                        break
+
+            if not test_urls:
+                print(f"{Colors.YELLOW}[!] No LFI-prone parameters found in Katana URLs{Colors.RESET}")
+                return []
+
+            print(f"{Colors.GREEN}[+] Found {len(test_urls)} URLs with LFI-prone parameters{Colors.RESET}")
+
+            # Test each URL with payloads
+            for original_url, param_name, params in test_urls[:10]:  # Limit to 10 URLs
+                parsed = urlparse(original_url)
+
+                for payload in payloads:
+                    # Build test URL
+                    test_params = params.copy()
+                    test_params[param_name] = [payload]
+                    test_query = urlencode(test_params, doseq=True)
+                    test_url = urlunparse((
+                        parsed.scheme,
+                        parsed.netloc,
+                        parsed.path,
+                        parsed.params,
+                        test_query,
+                        ''
+                    ))
+
+                    try:
+                        # Test with curl (safer than requests)
+                        result = subprocess.run(
+                            ['curl', '-s', '-L', '--max-time', '10', test_url],
+                            capture_output=True,
+                            text=True,
+                            timeout=15
+                        )
+
+                        response = result.stdout
+
+                        # Check for LFI signatures
+                        for signature in lfi_signatures:
+                            if re.search(signature, response, re.IGNORECASE):
+                                vuln = {
+                                    'type': 'Local File Inclusion (LFI)',
+                                    'severity': 'CRITICAL',
+                                    'url': original_url,
+                                    'parameter': param_name,
+                                    'payload': payload,
+                                    'test_url': test_url,
+                                    'description': f'Parameter "{param_name}" is vulnerable to Local File Inclusion',
+                                    'evidence': response[:500],  # First 500 chars
+                                    'signature_matched': signature,
+                                    'recommendation': (
+                                        '1. Never use user input directly in file paths\n'
+                                        '2. Use whitelist of allowed files\n'
+                                        '3. Use basename() to strip directory traversal\n'
+                                        '4. Disable allow_url_fopen and allow_url_include in PHP\n'
+                                        '5. Run web server with minimal file system permissions'
+                                    ),
+                                    'cwe_id': 'CWE-22',
+                                    'verification': f'curl -s "{test_url}" | head -20',
+                                    'tool': 'Custom LFI Scanner'
+                                }
+                                vulnerabilities.append(vuln)
+                                print(f"{Colors.RED}[!] LFI FOUND: {param_name} in {parsed.path}{Colors.RESET}")
+                                break  # Don't test more payloads for this param
+
+                    except subprocess.TimeoutExpired:
+                        continue
+                    except Exception as e:
+                        continue
+
+        except Exception as e:
+            print(f"{Colors.YELLOW}[!] LFI Scanner error: {e}{Colors.RESET}")
+
+        return vulnerabilities
 
     def run_command(self, cmd: list, output_file: str, description: str, timeout: int | None = None) -> dict:
         """Run a command with retries, process-group isolation, and saved output."""
@@ -427,7 +562,7 @@ class OWASPAuditor:
         # Summary
         print(f"\n{Colors.BOLD}{Colors.GREEN}Phase 0 Summary:{Colors.RESET}")
         generic_vulns = phase_results.get('generic_scan', {}).get('vulnerabilities', 0)
-        total_specialized = sum(1 for key in ['wordpress_scan', 'laravel_scan', 'nodejs_scan'] if key in phase_results and phase_results[key].get('success'))
+        total_specialized = sum(1 for key in ['wordpress_scanner', 'laravel_scan', 'nodejs_scan'] if key in phase_results and phase_results[key].get('success'))
         print(f"  ✓ Generic web scan: {generic_vulns} vulnerabilities found")
         print(f"  ✓ Technology detection: Complete")
         print(f"  ✓ Specialized scanners run: {total_specialized}")
@@ -524,7 +659,8 @@ class OWASPAuditor:
             if self.naabu_port_list:
                 naabu_cmd.extend(['-p', self.naabu_port_list])
             else:
-                naabu_cmd.extend(['-top-ports', str(self.naabu_top_ports)])
+                # FIXED: -tp requires specific values: full, 100, 1000 (not arbitrary numbers)
+                naabu_cmd.extend(['-tp', '1000'])  # Top 1000 ports
 
             phase_results['naabu'] = self.run_command(
                 naabu_cmd,
@@ -608,16 +744,25 @@ class OWASPAuditor:
                 '-t', str(arjun_threads),                # Concurrent threads (5-10)
                 '-d', '2',                               # Delay 2s between requests (avoid WAF)
                 '--stable',                              # Stable mode for fewer false positives
-                '-o', os.path.join(self.output_dir, 'arjun.json'),
-                '-oJ',                                   # JSON output
+                '-oJ', os.path.join(self.output_dir, 'arjun.json'),  # JSON output (combines -o and -oJ)
                 '-q'                                     # Quiet mode
             ]
-            phase_results['arjun'] = self.run_command(
+            arjun_result = self.run_command(
                 arjun_cmd,
                 'arjun_scan.txt',
                 'Arjun - HTTP Parameter Discovery - OPTIMIZED',
                 300
             )
+
+            # Check if Arjun failed (commonly due to WAF blocking or rate limiting)
+            if arjun_result and not arjun_result.get('success'):
+                stderr = arjun_result.get('stderr', '')
+                if 'AttributeError' in stderr and 'status_code' in stderr:
+                    print(f"{Colors.YELLOW}[!] Arjun failed - Target may be protected by WAF or rate limiting{Colors.RESET}")
+                    arjun_result['error'] = 'Arjun incompatible with target (WAF/rate-limiting likely)'
+                    arjun_result['skipped_reason'] = 'tool_incompatibility'
+
+            phase_results['arjun'] = arjun_result
 
         self.results['reconnaissance'] = phase_results
         return phase_results
@@ -635,30 +780,42 @@ class OWASPAuditor:
         if self.tools_available.get('nikto'):
             try:
                 # Optimized Nikto command based on best practices:
-                # -ssl: Force SSL/TLS mode
+                # -ssl: Force SSL/TLS mode (only for HTTPS targets)
                 # -Tuning 2b3: Focus on misconfig(2), software id(b), info disclosure(3)
-                # -timeout 30: Prevent hanging on slow responses
-                # -Pause 1: Rate limit to avoid WAF blocks
-                # -maxtime 10m: Cap total runtime
+                # -timeout: OPTIMIZADO - 15s (reducido de 30s) para evitar hangs
+                # -Pause: OPTIMIZADO - 2s (aumentado de 1s) para evitar rate limiting
+                # -maxtime: OPTIMIZADO - 5m (reducido de 10m) para scans más rápidos
                 # -followredirects: Follow 301/302 to scan real target
                 # -Display V: Verbose output for debugging
+
+                # Determinar si target usa HTTPS
+                from urllib.parse import urlparse
+                parsed_target = urlparse(self.target)
+                is_https = parsed_target.scheme == 'https'
+
                 nikto_cmd = [
                     'nikto',
-                    '-h', self.target,
-                    '-ssl',
-                    '-Tuning', '2b3',
-                    '-timeout', '30',
-                    '-Pause', '1',
-                    '-maxtime', '10m',
+                    '-h', self.target
+                ]
+
+                # Solo agregar -ssl si el target es HTTPS
+                if is_https:
+                    nikto_cmd.append('-ssl')
+
+                nikto_cmd.extend([
+                    '-Tuning', '1245789',  # FIXED: 1=Interesting, 2=Misconfig, 4=Injection, 5=RFI, 7=RFI-Wide, 8=RCE, 9=SQLi (exclude 6=DoS, 0=Upload, x=reverse)
+                    '-timeout', '15',      # OPTIMIZADO: Reducido de 30 a 15
+                    '-Pause', '2',         # OPTIMIZADO: Aumentado de 1 a 2
+                    '-maxtime', '5m',      # OPTIMIZADO: Reducido de 10m a 5m
                     '-followredirects',
                     '-Display', 'V'
-                ]
+                ])
                 
                 phase_results['nikto'] = self.run_command(
                     nikto_cmd,
                     'nikto_scan.txt',
                     'Nikto Web Server Scan (misconfig + fingerprint + info disclosure)',
-                    660  # 11 minutes (maxtime + buffer)
+                    900  # 15 minutes (increased from 11min to prevent timeouts)
                 )
             except Exception as e:
                 print(f"{Colors.RED}[!] Nikto failed: {e} - Continuing with other tools{Colors.RESET}")
@@ -669,43 +826,55 @@ class OWASPAuditor:
             try:
                 # Optimized Nuclei configuration based on ProjectDiscovery docs:
                 # -as (automatic-scan): Auto technology detection and matching templates
-                # -severity: Focus on high-impact findings
-                # -etags: Exclude slow/noisy tags (dos, fuzz, intrusive)
-                # -timeout: Prevent hanging on slow responses
-                # -retries: Retry failed requests
+                # -severity: OPTIMIZADO - Incluye INFO para información valiosa (headers, tech stack)
+                # -etags: Solo excluir DoS (permitir fuzz e intrusive para XSS/SQLi)
+                # -timeout: OPTIMIZADO - 20s para evitar falsos negativos en sites lentos
+                # -retries: OPTIMIZADO - 3 reintentos para mejor cobertura
                 # -rl (rate-limit): Requests per second
-                # -c (concurrency): Parallel template execution
+                # -c (concurrency): OPTIMIZADO - Más concurrencia para velocidad
                 # -bs (bulk-size): Hosts per template (1 for single target)
-                # -mhe (max-host-error): Skip after N errors
+                # -mhe (max-host-error): Mayor tolerancia a errores
                 # -silent: Clean output
-                # -stats: Real-time progress (optional)
                 nuclei_cmd = [
                     'nuclei',
                     '-u', self.target,
                     '-as',  # Automatic scan with tech detection
-                    '-severity', 'critical,high,medium',
-                    '-etags', 'dos,fuzz,intrusive',  # Exclude noisy templates
-                    '-timeout', '10',  # 10 second timeout per request
-                    '-retries', '1',  # Retry once on failure
+                    '-severity', 'critical,high,medium,low,info',  # OPTIMIZADO: Agregado INFO
+                    '-etags', 'dos',  # Solo excluir DoS (permitir fuzz e intrusive)
+                    '-timeout', '20',  # OPTIMIZADO: Aumentado de 15 a 20
+                    '-retries', '3',   # OPTIMIZADO: Aumentado de 2 a 3
                     '-rl', str(self.nuclei_rate_limit),
-                    '-c', str(self.nuclei_concurrency),
+                    '-c', str(min(self.nuclei_concurrency + 5, 20)),  # OPTIMIZADO: +5 concurrencia (max 20)
                     '-bs', '1',  # Single target optimization
-                    '-mhe', '5',  # Skip after 5 errors
+                    '-mhe', '10',  # Mayor tolerancia a errores
                     '-silent'
                 ]
 
                 # Allow custom templates override
                 if self.options.get('nuclei_templates'):
                     nuclei_cmd.extend(['-t', str(self.options['nuclei_templates'])])
-                # Default to exposures + misconfig if no custom templates
-                elif not any('-as' in str(c) for c in nuclei_cmd):
-                    nuclei_cmd.extend(['-tags', 'exposure,misconfig'])
+                else:
+                    # OPTIMIZADO: Más tags para mejor cobertura
+                    nuclei_cmd.extend([
+                        '-tags', 'exposure,misconfig,cve,xss,sqli,lfi,rce,ssrf,idor,redirect,injection,disclosure,default-login'
+                    ])
+
+                    # OPTIMIZADO: Para deep_scan, agregar templates específicos de CVEs antiguos
+                    if self.deep_scan:
+                        nuclei_cmd.extend([
+                            '-t', 'http/cves/2024/',    # Solo últimos 2-3 años
+                            '-t', 'http/cves/2023/',
+                            '-t', 'http/cves/2022/',    # Opcional: agregar 2022 si necesario
+                            '-t', 'http/vulnerabilities/',
+                            '-t', 'http/exposures/',
+                            '-t', 'http/misconfiguration/'
+                        ])
 
                 phase_results['nuclei'] = self.run_command(
                     nuclei_cmd,
                     'nuclei_scan.txt',
                     'Nuclei Template Scan (auto-detect + optimized)',
-                    600  # 10 minutes (optimized from 15min)
+                    1200  # 20 minutes (increased from 10min to prevent timeouts)
                 )
             except Exception as e:
                 print(f"{Colors.RED}[!] Nuclei failed: {e} - Continuing with other tools{Colors.RESET}")
@@ -714,12 +883,23 @@ class OWASPAuditor:
         # 2.3 SSL/TLS Testing
         if self.tools_available.get('testssl.sh'):
             try:
-                phase_results['ssl_test'] = self.run_command(
-                    ['testssl.sh', '--fast', '--jsonfile', os.path.join(self.output_dir, 'testssl.json'), self.target],
-                    'ssl_test.txt',
-                    'SSL/TLS Security Test',
-                    300
-                )
+                # Solo ejecutar testssl.sh en targets HTTPS
+                from urllib.parse import urlparse
+                parsed = urlparse(self.target)
+                if parsed.scheme == 'https':
+                    # Comando optimizado (sin --fast que está deprecated)
+                    # --quiet: Reduce output verbosity
+                    # --jsonfile: Output JSON for parsing
+                    # --warnings off: No interactive warnings
+                    phase_results['ssl_test'] = self.run_command(
+                        ['testssl.sh', '--quiet', '--warnings', 'off', '--jsonfile', os.path.join(self.output_dir, 'testssl.json'), self.target],
+                        'ssl_test.txt',
+                        'SSL/TLS Security Test',
+                        300
+                    )
+                else:
+                    print(f"{Colors.YELLOW}[!] Skipping testssl.sh - target is not HTTPS{Colors.RESET}")
+                    phase_results['ssl_test'] = {'success': False, 'error': 'Target is not HTTPS'}
             except Exception as e:
                 print(f"{Colors.RED}[!] testssl.sh failed: {e} - Continuing{Colors.RESET}")
                 phase_results['ssl_test'] = {'success': False, 'error': str(e)}
@@ -768,7 +948,7 @@ class OWASPAuditor:
                 ['wapiti', '-u', self.target, '--scope', 'url', '-f', 'json', '-o', os.path.join(self.output_dir, 'wapiti.json')],
                 'wapiti_scan.txt',
                 'Wapiti - Web Application Scanner',
-                600
+                900  # 15 minutes (increased from 10min to prevent timeouts)
             )
 
         # 3.4 Python-based scanners (our custom tools)
@@ -795,17 +975,70 @@ class OWASPAuditor:
         # 3.5 Dalfox - Advanced XSS Scanner (from WebHackersWeapons - OPTIMIZED)
         if self.tools_available.get('dalfox'):
             print(f"{Colors.MAGENTA}[*] Running Dalfox XSS Scanner{Colors.RESET}")
-            dalfox_cmd = [
-                'dalfox',
-                'url', self.target,
-                '--silence',
-                '--no-color',
-                '--skip-bav',               # Skip browser verification (no interactive prompt)
-                '--worker', '10',           # 10 concurrent workers (40% faster)
-                '--mining-dom',             # Discover hidden DOM parameters
-                '--blind',                  # Include blind XSS detection
-                '-o', os.path.join(self.output_dir, 'dalfox.txt')
-            ]
+
+            # OPTIMIZADO: Usar URLs de Katana con parámetros si están disponibles
+            katana_file = os.path.join(self.output_dir, 'katana_scan.txt')
+            katana_urls_file = os.path.join(self.output_dir, 'katana_urls_with_params.txt')
+
+            # Extraer solo URLs con parámetros de Katana
+            if os.path.exists(katana_file):
+                try:
+                    with open(katana_file, 'r', errors='ignore') as f:
+                        katana_output = f.read()
+
+                    # Extraer URLs (líneas que empiezan con http y contienen ?)
+                    urls_with_params = [
+                        line.strip()
+                        for line in katana_output.split('\n')
+                        if line.strip().startswith('http') and '?' in line
+                    ]
+
+                    if urls_with_params:
+                        # Guardar URLs con parámetros en archivo
+                        with open(katana_urls_file, 'w') as f:
+                            f.write('\n'.join(urls_with_params))
+
+                        print(f"{Colors.GREEN}[+] Using {len(urls_with_params)} URLs from Katana for XSS testing{Colors.RESET}")
+                        use_file_mode = True
+                    else:
+                        use_file_mode = False
+                except Exception as e:
+                    print(f"{Colors.YELLOW}[!] Could not parse Katana URLs: {e}{Colors.RESET}")
+                    use_file_mode = False
+            else:
+                use_file_mode = False
+
+            # Construir comando dalfox
+            if use_file_mode:
+                # Modo file: Usar URLs de Katana
+                dalfox_cmd = [
+                    'dalfox',
+                    'file', katana_urls_file,  # OPTIMIZADO: Usar archivo con URLs
+                    '--silence',
+                    '--no-color',
+                    '--skip-bav',               # Skip browser verification
+                    '--worker', '15',           # OPTIMIZADO: Más workers (de 10 a 15)
+                    '--mining-dom',             # Discover hidden DOM parameters
+                    '--blind',                  # Include blind XSS detection
+                    '--only-poc',               # OPTIMIZADO: Solo POCs confirmados
+                    '-o', os.path.join(self.output_dir, 'dalfox.txt')
+                ]
+            else:
+                # Modo URL: Fallback a target directo
+                print(f"{Colors.YELLOW}[!] Katana URLs not available, using target URL{Colors.RESET}")
+                dalfox_cmd = [
+                    'dalfox',
+                    'url', self.target,
+                    '--silence',
+                    '--no-color',
+                    '--skip-bav',
+                    '--worker', '15',           # OPTIMIZADO: Más workers
+                    '--mining-dom',
+                    '--blind',
+                    '--only-poc',               # OPTIMIZADO: Solo POCs confirmados
+                    '-o', os.path.join(self.output_dir, 'dalfox.txt')
+                ]
+
             phase_results['dalfox'] = self.run_command(
                 dalfox_cmd,
                 'dalfox_scan.txt',
@@ -813,24 +1046,54 @@ class OWASPAuditor:
                 600
             )
 
+        # 3.5.1 LFI/Path Traversal Scanner (NEW - OPTIMIZED)
+        print(f"{Colors.MAGENTA}[*] Running LFI/Path Traversal Scanner{Colors.RESET}")
+        lfi_results = self.run_lfi_scanner()
+        if lfi_results:
+            phase_results['lfi_scanner'] = {
+                'success': True,
+                'vulnerabilities_found': len(lfi_results)
+            }
+            # Guardar resultados
+            lfi_output_file = os.path.join(self.output_dir, 'lfi_scan.json')
+            with open(lfi_output_file, 'w') as f:
+                json.dump({
+                    'url': self.target,
+                    'vulnerabilities': lfi_results,
+                    'total_findings': len(lfi_results)
+                }, f, indent=2)
+            print(f"{Colors.GREEN}[+] LFI Scanner found {len(lfi_results)} vulnerabilities{Colors.RESET}")
+        else:
+            phase_results['lfi_scanner'] = {'success': True, 'vulnerabilities_found': 0}
+
         # 3.6 Ghauri - Advanced SQL Injection (SQLMap alternative - OPTIMIZED)
         if self.tools_available.get('ghauri'):
-            print(f"{Colors.MAGENTA}[*] Running Ghauri SQLi Scanner{Colors.RESET}")
-            ghauri_bin = getattr(self, 'ghauri_path', 'ghauri')
-            ghauri_cmd = [
-                ghauri_bin,
-                '-u', self.target,
-                '--batch',
-                '--level', str(self.sqlmap_level),
-                '--threads', '3',           # Concurrent requests (50% faster)
-                '--confirm'                 # Validate injected payloads
-            ]
-            phase_results['ghauri'] = self.run_command(
-                ghauri_cmd,
-                'ghauri_scan.txt',
-                'Ghauri - Advanced SQL Injection Scanner',
-                600
-            )
+            # Solo ejecutar Ghauri si el target tiene parámetros GET
+            from urllib.parse import urlparse, parse_qs
+            parsed = urlparse(self.target)
+            has_params = bool(parsed.query and parse_qs(parsed.query))
+
+            if has_params:
+                print(f"{Colors.MAGENTA}[*] Running Ghauri SQLi Scanner{Colors.RESET}")
+                ghauri_bin = getattr(self, 'ghauri_path', 'ghauri')
+                ghauri_cmd = [
+                    ghauri_bin,
+                    '-u', self.target,
+                    '--batch',
+                    '--level', str(self.sqlmap_level),
+                    '--threads', '3',           # Concurrent requests (50% faster)
+                    '--confirm'                 # Validate injected payloads
+                ]
+                phase_results['ghauri'] = self.run_command(
+                    ghauri_cmd,
+                    'ghauri_scan.txt',
+                    'Ghauri - Advanced SQL Injection Scanner',
+                    600
+                )
+            else:
+                print(f"{Colors.YELLOW}[!] Skipping Ghauri - No GET parameters found in target URL{Colors.RESET}")
+                print(f"{Colors.YELLOW}    Ghauri needs parameters to test (e.g., ?id=1). Use Arjun first to discover parameters.{Colors.RESET}")
+                phase_results['ghauri'] = {'success': False, 'error': 'No GET parameters found'}
 
         self.results['injection_testing'] = phase_results
         return phase_results
@@ -1004,7 +1267,7 @@ class OWASPAuditor:
     def phase_06_cms_detection(self):
         """Phase 6: CMS Detection & Scanning (OWASP A06 - Vulnerable Components)"""
         print(f"\n{Colors.BOLD}{Colors.CYAN}{'='*70}")
-        print(f"PHASE 6: CMS DETECTION (wpscan for WordPress, custom CMS scanners)")
+        print(f"PHASE 6: CMS DETECTION (Custom WordPress scanner, Laravel, Drupal, Joomla)")
         print(f"OWASP A06:2021 - Vulnerable and Outdated Components")
         print(f"{'='*70}{Colors.RESET}\n")
 
@@ -1016,45 +1279,28 @@ class OWASPAuditor:
         is_drupal = 'Drupal' in self.technologies
         is_joomla = 'Joomla' in self.technologies
 
-        # 6.1 WordPress Scan - OPTIMIZED
-        if is_wordpress and self.tools_available.get('wpscan'):
-            print(f"{Colors.YELLOW}[*] WordPress detected - running WPScan (OPTIMIZED){Colors.RESET}")
-            
-            # Optimized enumeration based on scan mode
-            enumerate_flags = 'vp,vt,tt,cb,dbe,u[1-10]' if self.deep_scan else 'vp,vt,u[1-5]'
-            max_threads = 10 if self.deep_scan else 5
-            throttle = 100 if self.deep_scan else 50  # Requests per second
-            
-            wpscan_cmd = [
-                'wpscan',
-                '--url', self.target,
-                '--enumerate', enumerate_flags,
-                '--random-user-agent',
-                '--max-threads', str(max_threads),
-                '--throttle', str(throttle),
-                '--request-timeout', '30',
-                '--connect-timeout', '30',
-                '--max-scan-duration', '600',  # 10 min max
-                '--disable-tls-checks',  # Speed up HTTPS
-                '--format', 'json',
-                '--output', os.path.join(self.output_dir, 'wpscan.json')
-            ]
-
-            if self.wpscan_api_token:
-                wpscan_cmd.extend(['--api-token', self.wpscan_api_token])
-            
-            # Aggressive plugin detection for deep scan
-            if self.deep_scan:
-                wpscan_cmd.extend(['--plugins-detection', 'aggressive'])
-
-            phase_results['wpscan'] = self.run_command(
-                wpscan_cmd,
-                'wpscan.txt',
-                'WPScan - WordPress Security Scanner - OPTIMIZED',
-                700  # Increased timeout for comprehensive scan
-            )
-        elif is_wordpress:
-            print(f"{Colors.YELLOW}[*] WordPress specified but WPScan not available{Colors.RESET}")
+        # 6.1 WordPress Scan - Custom Scanner (Better than WPScan)
+        if is_wordpress:
+            print(f"{Colors.YELLOW}[*] WordPress detected - running Custom WordPress Scanner{Colors.RESET}")
+            try:
+                from scanners.wordpress_scanner import WordPressScanner
+                wp_scanner = WordPressScanner(self.target, self.output_dir)
+                wp_vulns = wp_scanner.scan()
+                
+                phase_results['wordpress_scanner'] = {
+                    'success': True,
+                    'vulnerabilities': len(wp_vulns),
+                    'wordpress_version': wp_scanner.wp_version,
+                    'plugins_found': len(wp_scanner.plugins),
+                    'themes_found': len(wp_scanner.themes)
+                }
+                print(f"{Colors.GREEN}[✓] WordPress scan completed - Found {len(wp_vulns)} vulnerabilities{Colors.RESET}")
+                print(f"    WordPress Version: {wp_scanner.wp_version or 'Unknown'}")
+                print(f"    Plugins: {len(wp_scanner.plugins)}, Themes: {len(wp_scanner.themes)}")
+                
+            except Exception as e:
+                print(f"{Colors.RED}[!] Error in WordPress scanning: {e}{Colors.RESET}")
+                phase_results['wordpress_scanner'] = {'success': False, 'error': str(e)}
 
         # 6.2 Laravel-specific checks
         if is_laravel:
@@ -1227,12 +1473,22 @@ class OWASPAuditor:
                 '-oT', arjun_output,
                 '--stable'
             ]
-            phase_results['arjun'] = self.run_command(
+            arjun_result = self.run_command(
                 arjun_cmd,
                 'arjun_discovery.txt',
                 'Hidden Parameter Discovery',
                 90  # 1.5 minutes
             )
+
+            # Check if Arjun failed (commonly due to WAF blocking or rate limiting)
+            if arjun_result and not arjun_result.get('success'):
+                stderr = arjun_result.get('stderr', '')
+                if 'AttributeError' in stderr and 'status_code' in stderr:
+                    print(f"{Colors.YELLOW}[!] Arjun failed - Target may be protected by WAF or rate limiting{Colors.RESET}")
+                    arjun_result['error'] = 'Arjun incompatible with target (WAF/rate-limiting likely)'
+                    arjun_result['skipped_reason'] = 'tool_incompatibility'
+
+            phase_results['arjun'] = arjun_result
 
         # Summary
         print(f"\n{Colors.BOLD}{Colors.GREEN}Phase 7 Summary:{Colors.RESET}")
@@ -1816,6 +2072,34 @@ class OWASPAuditor:
                                 'emoji': '💉'
                             })
 
+        # 2.5 Extract from SQLMap Intelligent (JSON format)
+        sqlmap_intelligent = os.path.join(self.output_dir, 'sqlmap_intelligent.json')
+        if os.path.exists(sqlmap_intelligent):
+            try:
+                with open(sqlmap_intelligent, 'r') as f:
+                    data = json.load(f)
+                    if data.get('vulnerabilities'):
+                        for vuln in data['vulnerabilities']:
+                            vulnerabilities.append({
+                                'type': 'SQL Injection',
+                                'severity': 'CRITICAL',
+                                'name': vuln.get('name', 'SQL Injection'),
+                                'description': vuln.get('description', 'SQL Injection vulnerability detected'),
+                                'database': vuln.get('database', 'Unknown'),
+                                'parameter': vuln.get('parameter'),
+                                'injection_type': vuln.get('injection_type', 'Unknown'),
+                                'url': vuln.get('url', self.target),
+                                'payload': vuln.get('payload', ''),
+                                'source': 'SQLMap (Intelligent)',
+                                'verification': vuln.get('verification', f"sqlmap -u '{vuln.get('url', self.target)}' -p {vuln.get('parameter', 'id')} --batch"),
+                                'recommendation': vuln.get('recommendation', 'Use prepared statements'),
+                                'cwe_id': vuln.get('cwe_id', 'CWE-89'),
+                                'file': sqlmap_intelligent,
+                                'emoji': '💉'
+                            })
+            except Exception as e:
+                print(f"{Colors.YELLOW}[!] Error parsing SQLMap Intelligent: {e}{Colors.RESET}")
+
         # 3. Extract from custom SQLi scanner
         custom_sqli = os.path.join(self.output_dir, 'custom_sqli.json')
         if os.path.exists(custom_sqli):
@@ -1865,6 +2149,83 @@ class OWASPAuditor:
                             })
             except:
                 pass
+
+        # 4.5 Extract from Dalfox (XSS Scanner)
+        dalfox_file = os.path.join(self.output_dir, 'dalfox.txt')
+        if os.path.exists(dalfox_file):
+            try:
+                with open(dalfox_file, 'r') as f:
+                    for line in f:
+                        # Parse Dalfox POC format: [POC][V][GET][inHTML-URL] http://...
+                        if line.startswith('[POC]'):
+                            try:
+                                parts = line.strip().split('] ')
+                                if len(parts) >= 2:
+                                    # Extract POC type: V (Verified) or R (Reflected)
+                                    poc_info = line[1:line.index(']', 1)]  # Gets [POC][V][GET][inHTML-URL
+                                    verified = '[V]' in poc_info
+
+                                    # Extract URL (last part after all brackets)
+                                    url = parts[-1].strip()
+
+                                    # Extract parameter from URL
+                                    param = 'unknown'
+                                    if '?' in url:
+                                        param_part = url.split('?')[1]
+                                        if '=' in param_part:
+                                            param = param_part.split('=')[0]
+
+                                    vulnerabilities.append({
+                                        'type': 'Cross-Site Scripting (XSS)',
+                                        'severity': 'HIGH',
+                                        'description': f"XSS found in parameter '{param}' - {'Verified POC' if verified else 'Reflected'}",
+                                        'parameter': param,
+                                        'url': url.split('?')[0] if '?' in url else url,
+                                        'poc_url': url,
+                                        'verification_status': 'Verified' if verified else 'Reflected',
+                                        'source': 'Dalfox',
+                                        'verification': f"curl '{url}'",
+                                        'recommendation': '1. Sanitize user input\n2. Use Content-Security-Policy headers\n3. Encode output data\n4. Validate input on server-side',
+                                        'cwe_id': 'CWE-79',
+                                        'file': dalfox_file,
+                                        'emoji': '⚡'
+                                    })
+                            except Exception as e:
+                                print(f"{Colors.YELLOW}[!] Error parsing Dalfox line: {e}{Colors.RESET}")
+            except Exception as e:
+                print(f"{Colors.YELLOW}[!] Error reading Dalfox file: {e}{Colors.RESET}")
+
+        # 4.1 Extract from LFI Scanner (NEW)
+        lfi_scan = os.path.join(self.output_dir, 'lfi_scan.json')
+        if os.path.exists(lfi_scan):
+            try:
+                with open(lfi_scan, 'r') as f:
+                    data = json.load(f)
+                    if data.get('vulnerabilities'):
+                        for vuln in data['vulnerabilities']:
+                            vulnerabilities.append({
+                                'type': vuln.get('type', 'Local File Inclusion (LFI)'),
+                                'severity': vuln.get('severity', 'CRITICAL'),
+                                'description': vuln.get('description', 'LFI vulnerability detected'),
+                                'parameter': vuln.get('parameter'),
+                                'payload': vuln.get('payload'),
+                                'url': vuln.get('url', self.target),
+                                'evidence': vuln.get('evidence', ''),
+                                'source': 'Custom LFI Scanner',
+                                'verification': vuln.get('verification', f"curl '{vuln.get('test_url', self.target)}' | head -20"),
+                                'recommendation': vuln.get('recommendation', 'Validate and sanitize file path inputs'),
+                                'cwe_id': vuln.get('cwe_id', 'CWE-22'),
+                                'manual': [
+                                    f"1. Test URL: {vuln.get('test_url', self.target)}",
+                                    f"2. Parameter: {vuln.get('parameter', 'unknown')}",
+                                    f"3. Payload: {vuln.get('payload', '../../../etc/passwd')}",
+                                    "4. Check if sensitive files are accessible"
+                                ],
+                                'file': lfi_scan,
+                                'emoji': '📁'
+                            })
+            except Exception as e:
+                print(f"{Colors.YELLOW}[!] Error parsing LFI scan: {e}{Colors.RESET}")
 
         # 5. Extract from Nuclei
         nuclei_file = os.path.join(self.output_dir, 'nuclei_scan.txt')
@@ -1916,7 +2277,7 @@ class OWASPAuditor:
 
         vulnerabilities.extend(sensitive_paths[:5])  # Add max 5 sensitive paths
 
-        # 7. Extract from WordPress scanner
+        # 7. Extract from Custom WordPress Scanner
         wordpress_scan = os.path.join(self.output_dir, 'wordpress_scan.json')
         if os.path.exists(wordpress_scan):
             try:
@@ -1952,7 +2313,7 @@ class OWASPAuditor:
 
                             vulnerabilities.append(vuln_entry)
             except Exception as e:
-                print(f"[!] Error extracting WordPress vulnerabilities: {e}")
+                print(f"[!] Error parsing Custom WordPress scan results: {e}")
 
         # 8. Extract from Laravel/PHP scanner
         laravel_scan = os.path.join(self.output_dir, 'laravel_scan.json')

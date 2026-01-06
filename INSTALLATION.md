@@ -693,4 +693,290 @@ curl -k https://opt.cajamag.com.co/health
 
 ## Docker Deployment (Alternative)
 
-See [docker/docker-compose.yml](docker/docker-compose.yml) for containerized deployment.
+Complete Docker setup with all dependencies, tools, and services pre-configured.
+
+### Requirements
+
+- Docker Engine 20.10+
+- Docker Compose 2.0+
+- 8GB RAM minimum
+- 20GB disk space
+
+### Quick Start (Local MySQL)
+
+```bash
+cd docker
+./start.sh
+```
+
+**What it does:**
+1. Generates secure keys automatically
+2. Creates `.env` from template
+3. Builds all Docker images (~15-20 min first time)
+4. Starts all services (MySQL, Redis, Backend, Celery, Frontend)
+
+**Access:**
+- Frontend: http://localhost:3000
+- API Docs: http://localhost:8000/docs
+- Credentials: `admin@openpentest.com` / `admin123`
+
+---
+
+### Manual Setup
+
+#### 1. Generate Security Keys
+
+```bash
+cd docker
+./generate-keys.sh --save
+```
+
+Or generate manually:
+
+```bash
+openssl rand -hex 32  # SECRET_KEY
+openssl rand -hex 32  # NEXTAUTH_SECRET
+python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"  # ENCRYPTION_KEY
+```
+
+#### 2. Configure Environment
+
+Edit `docker/.env`:
+
+```env
+# Database (local container)
+DB_HOST=mysql
+DB_USER=openpentest
+DB_PASSWORD=your_secure_password
+DB_NAME=openpentest
+
+# Security keys (generated above)
+SECRET_KEY=your_generated_secret_key
+NEXTAUTH_SECRET=your_generated_nextauth_secret
+ENCRYPTION_KEY=your_generated_encryption_key
+
+# Passwords
+MYSQL_ROOT_PASSWORD=your_root_password
+```
+
+#### 3. Build and Start
+
+```bash
+# Build images
+docker-compose build
+
+# Start with local MySQL
+docker-compose --profile local-db up -d
+
+# Check status
+docker-compose ps
+```
+
+#### 4. Verify Health
+
+```bash
+curl http://localhost:8000/health
+```
+
+Expected:
+```json
+{
+  "status": "healthy",
+  "database_connected": true,
+  "redis_connected": true,
+  "celery_workers": 1
+}
+```
+
+---
+
+### External Database Setup
+
+Use an existing MySQL server instead of Docker container.
+
+#### 1. Configure Database
+
+```sql
+-- On your external MySQL server
+CREATE DATABASE openpentest CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'openpentest'@'%' IDENTIFIED BY 'your_password';
+GRANT ALL PRIVILEGES ON openpentest.* TO 'openpentest'@'%';
+FLUSH PRIVILEGES;
+```
+
+#### 2. Import Schema
+
+```bash
+# From your external server or workstation
+mysql -h your-mysql-server.com -u openpentest -p openpentest < backend/database_structure.sql
+
+# Apply migrations
+for f in backend/migrations/*.sql; do
+  mysql -h your-mysql-server.com -u openpentest -p openpentest < "$f"
+done
+```
+
+#### 3. Update Environment
+
+Edit `docker/.env`:
+
+```env
+# Point to external database
+DB_HOST=your-mysql-server.com  # or IP: 192.168.1.100
+DB_PORT=3306
+DB_USER=openpentest
+DB_PASSWORD=your_password
+DB_NAME=openpentest
+```
+
+#### 4. Start Without Local MySQL
+
+```bash
+# MySQL container will NOT start
+docker-compose up -d
+```
+
+---
+
+### Service Management
+
+```bash
+# Start all services
+docker-compose up -d
+
+# Stop all services
+docker-compose down
+
+# View logs
+docker-compose logs -f
+
+# View specific service logs
+docker-compose logs -f backend
+docker-compose logs -f celery
+
+# Restart specific service
+docker-compose restart backend
+
+# Rebuild after code changes
+docker-compose up -d --build
+```
+
+---
+
+### Makefile Commands
+
+```bash
+make setup          # Complete first-time setup
+make up             # Start all services
+make down           # Stop all services
+make logs           # View all logs
+make health         # Check service health
+make backend        # View backend logs
+make celery         # View Celery logs
+make db-backup      # Backup MySQL database
+make db-shell       # Open MySQL shell
+```
+
+---
+
+### Production Deployment
+
+#### 1. Update Environment
+
+Edit `docker/.env`:
+
+```env
+# Production URLs
+NEXTAUTH_URL=https://opt.yourdomain.com
+NEXT_PUBLIC_API_URL=https://opt.yourdomain.com
+NEXT_PUBLIC_FRONTEND_URL=https://opt.yourdomain.com
+ALLOWED_ORIGINS=https://opt.yourdomain.com
+
+# Strong passwords
+MYSQL_ROOT_PASSWORD=<strong_random_password>
+DB_PASSWORD=<strong_random_password>
+
+# Regenerate keys for production
+SECRET_KEY=$(openssl rand -hex 32)
+NEXTAUTH_SECRET=$(openssl rand -hex 32)
+ENCRYPTION_KEY=<generate_with_fernet>
+```
+
+#### 2. Build for Production
+
+```bash
+docker-compose build --no-cache
+docker-compose up -d
+```
+
+#### 3. Add Nginx Reverse Proxy
+
+Create `/etc/nginx/sites-available/openpentest`:
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name opt.yourdomain.com;
+
+    ssl_certificate /etc/ssl/opt/fullchain.pem;
+    ssl_certificate_key /etc/ssl/opt/privkey.pem;
+
+    # Frontend
+    location / {
+        proxy_pass http://localhost:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+
+    # Backend API
+    location ~ ^/(health|docs|scans|endpoints|tools|ai|users|reports) {
+        proxy_pass http://localhost:8000;
+        proxy_set_header Host $host;
+        proxy_read_timeout 300s;
+    }
+}
+```
+
+Enable and restart:
+
+```bash
+sudo ln -s /etc/nginx/sites-available/openpentest /etc/nginx/sites-enabled/
+sudo nginx -t
+sudo systemctl restart nginx
+```
+
+---
+
+### Troubleshooting
+
+| Issue | Solution |
+|-------|----------|
+| **Scans stuck in "QUEUED"** | `docker-compose restart celery` |
+| **Database connection error** | Check MySQL is running: `docker-compose ps mysql` |
+| **Port already in use** | Change ports in `.env`: `BACKEND_PORT=8001` |
+| **Out of memory** | Increase Docker memory limit to 8GB minimum |
+| **Permission errors** | `docker-compose exec backend chmod -R 777 /app/storage/scans` |
+
+---
+
+### What's Included
+
+**Services:**
+- MySQL 8.0 (optional, can use external DB)
+- Redis 7 (cache & Celery broker)
+- Backend (FastAPI + all security tools)
+- Celery Worker (background scans)
+- Frontend (Next.js)
+
+**Pre-installed Tools:**
+- Reconnaissance: Nmap, Subfinder, Httpx, Katana, Naabu
+- Vulnerability Scanning: Nuclei, Nikto, Wapiti
+- Directory Enumeration: Gobuster, Dirb, Ffuf, Dirsearch
+- Injection Testing: SQLMap, Commix, Dalfox, Ghauri, Arjun
+- Authentication: Hydra, Medusa
+- Specialized: WPScan, Testssl.sh, SSLyze
+
+**Documentation:**
+- Complete guide: [docker/README.md](docker/README.md)
+- Key management: [docker/KEYS.md](docker/KEYS.md)
+- Database options: Local vs External MySQL

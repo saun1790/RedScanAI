@@ -1,12 +1,12 @@
 {
   "cwe": null,
-  "vuln_type": "Web Security: Exposed Sensitive File",
-  "finding_summary": "clientaccesspolicy.xml is publicly accessible",
+  "vuln_type": "Web Security: Server Version Disclosure",
+  "finding_summary": "Server header exposes: Apache/2.4.62 (Rocky Linux) OpenSSL/3.2.2",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.35,
+    "confidence": 0.95,
     "explanation": "",
-    "poc": "This PoC shows how to verify the finding on the specific target and how to determine whether it is actually vulnerable:\n\n1) Confirm the file is accessible on the reported host:\n\n   curl -i http://testphp.vulnweb.com/clientaccesspolicy.xml\n\n   or using a raw HTTP request:\n\n   GET /clientaccesspolicy.xml HTTP/1.1\n   Host: testphp.vulnweb.com\n   Connection: close\n\n2) Observe the actual behavior on this target:\n   - If the server returns HTTP/200 with an XML body, the file is indeed publicly accessible (as the scanner reported).\n   - If you see a 404/403 or non-XML content, the original finding may be outdated or inaccurate.\n\n3) Inspect the returned XML for risky patterns. You are specifically looking for combinations such as:\n\n   <?xml version=\"1.0\" encoding=\"utf-8\"?>\n   <access-policy>\n     <cross-domain-access>\n       <policy>\n         <allow-from http-request-headers=\"*\">\n           <domain uri=\"*\" />\n         </allow-from>\n         <grant-to>\n           <resource path=\"/\" include-subpaths=\"true\" />\n         </grant-to>\n       </policy>\n     </cross-domain-access>\n   </access-policy>\n\n   Risk indicators include, for example:\n   - <domain uri=\"*\" /> (any origin allowed), or many untrusted domains.\n   - <resource path=\"/\" include-subpaths=\"true\" /> (full site exposure).\n   - http-request-headers=\"*\" (overly broad header access).\n\n4) Classification based on what you actually observe on this host:\n   - If the policy is restrictive (e.g., only specific trusted domains, limited pat"
+    "poc": "curl -I https://sentrix.cajamag.com.co\n# Look for the 'Server' header in the response, e.g.:\n# Server: Apache/2.4.62 (Rocky Linux) OpenSSL/3.2.2"
   },
-  "timestamp": "2026-01-04T16:43:34.049303+00:00"
+  "timestamp": "2026-01-05T20:12:59.122063+00:00"
 }

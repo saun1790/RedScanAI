@@ -27,8 +27,10 @@
       "Web Security: Active Test Finding",
       "Web Security: Server Version Disclosure",
       "Web Security: Insecure Connection",
-      "WAF/Firewall: Dangerous HTTP Method Enabled"
+      "WAF/Firewall: Dangerous HTTP Method Enabled",
+      "Laravel/PHP: Debug Endpoint Exposed",
+      "Laravel/PHP: Exposed Storage Directory"
     ]
   },
-  "total": 105
+  "total": 122
 }

@@ -132,13 +132,32 @@ class Scan(Base):
     useExploitAgent = Column(Boolean, nullable=False, default=False)
     agentMaxIterations = Column(Integer, nullable=False, default=5)
 
-    # Results
+    # Results - Raw counts (ungrouped, from scanners)
     totalVulnerabilities = Column(Integer, nullable=True)
+    rawCriticalCount = Column(Integer, nullable=True)
+    rawHighCount = Column(Integer, nullable=True)
+    rawMediumCount = Column(Integer, nullable=True)
+    rawLowCount = Column(Integer, nullable=True)
+    rawInfoCount = Column(Integer, nullable=True)
+
+    # Results - Grouped counts (for display/deduplication)
     criticalCount = Column(Integer, nullable=True)
     highCount = Column(Integer, nullable=True)
     mediumCount = Column(Integer, nullable=True)
     lowCount = Column(Integer, nullable=True)
     infoCount = Column(Integer, nullable=True)
+
+    # Risk Scores
+    scannerRawScore = Column(Integer, nullable=True)  # Always calculated from raw findings
+    aiValidatedScore = Column(Integer, nullable=True)  # Only if useAI=true, based on confidence
+
+    # AI Validation Stats (only if useAI=true)
+    aiValidatedCount = Column(Integer, nullable=True)  # Vulnerabilities validated by AI
+    aiUnvalidatedCount = Column(Integer, nullable=True)  # Skipped due to budget/errors
+    aiConfirmedCritical = Column(Integer, nullable=True)  # AI confirmed with high confidence
+    aiConfirmedHigh = Column(Integer, nullable=True)
+    aiConfirmedMedium = Column(Integer, nullable=True)
+    aiConfirmedLow = Column(Integer, nullable=True)
 
     # Timing
     startedAt = Column(DateTime, nullable=True)

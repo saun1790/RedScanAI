@@ -21,6 +21,13 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { toast } from 'sonner'
 import AgentSelector from '@/components/ai/AgentSelector'
 
@@ -781,13 +788,12 @@ export default function NewScanPage() {
                           <Label htmlFor="useExploitAgent" className="text-base font-semibold text-red-700 dark:text-red-300 flex items-center gap-2">
                             🤖 Enable Exploit Agent Mode
                           </Label>
-                          <p className="text-sm text-red-600 dark:text-red-400 mt-1">
-                            <strong>Advanced:</strong> The AI will EXECUTE real commands (curl, sqlmap, nuclei, etc.) 
-                            to validate vulnerabilities. This provides more accurate results but takes longer.
+                          <p className="text-xs text-red-600 dark:text-red-400 mt-1">
+                            Execute real commands to validate vulnerabilities with proof-of-concept testing
                           </p>
                         </div>
                       </div>
-                      
+
                       {formData.useExploitAgent && (
                         <div className="mt-4 space-y-4">
                           {/* AI Agent Selector */}
@@ -801,17 +807,21 @@ export default function NewScanPage() {
                           {/* Max Iterations */}
                           <div className="space-y-2">
                             <Label className="text-sm font-medium">Max iterations per vulnerability</Label>
-                            <select
-                              value={formData.agentMaxIterations}
-                              onChange={(e) => setFormData({ ...formData, agentMaxIterations: parseInt(e.target.value) })}
-                              className="w-full p-2 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
+                            <Select
+                              value={formData.agentMaxIterations.toString()}
+                              onValueChange={(value) => setFormData({ ...formData, agentMaxIterations: parseInt(value) })}
                             >
-                              <option value={3}>3 iterations (Fast)</option>
-                              <option value={5}>5 iterations (Balanced)</option>
-                              <option value={8}>8 iterations (Thorough)</option>
-                              <option value={10}>10 iterations (Deep)</option>
-                            </select>
-                            <p className="text-xs text-slate-500">
+                              <SelectTrigger className="w-full h-12 text-base bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent className="bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700">
+                                <SelectItem value="3" className="text-base cursor-pointer">3 iterations (Fast)</SelectItem>
+                                <SelectItem value="5" className="text-base cursor-pointer">5 iterations (Balanced)</SelectItem>
+                                <SelectItem value="8" className="text-base cursor-pointer">8 iterations (Thorough)</SelectItem>
+                                <SelectItem value="10" className="text-base cursor-pointer">10 iterations (Deep)</SelectItem>
+                              </SelectContent>
+                            </Select>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
                               More iterations = deeper exploitation attempts, but longer scan time and higher API costs.
                             </p>
                           </div>
