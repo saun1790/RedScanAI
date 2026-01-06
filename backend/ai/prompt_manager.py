@@ -153,9 +153,9 @@ class PromptManager:
     def _write_default_base_prompt(self, path: Path) -> None:
         default_text = (
             "You are an application security expert. Given a vulnerability finding, "
-            "decide if it is a true positive, explain why, propose exploitation steps, "
+            "decide if it is a true positive, explain why briefly, propose exploitation steps, "
             "and provide a PoC when possible. Reply in JSON with keys: is_false_positive, "
-            "confidence (0.0-1.0), explanation, poc (string), poc_command (string), "
+            "confidence (0.0-1.0), explanation (max 2 sentences), poc (string), poc_command (string), "
             "severity_adjustment (CRITICAL|HIGH|MEDIUM|LOW|INFO)."
         )
         path.write_text(default_text)

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 class TokenBudgetManager:
     """Simple token budget estimation and truncation utilities."""
 
-    max_tokens_per_finding: int = 4000
+    max_tokens_per_finding: int = 2000  # Reducido de 4000
 
     @staticmethod
     def estimate_tokens(text: str) -> int:

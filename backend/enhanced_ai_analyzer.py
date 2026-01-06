@@ -216,9 +216,9 @@ class OpenAIProvider(BaseAIProvider):
             "temperature": 0.3,
         }
         if use_completion_tokens:
-            request_body["max_completion_tokens"] = 4096
+            request_body["max_completion_tokens"] = 1500  # Reducido de 4096
         else:
-            request_body["max_tokens"] = 4096
+            request_body["max_tokens"] = 1500  # Reducido de 4096
         
         try:
             response = requests.post(
@@ -277,7 +277,7 @@ class AnthropicProvider(BaseAIProvider):
         
         body = {
             "model": self.model,
-            "max_tokens": 4096,
+            "max_tokens": 1500,  # Reducido de 4096
             "messages": [{"role": "user", "content": prompt}]
         }
         
@@ -340,7 +340,7 @@ class GeminiProvider(BaseAIProvider):
                     "contents": [{"parts": [{"text": full_prompt}]}],
                     "generationConfig": {
                         "temperature": 0.3,
-                        "maxOutputTokens": 4096
+                        "maxOutputTokens": 1500  # Reducido de 4096
                     }
                 },
                 timeout=120

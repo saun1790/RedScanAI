@@ -32,7 +32,8 @@ class LaravelScanner:
         try:
             # Detect Laravel version
             self.detect_laravel_version()
-
+            # Check Laravel directory exposure (improved)
+            self.check_laravel_directory_exposure()
             # Check for debug mode
             self.check_debug_mode()
 
@@ -56,8 +57,8 @@ class LaravelScanner:
 
             # === NEW v6.0 DEEP SCANS ===
             
-            # Check storage directory permissions
-            self.scan_storage_permissions()
+            # Check storage directory permissions (replaced by check_laravel_directory_exposure)
+            # self.scan_storage_permissions() - DISABLED: was causing false positives
 
             # Check debug/admin endpoints
             self.scan_debug_endpoints()
@@ -184,7 +185,64 @@ class LaravelScanner:
         except Exception as e:
             print(f"[!] Error checking debug mode: {e}")
 
-    def check_env_exposure(self):
+    def check_laravel_directory_exposure(self):
+        """Check for exposed Laravel directories with better validation"""
+        print("[*] Checking Laravel directory exposure...")
+
+        laravel_dirs = {
+            '/storage/': 'Storage directory',
+            '/storage/app/': 'Storage app directory',
+            '/storage/logs/': 'Storage logs directory', 
+            '/storage/framework/sessions/': 'Session files',
+            '/storage/framework/cache/': 'Cache directory',
+            '/bootstrap/cache/': 'Bootstrap cache'
+        }
+
+        for directory, description in laravel_dirs.items():
+            try:
+                url = urljoin(self.url, directory)
+                resp = self.session.get(url, timeout=5, verify=False, allow_redirects=False)
+
+                # Solo considerar 200 OK como exposición real
+                if resp.status_code != 200:
+                    continue
+
+                # Verificar si realmente es un directory listing o contenido Laravel
+                content = resp.text.lower()
+                
+                # Indicadores de directory listing verdadero
+                directory_indicators = [
+                    'index of /', 'parent directory', '[dir]', 'directory listing',
+                    '<pre>', 'last modified', 'apache/', 'nginx/'
+                ]
+                
+                # Indicadores de archivos Laravel/PHP reales
+                laravel_indicators = [
+                    '.log', '.php', '.blade.php', 'laravel', 'artisan',
+                    'session_', 'cache_', 'config_'
+                ]
+                
+                is_directory_listing = any(indicator in content for indicator in directory_indicators)
+                has_laravel_files = any(indicator in content for indicator in laravel_indicators)
+                
+                # Solo reportar si hay evidencia real de exposición
+                if is_directory_listing or (has_laravel_files and len(content) > 100):
+                    print(f"[+] Exposed Laravel directory: {directory}")
+                    
+                    severity = 'CRITICAL' if 'session' in directory.lower() else 'HIGH'
+                    
+                    self.vulnerabilities.append({
+                        'type': 'Exposed Storage Directory',
+                        'severity': severity,
+                        'description': f'{description} is publicly accessible with directory listing or files: {directory}',
+                        'url': url,
+                        'recommendation': 'Configure web server to block access to storage/ directories',
+                        'verification': f"curl -I {url}",
+                        'evidence': content[:200] + '...' if len(content) > 200 else content
+                    })
+                
+            except Exception as e:
+                pass  # Skip network errors
         """Check for exposed .env file"""
         print("[*] Checking for .env exposure...")
 
@@ -269,37 +327,61 @@ class LaravelScanner:
         for path, description in sensitive_paths.items():
             try:
                 url = urljoin(self.url, path)
-                resp = self.session.get(url, timeout=5, verify=False, allow_redirects=True)
+                resp = self.session.get(url, timeout=5, verify=False, allow_redirects=False)  # Don't follow redirects
 
+                # Skip if not 200 OK
                 if resp.status_code != 200:
                     continue
 
-                # Descarta HTML genérico
-                ctype = resp.headers.get('Content-Type', '').lower()
-                body = resp.text[:200].lower()
-                if 'text/html' in ctype or body.startswith('<!doctype html') or body.startswith('<html'):
+                # Skip redirects (301, 302, 303, etc.)
+                if 300 <= resp.status_code < 400:
                     continue
 
+                # Validar que el contenido es realmente del tipo esperado
+                ctype = resp.headers.get('Content-Type', '').lower()
+                body = resp.text[:500].lower()  # Aumentar muestra para mejor validación
+                
+                # Descartar HTML/redirects disfrazados
+                if ('text/html' in ctype or 
+                    body.startswith('<!doctype html') or 
+                    body.startswith('<html') or
+                    '<meta http-equiv="refresh"' in body or
+                    'window.location' in body):
+                    continue
+
+                # Validar contenido específico más estricto
                 content_ok = False
                 text = resp.text
 
                 if 'git' in path:
-                    content_ok = '[core]' in text or 'ref:' in text
+                    content_ok = ('[core]' in text or 'ref:' in text) and len(text) > 20
                 elif 'laravel.log' in path:
-                    content_ok = any(w in text.lower() for w in ['exception', 'stack trace', '[error]'])
+                    content_ok = any(w in text.lower() for w in ['exception', 'stack trace', '[error]', 'php', 'laravel']) and len(text) > 100
                 elif 'composer.json' in path:
                     try:
-                        json.loads(text)
-                        content_ok = True
+                        json_data = json.loads(text)
+                        content_ok = 'name' in json_data or 'require' in json_data
                     except Exception:
                         content_ok = False
                 elif 'composer.lock' in path:
-                    content_ok = 'packages' in text
+                    try:
+                        json_data = json.loads(text)
+                        content_ok = 'packages' in json_data and len(json_data.get('packages', [])) > 0
+                    except Exception:
+                        content_ok = False
                 elif 'package.json' in path:
-                    content_ok = 'name' in text and 'version' in text
+                    try:
+                        json_data = json.loads(text)
+                        content_ok = ('name' in json_data or 'dependencies' in json_data) and len(text) > 50
+                    except Exception:
+                        content_ok = False
                 else:
-                    content_ok = len(text) > 50
+                    # Para otros archivos, validar que no sea una página web genérica
+                    content_ok = (len(text) > 50 and 
+                                not any(html_indicator in text.lower() for html_indicator in 
+                                       ['<title>', '<body>', '<head>', '<!doctype', '<script>']))
 
+                # Solo reportar si el contenido es válido
                 if not content_ok:
                     continue
 
@@ -498,14 +580,11 @@ class LaravelScanner:
             print(f"[!] Error checking session security: {e}")
 
     def scan_storage_permissions(self):
-        """Scan for storage directory with weak permissions (v6.0)"""
-        print("[*] Checking storage/ directory permissions and access...")
-
-        storage_paths = [
-            '/storage/',
-            '/storage/logs/',
-            '/storage/app/',
-            '/storage/app/public/',
+        """Scan for storage directory with weak permissions (v6.0) - DEPRECATED"""
+        print("[*] Storage permission scan disabled - replaced by check_laravel_directory_exposure")
+        # This function was causing false positives by detecting redirects as exposures
+        # Use check_laravel_directory_exposure() instead which has better validation
+        return
             '/storage/framework/',
             '/storage/framework/sessions/',
             '/storage/framework/cache/',
