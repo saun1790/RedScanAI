@@ -394,7 +394,7 @@ export default function ToolsPage() {
           <div className="grid grid-cols-4 gap-4">
             <div className="text-center">
               <p className="text-3xl font-bold text-purple-600">
-                {loadingAI ? <Loader2 className="h-8 w-8 animate-spin mx-auto" /> : aiProviders.filter(p => p.configured && p.status === 'active').length}
+                {loadingAI ? <Loader2 className="h-8 w-8 animate-spin mx-auto" /> : aiProviders.filter(p => p.status === 'active').length}
               </p>
               <p className="text-sm text-slate-600 dark:text-slate-400">AI Providers</p>
             </div>

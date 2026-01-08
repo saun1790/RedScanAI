@@ -68,6 +68,9 @@ class AgentLoader:
             print(f"[AgentLoader] Warning: Agents directory not found: {self.agents_dir}")
             return
         
+        # Clear cache before reloading to remove deleted agents
+        self.agents_cache.clear()
+        
         for json_file in self.agents_dir.glob("*.json"):
             try:
                 agent = self._load_agent_from_file(json_file)
@@ -121,22 +124,27 @@ class AgentLoader:
         """
         return self.agents_cache.get(agent_id)
     
-    def get_default_agent(self) -> ConcreteAgent:
+    def get_default_agent(self, prefer_type: str = "passive") -> Optional[ConcreteAgent]:
         """
-        Get default agent (passive-recon-v1)
-        
+        Get default agent - dynamically finds first available agent of preferred type
+
+        Args:
+            prefer_type: Preferred agent type (passive, active, etc.)
+
         Returns:
-            Default ConcreteAgent
+            Default ConcreteAgent or None if not found
         """
-        default = self.get_agent("passive-recon-v1")
-        if default:
-            return default
-        
-        # If default not found, return first available agent
+        # Try to find first agent of preferred type
+        agents_of_type = self.get_agents_by_type(prefer_type)
+        if agents_of_type:
+            return agents_of_type[0]
+
+        # If no agents of preferred type, return first available agent
         if self.agents_cache:
             return list(self.agents_cache.values())[0]
-        
-        raise RuntimeError("No agents available")
+
+        # No agents available at all
+        return None
     
     def list_agents(self) -> List[Dict]:
         """

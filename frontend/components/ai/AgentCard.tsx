@@ -17,7 +17,8 @@ import {
   Lock,
   Unlock,
   FileSearch,
-  Copy
+  Copy,
+  Trash2
 } from 'lucide-react';
 
 interface AgentCardProps {
@@ -34,9 +35,10 @@ interface AgentCardProps {
   };
   onEdit: (agent: any) => void;
   onClone?: (agent: any) => void;
+  onDelete?: (agent: any) => void;
 }
 
-export default function AgentCard({ agent, onEdit, onClone }: AgentCardProps) {
+export default function AgentCard({ agent, onEdit, onClone, onDelete }: AgentCardProps) {
   const [isFlipped, setIsFlipped] = useState(false);
 
   // Get icon and color based on agent type
@@ -201,11 +203,11 @@ export default function AgentCard({ agent, onEdit, onClone }: AgentCardProps) {
           >
             {/* Back Header */}
             <div className="flex items-center justify-between mb-4">
-              <h4 className="text-lg font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-                <Zap className="w-5 h-5" />
+              <h4 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <Zap className="w-4 h-4" />
                 System Prompt
               </h4>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1 flex-nowrap">
                 {onClone && (
                   <Button
                     size="sm"
@@ -214,10 +216,10 @@ export default function AgentCard({ agent, onEdit, onClone }: AgentCardProps) {
                       e.stopPropagation();
                       onClone(agent);
                     }}
-                    className="gap-2"
+                    className="h-7 w-7 p-0 flex items-center justify-center"
+                    title="Clone Agent"
                   >
-                    <Copy className="w-4 h-4" />
-                    Clone
+                    <Copy className="w-3 h-3" />
                   </Button>
                 )}
                 <Button
@@ -227,11 +229,25 @@ export default function AgentCard({ agent, onEdit, onClone }: AgentCardProps) {
                     e.stopPropagation();
                     onEdit(agent);
                   }}
-                  className="gap-2"
+                  className="h-7 w-7 p-0 flex items-center justify-center"
+                  title="Edit Agent"
                 >
-                  <Edit className="w-4 h-4" />
-                  Edit
+                  <Edit className="w-3 h-3" />
                 </Button>
+                {onDelete && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDelete(agent);
+                    }}
+                    className="h-7 w-7 p-0 flex items-center justify-center text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30 border-red-200 dark:border-red-800 hover:border-red-400 dark:hover:border-red-600"
+                    title="Delete Agent"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </Button>
+                )}
               </div>
             </div>
 

@@ -3793,6 +3793,69 @@ async def update_ai_agent(
         raise HTTPException(status_code=500, detail=f"Error updating agent: {str(e)}")
 
 
+@app.delete("/ai-agents/{agent_id}")
+async def delete_ai_agent(
+    agent_id: str,
+    current_user: dict = Depends(get_current_user_from_token)
+):
+    """
+    Delete an AI agent
+    Requires authentication
+    Protected agents cannot be deleted
+    """
+    try:
+        from ai_agents import get_agent_loader
+        import json
+        import os
+
+        # Protected agents that cannot be deleted
+        PROTECTED_AGENTS = [
+            'passive-recon-v1',
+            'active-exploit-v1',
+            'balanced-agent-v1',
+            'stealth-recon-v1'
+        ]
+
+        # Check if agent is protected
+        if agent_id in PROTECTED_AGENTS:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Cannot delete protected system agent '{agent_id}'. This is a default agent required by the system."
+            )
+
+        # Get agent file path first
+        agent_file = BACKEND_DIR / "ai_agents" / "agents" / f"{agent_id}.json"
+
+        if not agent_file.exists():
+            raise HTTPException(status_code=404, detail=f"Agent file not found. It may have been already deleted.")
+
+        # Get agent loader
+        loader = get_agent_loader()
+        
+        # Delete the agent file
+        os.remove(agent_file)
+
+        # Reload agents to update cache (this clears deleted agents)
+        loader._load_all_agents()
+        
+        # Verify agent was removed from cache
+        if loader.get_agent(agent_id):
+            print(f"[WARNING] Agent {agent_id} still in cache after reload!")
+
+        print(f"[AUDIT] User {current_user.get('email', 'unknown')} deleted agent: {agent_id}")
+
+        return {
+            "status": "deleted",
+            "agent_id": agent_id,
+            "message": f"Agent '{agent_id}' deleted successfully"
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error deleting agent: {str(e)}")
+
+
 # ============================================================================
 # MAIN
 # ============================================================================

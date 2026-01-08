@@ -40,11 +40,32 @@ export default function AgentSelector({
         const response = await fetch('http://localhost:8000/ai-agents');
         if (response.ok) {
           const data = await response.json();
-          setAgents(data.agents || []);
+          
+          // Sort agents: Passive first, then Custom, then Active
+          const sortedAgents = (data.agents || []).sort((a: Agent, b: Agent) => {
+            // Classify as passive (0), custom (1), or active (2)
+            const getCategory = (type: string) => {
+              if (type === 'active') return 2;
+              if (type === 'custom') return 1;
+              return 0; // passive, reconnaissance, etc.
+            };
+            
+            const aCategory = getCategory(a.type);
+            const bCategory = getCategory(b.type);
+            
+            if (aCategory !== bCategory) {
+              return aCategory - bCategory;
+            }
+            
+            // If same category, sort by name
+            return a.name.localeCompare(b.name);
+          });
+          
+          setAgents(sortedAgents);
           
           // Set default if no value
-          if (!value && data.agents.length > 0) {
-            onChange(data.agents[0].id);
+          if (!value && sortedAgents.length > 0) {
+            onChange(sortedAgents[0].id);
           }
         }
       } catch (error) {
@@ -97,25 +118,59 @@ export default function AgentSelector({
           position="popper"
           sideOffset={5}
         >
-          {agents.map((agent) => (
-            <SelectItem key={agent.id} value={agent.id} className="hover:bg-gray-700 py-3">
-              <div className="flex items-center gap-3 py-1">
-                <div className={`p-2 rounded ${getSafetyColor(agent.safety_level)}`}>
-                  {getAgentIcon(agent.safety_level)}
-                </div>
-                <div className="flex-1">
-                  <div className="font-semibold text-base">{agent.name}</div>
-                  <div className="text-xs text-gray-400 mt-0.5">{agent.description}</div>
-                </div>
-                <Badge
-                  variant="outline"
-                  className={`capitalize text-xs ${getSafetyColor(agent.safety_level)}`}
-                >
-                  {agent.safety_level}
-                </Badge>
-              </div>
-            </SelectItem>
-          ))}
+          {agents.map((agent, index) => {
+            // Classify agent category
+            const getAgentCategory = (type: string) => {
+              if (type === 'active') return 'active';
+              if (type === 'custom') return 'custom';
+              return 'passive';
+            };
+            
+            const currentCategory = getAgentCategory(agent.type);
+            const previousCategory = index > 0 ? getAgentCategory(agents[index - 1].type) : null;
+            
+            // Show separator when category changes
+            const showPassiveSeparator = index === 0 && currentCategory === 'passive';
+            const showCustomSeparator = previousCategory === 'passive' && currentCategory === 'custom';
+            const showActiveSeparator = (previousCategory === 'passive' || previousCategory === 'custom') && currentCategory === 'active';
+            
+            return (
+              <React.Fragment key={agent.id}>
+                {showPassiveSeparator && (
+                  <div className="px-2 py-1.5 text-xs font-semibold text-blue-400 bg-blue-900/20 border-b border-blue-800/30">
+                    👁️ Passive Agents (Read-Only)
+                  </div>
+                )}
+                {showCustomSeparator && (
+                  <div className="px-2 py-1.5 text-xs font-semibold text-purple-400 bg-purple-900/20 border-b border-purple-800/30">
+                    ⚙️ Custom Agents (Hybrid Mode)
+                  </div>
+                )}
+                {showActiveSeparator && (
+                  <div className="px-2 py-1.5 text-xs font-semibold text-orange-400 bg-orange-900/20 border-b border-orange-800/30">
+                    ⚡ Active Agents (Execute Commands)
+                  </div>
+                )}
+                <SelectItem value={agent.id} className="hover:bg-gray-700 py-3">
+                  <div className="flex items-center gap-3 py-1">
+                    <div className={`p-2 rounded ${getSafetyColor(agent.safety_level)}`}>
+                      {getAgentIcon(agent.safety_level)}
+                    </div>
+                    <div className="flex-1">
+                      <div className="font-semibold text-base">{agent.name}</div>
+                      <div className="text-xs text-gray-400 mt-0.5">{agent.description}</div>
+                    </div>
+                    <Badge
+                      variant="outline"
+                      className={`capitalize text-xs ${getSafetyColor(agent.safety_level)}`}
+                    >
+                      {agent.type}
+                    </Badge>
+                  </div>
+                </SelectItem>
+              </React.Fragment>
+            );
+          })}
         </SelectContent>
       </Select>
 

@@ -100,11 +100,7 @@ export default function AgentManagementPage() {
       setFilteredAgents(data.agents || []);
     } catch (error: any) {
       console.error('Error loading agents:', error);
-      toast({
-        title: 'Error',
-        description: error.message || 'No se pudieron cargar los agentes',
-        variant: 'destructive',
-      });
+      toast.error(error.message || 'No se pudieron cargar los agentes');
     } finally {
       setIsLoading(false);
     }
@@ -208,6 +204,49 @@ export default function AgentManagementPage() {
     // Set clone data and open create modal
     setCloneData(agent);
     setIsCreateModalOpen(true);
+  };
+
+  const handleDeleteAgent = async (agent: Agent) => {
+    // Use toast.promise for better UX without ugly confirm popup
+    toast.promise(
+      async () => {
+        const response = await fetch(`/api/ai-agents/${agent.id}`, {
+          method: 'DELETE',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+        });
+
+        if (!response.ok) {
+          let errorMessage = 'Error deleting agent';
+          try {
+            const error = await response.json();
+            errorMessage = error.error || error.detail || errorMessage;
+          } catch {
+            errorMessage = `HTTP ${response.status}: ${response.statusText}`;
+          }
+          throw new Error(errorMessage);
+        }
+
+        // Try to parse JSON response, but don't fail if empty
+        let result;
+        try {
+          result = await response.json();
+        } catch {
+          result = { status: 'deleted' };
+        }
+
+        // Reload agents
+        await loadAgents();
+        
+        return result;
+      },
+      {
+        loading: `Deleting "${agent.name}"...`,
+        success: `"${agent.name}" deleted successfully`,
+        error: (err) => err.message || 'Failed to delete agent',
+      }
+    );
   };
 
   // Calculate pagination
@@ -434,6 +473,7 @@ export default function AgentManagementPage() {
                   agent={agent}
                   onEdit={handleEditAgent}
                   onClone={handleCloneAgent}
+                  onDelete={handleDeleteAgent}
                 />
               ))}
             </div>

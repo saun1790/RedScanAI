@@ -53,8 +53,18 @@
       "WAF/Firewall: HTTP Parameter Pollution",
       "Information: Open Port",
       "Local File Inclusion (LFI)",
-      "Cross-Site Scripting (XSS)"
+      "Cross-Site Scripting (XSS)",
+      "Weak Content Security Policy - Detect",
+      "CVE: OpenSSH Terrapin Attack - Detection",
+      "HTTP Missing Security Headers",
+      "Web Security: Active Test Finding",
+      "SSH: SSH Diffie-Hellman Modulus <= 1024 Bits",
+      "SSH: SSH Server CBC Mode Ciphers Enabled",
+      "SSH: SSH Weak Key Exchange Algorithms Enabled",
+      "Weak Cipher Suites Detection",
+      "Missing Cookie SameSite Strict",
+      "SSH: SSH SHA-1 HMAC Algorithms Enabled"
     ]
   },
-  "total": 394
+  "total": 417
 }

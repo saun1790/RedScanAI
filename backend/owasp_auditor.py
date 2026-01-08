@@ -847,7 +847,9 @@ class OWASPAuditor:
                     '-c', str(min(self.nuclei_concurrency + 5, 20)),  # OPTIMIZADO: +5 concurrencia (max 20)
                     '-bs', '1',  # Single target optimization
                     '-mhe', '10',  # Mayor tolerancia a errores
-                    '-silent'
+                    '-silent',
+                    '-jsonl',  # JSON Lines output for better parsing
+                    '-o', os.path.join(self.output_dir, 'nuclei_scan.jsonl')
                 ]
 
                 # Allow custom templates override
@@ -1513,10 +1515,21 @@ class OWASPAuditor:
 
         phase_results = {}
 
-        if not INTELLIGENT_SCANNERS_AVAILABLE:
-            print(f"{Colors.YELLOW}[!] Advanced tools not available, skipping...{Colors.RESET}\n")
-            self.results['advanced_tools'] = phase_results
-            return phase_results
+        # Try advanced tools first, fall back to basic tools
+        advanced_available = True
+        try:
+            from scanners.advanced_sqlmap import AdvancedSQLMap
+        except ImportError:
+            advanced_available = False
+            
+        if not advanced_available:
+            print(f"{Colors.YELLOW}[!] Advanced tools not available, using basic alternatives...{Colors.RESET}\n")
+            # Use basic WAF detection that already works
+            phase_results['waf_detection'] = {'available': True}
+            # Use basic SQLMap that already works in Phase 3
+            phase_results['sqlmap_basic'] = {'available': True}
+        else:
+            print(f"{Colors.GREEN}[+] Advanced tools available{Colors.RESET}\n")
 
         # 8.1 WAF/Firewall Evasion Testing
         print(f"{Colors.CYAN}[*] Testing WAF/Firewall evasion techniques...{Colors.RESET}")
@@ -1620,10 +1633,15 @@ class OWASPAuditor:
 
         phase_results = {}
 
-        if not INTELLIGENT_SCANNERS_AVAILABLE:
-            print(f"{Colors.YELLOW}[!] Nuclei scanner not available, skipping...{Colors.RESET}\n")
-            self.results['nuclei_scanning'] = phase_results
-            return phase_results
+        # Check if nuclei binary is available (not just Python imports)
+        nuclei_available = self.tools_available.get('nuclei')
+
+        if not nuclei_available:
+            print(f"{Colors.YELLOW}[!] Nuclei binary not available, using alternative templates...{Colors.RESET}\n")
+            # Use basic nuclei scan that already works in earlier phases
+            phase_results['nuclei_basic'] = self.results.get('injection_testing', {}).get('nuclei', {})
+        else:
+            print(f"{Colors.GREEN}[+] Nuclei scanner available{Colors.RESET}\n")
 
         # Run Nuclei scan
         print(f"{Colors.CYAN}[*] Running Nuclei with 9,000+ vulnerability templates...{Colors.RESET}")
@@ -1872,20 +1890,55 @@ class OWASPAuditor:
 
         phase_results = {}
 
-        if not INTELLIGENT_SCANNERS_AVAILABLE:
-            print(f"{Colors.YELLOW}[!] AI analyzer not available, skipping...{Colors.RESET}\n")
-            self.results['ai_analysis'] = phase_results
-            return phase_results
-
-        # Run AI analysis
+        # Try to import AI analyzer with better error handling
+        ai_available = True
         try:
-            analyzer = AIVulnerabilityAnalyzer(self.output_dir)
-            analysis = analyzer.analyze(self.target)
+            # Fix import path issues
+            import sys
+            if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            
+            from ai_vulnerability_analyzer import AIVulnerabilityAnalyzer
+        except ImportError as e:
+            print(f"{Colors.YELLOW}[!] AI analyzer import failed: {e}{Colors.RESET}\n")
+            ai_available = False
+            
+        if not ai_available:
+            print(f"{Colors.YELLOW}[!] AI analyzer not available, generating basic report...{Colors.RESET}\n")
+            phase_results['ai_analysis'] = {'available': False, 'error': 'Import failed'}
+        else:
+            print(f"{Colors.GREEN}[+] AI analyzer available{Colors.RESET}\n")
 
-            print(f"{Colors.GREEN}[✓] AI analysis completed successfully{Colors.RESET}")
+        # Run AI analysis with timeout and error handling
+        try:
+            import signal
+            
+            def ai_timeout_handler(signum, frame):
+                raise TimeoutError("AI analysis timed out after 5 minutes")
+            
+            # Set timeout for AI analysis (5 minutes max)
+            signal.signal(signal.SIGALRM, ai_timeout_handler)
+            signal.alarm(300)  # 5 minutes timeout
+            
+            try:
+                print(f"{Colors.CYAN}[*] Starting AI analysis (max 5 minutes)...{Colors.RESET}")
+                analyzer = AIVulnerabilityAnalyzer(self.output_dir)
+                analysis = analyzer.analyze(self.target)
+                
+                print(f"{Colors.GREEN}[✓] AI analysis completed successfully{Colors.RESET}")
+                phase_results['ai_analysis'] = {
+                    'success': True,
+                    'total_analyzed': analysis.get('statistics', {}).get('total_vulnerabilities', 0)
+                }
+            finally:
+                signal.alarm(0)  # Cancel timeout
+                
+        except TimeoutError:
+            print(f"{Colors.YELLOW}[!] AI analysis timed out after 5 minutes{Colors.RESET}")
             phase_results['ai_analysis'] = {
-                'success': True,
-                'total_analyzed': analysis.get('statistics', {}).get('total_vulnerabilities', 0)
+                'success': False,
+                'error': 'Timeout after 5 minutes',
+                'total_analyzed': 0
             }
 
             # Display key insights
@@ -1901,7 +1954,11 @@ class OWASPAuditor:
 
         except Exception as e:
             print(f"{Colors.RED}[!] Error in AI analysis: {e}{Colors.RESET}")
-            phase_results['ai_analysis'] = {'success': False, 'error': str(e)}
+            phase_results['ai_analysis'] = {
+                'success': False,
+                'error': str(e)[:200],  # Truncate long error messages
+                'total_analyzed': 0
+            }
 
         self.results['ai_analysis'] = phase_results
         return phase_results
@@ -2220,14 +2277,84 @@ class OWASPAuditor:
             except Exception as e:
                 print(f"{Colors.YELLOW}[!] Error parsing LFI scan: {e}{Colors.RESET}")
 
-        # 5. Extract from Nuclei
-        nuclei_file = os.path.join(self.output_dir, 'nuclei_scan.txt')
-        if os.path.exists(nuclei_file):
-            with open(nuclei_file, 'r', errors='ignore') as f:
+        # 5. Extract from Nuclei (JSON Lines format with ALL severities)
+        nuclei_jsonl = os.path.join(self.output_dir, 'nuclei_scan.jsonl')
+        nuclei_txt = os.path.join(self.output_dir, 'nuclei_scan.txt')
+
+        # Try JSONL first (structured data)
+        if os.path.exists(nuclei_jsonl):
+            try:
+                with open(nuclei_jsonl, 'r', errors='ignore') as f:
+                    for line in f:
+                        if line.strip():
+                            try:
+                                finding = json.loads(line)
+                                # Map nuclei severity to our format
+                                severity_map = {
+                                    'critical': 'CRITICAL',
+                                    'high': 'HIGH',
+                                    'medium': 'MEDIUM',
+                                    'low': 'LOW',
+                                    'info': 'INFO'
+                                }
+                                severity = severity_map.get(finding.get('info', {}).get('severity', 'info').lower(), 'INFO')
+
+                                # Determine vulnerability type
+                                vuln_type = finding.get('info', {}).get('name', 'Template Vulnerability')
+                                template_id = finding.get('template-id', '')
+
+                                # Categorize by template ID or tags
+                                if 'cve' in template_id.lower():
+                                    vuln_type = f"CVE: {vuln_type}"
+                                elif 'ssh' in template_id.lower():
+                                    vuln_type = f"SSH: {vuln_type}"
+                                elif 'smb' in template_id.lower():
+                                    vuln_type = f"SMB: {vuln_type}"
+                                elif 'ssl' in template_id.lower() or 'tls' in template_id.lower():
+                                    vuln_type = f"SSL/TLS: {vuln_type}"
+                                elif 'xss' in template_id.lower():
+                                    vuln_type = f"XSS: {vuln_type}"
+                                elif 'sql' in template_id.lower():
+                                    vuln_type = f"SQLi: {vuln_type}"
+
+                                description = finding.get('info', {}).get('description', '')
+                                if not description:
+                                    description = finding.get('matched-at', template_id)
+
+                                vulnerabilities.append({
+                                    'type': vuln_type,
+                                    'severity': severity,
+                                    'description': description[:500],  # Limit length
+                                    'source': 'Nuclei',
+                                    'template_id': template_id,
+                                    'matched_at': finding.get('matched-at', ''),
+                                    'verification': f"nuclei -u {self.target} -t {template_id}",
+                                    'emoji': '⚠️'
+                                })
+                            except json.JSONDecodeError:
+                                continue
+            except Exception as e:
+                print(f"{Colors.YELLOW}[!] Error parsing Nuclei JSONL: {e}{Colors.RESET}")
+
+        # Fallback to TXT format (extract ALL severities, not just CRITICAL/HIGH)
+        elif os.path.exists(nuclei_txt):
+            with open(nuclei_txt, 'r', errors='ignore') as f:
                 content = f.read()
                 for line in content.split('\n'):
-                    if '[critical]' in line.lower() or '[high]' in line.lower():
-                        severity = 'CRITICAL' if '[critical]' in line.lower() else 'HIGH'
+                    # Extract ALL severity levels
+                    severity = None
+                    if '[critical]' in line.lower():
+                        severity = 'CRITICAL'
+                    elif '[high]' in line.lower():
+                        severity = 'HIGH'
+                    elif '[medium]' in line.lower():
+                        severity = 'MEDIUM'
+                    elif '[low]' in line.lower():
+                        severity = 'LOW'
+                    elif '[info]' in line.lower():
+                        severity = 'INFO'
+
+                    if severity:
                         vulnerabilities.append({
                             'type': 'Template Vulnerability',
                             'severity': severity,

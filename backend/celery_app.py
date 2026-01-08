@@ -21,6 +21,7 @@ from dotenv import load_dotenv
 from ai.prompt_manager import ensure_prompts_dir
 from ai.self_refine_analyzer import SelfRefineAnalyzer
 from score_calculator import calculate_risk_scores
+from ai_agents.agent_loader import AgentLoader
 
 # Load environment variables from parent directory
 BASE_DIR = Path(__file__).parent
@@ -246,6 +247,10 @@ def merge_ai_validations(vulnerabilities: list[dict], ai_analysis: dict | None) 
                 "ai_notes": match.get("ai_notes"),
                 "provider": ai_analysis.get("provider"),
                 "model": ai_analysis.get("model"),
+                "total_attempts": match.get("total_attempts", 0),
+                "duration": match.get("duration"),
+                "evidence": match.get("evidence"),
+                "ai_reasoning": match.get("ai_reasoning"),
             }
 
             candidate["ai_validation"] = ai_block
@@ -652,13 +657,13 @@ def db_session():
 
 
 class ScanTask(Task):
-    """Base task class with custom error handling"""
+    """Base task class with custom error handling - NO AUTORETRY"""
 
-    autoretry_for = (Exception,)
-    retry_kwargs = {'max_retries': 3}
-    retry_backoff = True  # Exponential backoff
-    retry_backoff_max = 600  # Max 10 minutes between retries
-    retry_jitter = True  # Add randomness to backoff
+    autoretry_for = ()  # NO autoretry - evitar reintentos costosos 
+    max_retries = 0     # NO reintentos
+    retry_backoff = False
+    retry_backoff_max = 0
+    retry_jitter = False
 
     def on_failure(self, exc, task_id, args, kwargs, einfo):
         """Called when task fails after all retries"""
@@ -782,14 +787,24 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
 
     def _signal_handler(signum, frame):  # noqa: ANN001, ARG001
         kill_process_groups("signal", sig=signal.SIGTERM, force_after=2.0)
-        if signum == signal.SIGTERM and original_sigterm:
-            signal.signal(signal.SIGTERM, original_sigterm)
-        if signum == signal.SIGINT and original_sigint:
-            signal.signal(signal.SIGINT, original_sigint)
+        # Restore original signal handlers only if we can
+        try:
+            if signum == signal.SIGTERM and original_sigterm:
+                signal.signal(signal.SIGTERM, original_sigterm)
+            if signum == signal.SIGINT and original_sigint:
+                signal.signal(signal.SIGINT, original_sigint)
+        except ValueError:
+            # signal only works in main thread - ignore in worker threads
+            pass
         raise Ignore()
 
-    signal.signal(signal.SIGTERM, _signal_handler)
-    signal.signal(signal.SIGINT, _signal_handler)
+    # Setup signal handlers only if we're in the main thread
+    try:
+        signal.signal(signal.SIGTERM, _signal_handler)
+        signal.signal(signal.SIGINT, _signal_handler)
+    except ValueError:
+        # signal only works in main thread - ignore in worker threads
+        pass
 
     with db_session() as db:
         try:
@@ -1025,6 +1040,14 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
                 print(f"[SCAN {scan_id}] ⚠ Warning during connectivity check: {str(e)[:100]}")
                 print(f"[SCAN {scan_id}] Proceeding with scan anyway...")
 
+            # Get default agent ID dynamically if not specified
+            agent_id_for_config = options.get('ai_agent_id')
+            if not agent_id_for_config:
+                # Load default agent dynamically
+                temp_loader = AgentLoader()
+                default_agent = temp_loader.get_default_agent(prefer_type='passive')
+                agent_id_for_config = default_agent.config.id if default_agent else None
+
             # Save scan configuration to file for reference
             scan_config = {
                 'scan_id': scan_id,
@@ -1033,7 +1056,7 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
                 'use_ai': use_ai,
                 'ai_provider': ai_provider if use_ai else None,
                 'ai_model': options.get('ai_model'),
-                'ai_agent_id': options.get('ai_agent_id', 'passive-recon-v1'),
+                'ai_agent_id': agent_id_for_config,  # Dynamic default
                 'use_exploit_agent': options.get('use_exploit_agent', False),
                 'agent_max_iterations': options.get('agent_max_iterations', 5),
                 'deep_scan': options.get('deep_scan', False),
@@ -1132,6 +1155,11 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
                 update_progress('phase_10_active_testing', 90)
                 
                 try:
+                    # Fix import path issue by adding current directory to sys.path
+                    import sys
+                    if str(BASE_DIR) not in sys.path:
+                        sys.path.insert(0, str(BASE_DIR))
+                    
                     from scanners.ai_active_analyzer import run_active_scan_sync
                     
                     # Get detected technologies for context
@@ -1258,7 +1286,105 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
                 try:
                     ai_model = options.get('ai_model')
 
-                    if AI_SELF_REFINE_ENABLED:
+                    # STEP 1: Check if user explicitly selected an ACTIVE agent
+                    # This takes precedence over Self-Refine settings
+                    agent_id = options.get('ai_agent_id')
+                    agent_max_iterations = options.get('agent_max_iterations', 5)
+                    use_exploit_agent = options.get('use_exploit_agent', False)
+
+                    # Load agent loader
+                    agent_loader = AgentLoader()
+
+                    # Get default agent if not specified
+                    if not agent_id:
+                        default_agent = agent_loader.get_default_agent(prefer_type='passive')
+                        agent_id = default_agent.config.id if default_agent else None
+                        print(f"[SCAN {scan_id}] No agent specified, using default: {agent_id}")
+                    else:
+                        print(f"[SCAN {scan_id}] Loading specified agent: {agent_id}")
+
+                    # Load agent to detect if it's passive or active
+                    agent = agent_loader.get_agent(agent_id) if agent_id else None
+
+                    # PRIORITY 1: Active agent with exploit mode enabled
+                    if agent and agent.config.type == "active" and use_exploit_agent:
+                        # ACTIVE AGENT: Executes real commands (sqlmap, curl, etc.)
+                        print(f"[SCAN {scan_id}] 🚀 ACTIVE AGENT MODE - Commands will be EXECUTED")
+                        print(f"[SCAN {scan_id}] Agent: {agent.config.name} ({agent.config.id})")
+                        print(f"[SCAN {scan_id}] Safety level: {agent.config.safety_level}")
+                        print(f"[SCAN {scan_id}] Using AIExploitAgent for real exploitation")
+
+                        from ai_exploit_agent import AIExploitAgent
+
+                        exploit_agent = AIExploitAgent(
+                            ai_provider=ai_provider,
+                            api_key=ai_api_key,
+                            model=ai_model,
+                            agent=agent,  # Pass loaded agent with playbooks
+                            max_iterations=agent_max_iterations
+                        )
+
+                        # Execute exploits for each vulnerability
+                        validations = []
+                        for i, vuln in enumerate(vulnerabilities, 1):
+                            vuln_type = vuln.get('type', 'Unknown')
+                            print(f"[SCAN {scan_id}] 🎯 Exploiting {i}/{len(vulnerabilities)}: {vuln_type}")
+                            print(f"[SCAN {scan_id}] DEBUG: Vuln data - URL: {vuln.get('url', 'N/A')[:80]}")
+                            print(f"[SCAN {scan_id}] DEBUG: Calling exploit_agent.exploit_vulnerability()...")
+                            
+                            try:
+                                result = exploit_agent.exploit_vulnerability(vuln, target)
+                                
+                                # DEBUG: Mostrar resultado detallado
+                                print(f"[SCAN {scan_id}] 📊 Result for {vuln_type}:")
+                                print(f"[SCAN {scan_id}]   - Validated: {result.validated}")
+                                print(f"[SCAN {scan_id}]   - Confidence: {result.confidence}%")
+                                print(f"[SCAN {scan_id}]   - Commands executed: {result.total_commands_executed}")
+                                print(f"[SCAN {scan_id}]   - False positive: {result.is_false_positive}")
+                                print(f"[SCAN {scan_id}]   - Evidence length: {len(result.evidence) if result.evidence else 0} chars")
+                                print(f"[SCAN {scan_id}]   - AI reasoning: {result.ai_reasoning[:100] if result.ai_reasoning else 'None'}...")
+                                
+                                validations.append({
+                                    'vulnerability_type': result.vulnerability_type,
+                                    'validated': result.validated,
+                                    'is_false_positive': result.is_false_positive,
+                                    'confidence': result.confidence,
+                                    'exploit_code': result.final_exploit,
+                                    'poc_command': result.final_poc,
+                                    'evidence': result.evidence,
+                                    'ai_reasoning': result.ai_reasoning,
+                                    'total_attempts': result.total_commands_executed,
+                                    'duration': result.total_duration
+                                })
+                            except Exception as e:
+                                print(f"[SCAN {scan_id}] ❌ Failed to exploit {vuln_type}: {e}")
+                                print(f"[SCAN {scan_id}] ❌ Exception type: {type(e).__name__}")
+                                import traceback
+                                print(f"[SCAN {scan_id}] ❌ Traceback: {traceback.format_exc()}")
+                                
+                                validations.append({
+                                    'vulnerability_type': vuln.get('type', 'Unknown'),
+                                    'validated': False,
+                                    'is_false_positive': False,
+                                    'confidence': 0.0,
+                                    'error': str(e)
+                                })
+
+                        ai_analysis = {
+                            'validations': validations,
+                            'method': 'exploit_agent',
+                            'agent_type': 'active',
+                            'agent_id': agent_id,
+                            'agent_name': agent.config.name,
+                            'commands_executed': sum(v.get('total_attempts', 0) for v in validations)
+                        }
+
+                    # PRIORITY 2: Self-Refine for passive agents or when exploit mode disabled
+                    elif AI_SELF_REFINE_ENABLED:
+                        print(f"[SCAN {scan_id}] 📝 SELF-REFINE MODE - Iterative passive analysis")
+                        if agent:
+                            print(f"[SCAN {scan_id}] Agent: {agent.config.name} ({agent.config.id}), Type: {agent.config.type}")
+
                         try:
                             refine_analyzer = SelfRefineAnalyzer(
                                 provider=ai_provider,
@@ -1276,7 +1402,7 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
                                 ai_context=ai_context,
                             )
                         except Exception as refine_exc:  # noqa: BLE001
-                            print(f"[SCAN {scan_id}] Self-refine path failed, falling back to default AI analyzer: {refine_exc}")
+                            print(f"[SCAN {scan_id}] Self-refine path failed, falling back to basic analyzer: {refine_exc}")
                             ai_analysis = None
                             # Check for quota/billing errors
                             error_str = str(refine_exc).lower()
@@ -1288,40 +1414,37 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
                                     'raw_error': str(refine_exc)
                                 }
 
-                    if ai_analysis is None and ai_error is None:
-                        # Check if exploit agent mode is enabled
-                        use_exploit_agent = options.get('use_exploit_agent', False)
-                        agent_max_iterations = options.get('agent_max_iterations', 5)
-                        agent_id = options.get('ai_agent_id', 'passive-recon-v1')  # Get agent ID from options
-                        
-                        print(f"[SCAN {scan_id}] DEBUG options: {options}")
-                        print(f"[SCAN {scan_id}] DEBUG use_exploit_agent: {use_exploit_agent}, iterations: {agent_max_iterations}")
-                        print(f"[SCAN {scan_id}] DEBUG agent_id: {agent_id}")
-                        
-                        if use_exploit_agent:
-                            print(f"[SCAN {scan_id}] 🤖 Exploit Agent MODE - Commands will be EXECUTED with agent: {agent_id}")
-                        else:
-                            print(f"[SCAN {scan_id}] Standard AI Analysis with agent: {agent_id}")
-                        
-                        analyzer = AIVulnerabilityAnalyzer(
-                            provider=ai_provider, 
-                            api_key=ai_api_key, 
-                            model=ai_model,
-                            use_exploit_agent=use_exploit_agent,
-                            agent_max_iterations=agent_max_iterations,
-                            agent_id=agent_id  # Pass agent_id to analyzer
-                        )
+                    # PRIORITY 3: Fallback to basic passive analyzer
+                    # This handles cases where Self-Refine failed or is disabled
+                    else:
+                        if ai_analysis is None and ai_error is None:
+                            print(f"[SCAN {scan_id}] 📝 BASIC PASSIVE ANALYZER - Fallback mode")
+                            if agent:
+                                print(f"[SCAN {scan_id}] Agent: {agent.config.name} ({agent.config.id}), Type: {agent.config.type}")
+                            else:
+                                print(f"[SCAN {scan_id}] No agent loaded, using agent_id: {agent_id}")
 
-                        ai_analysis = analyzer.analyze_vulnerabilities(
-                            vulnerabilities=vulnerabilities,
-                            target=target,
-                            scan_metadata={
-                                'scan_id': scan_id,
-                                'target': target,
-                                'total_vulnerabilities': len(vulnerabilities),
-                                'ai_context': ai_context,
-                            }
-                        )
+                            from enhanced_ai_analyzer import AIVulnerabilityAnalyzer
+
+                            analyzer = AIVulnerabilityAnalyzer(
+                                provider=ai_provider,
+                                api_key=ai_api_key,
+                                model=ai_model,
+                                use_exploit_agent=False,
+                                agent_max_iterations=agent_max_iterations,
+                                agent_id=agent_id
+                            )
+
+                            ai_analysis = analyzer.analyze_vulnerabilities(
+                                vulnerabilities=vulnerabilities,
+                                target=target,
+                                scan_metadata={
+                                    'scan_id': scan_id,
+                                    'target': target,
+                                    'total_vulnerabilities': len(vulnerabilities),
+                                    'ai_context': ai_context,
+                                }
+                            )
 
                     if ai_analysis:
                         ai_report_file = output_dir / 'ai_analysis.json'
@@ -1520,8 +1643,13 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
 
         finally:
             kill_process_groups("teardown", sig=signal.SIGTERM, force_after=0.5)
-            signal.signal(signal.SIGTERM, original_sigterm)
-            signal.signal(signal.SIGINT, original_sigint)
+            # Restore original signal handlers only if we're in main thread
+            try:
+                signal.signal(signal.SIGTERM, original_sigterm)
+                signal.signal(signal.SIGINT, original_sigint)
+            except ValueError:
+                # signal only works in main thread - ignore in worker threads
+                pass
 
 
 @celery_app.task(name='celery_app.cleanup_zombie_scans')

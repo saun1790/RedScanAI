@@ -1,12 +1,12 @@
 {
   "cwe": null,
   "vuln_type": "Web Security: Server Version Disclosure",
-  "finding_summary": "Server header exposes: Apache/2.4.62 (Rocky Linux) OpenSSL/3.2.2",
+  "finding_summary": "Server header exposes: Apache",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.95,
+    "confidence": 0.8,
     "explanation": "",
-    "poc": "curl -I https://sentrix.cajamag.com.co\n# Look for the 'Server' header in the response, e.g.:\n# Server: Apache/2.4.62 (Rocky Linux) OpenSSL/3.2.2"
+    "poc": "1. Send a HEAD or GET request to the target and inspect response headers:\n\n   curl -k -I https://apps.cajamag.com.co/SYS/SISU\n\n2. Observe the `Server` header in the response, for example:\n\n   HTTP/1.1 200 OK\n   Server: Apache\n   ...\n\n3. The presence of `Server: Apache` confirms server product disclosure.\n\n4. If a full version is present in the real response (e.g., `Apache/2.4.41 (Ubuntu)`), that would increase the information disclosure impact, but even just `Apache` is enough to fingerprint the server stack."
   },
-  "timestamp": "2026-01-05T20:12:59.122063+00:00"
+  "timestamp": "2026-01-07T03:28:26.268634+00:00"
 }
