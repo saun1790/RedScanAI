@@ -1,6 +1,20 @@
 # OPT - OpenPenTest
 
-**AI-powered vulnerability scanner with 15+ security tools and 9,000+ Nuclei templates.**
+**Enterprise-grade AI-powered vulnerability scanner with automated penetration testing, intelligent analysis, and comprehensive security reporting.**
+
+## 🎯 What is OpenPenTest?
+
+OpenPenTest is a complete security testing platform that combines **15+ industry-standard security tools** with **Multi-AI analysis** to automatically discover, analyze, and report vulnerabilities in web applications. Built for security professionals, DevOps teams, and organizations requiring continuous security testing.
+
+### Key Capabilities
+
+- **🤖 Automated Pen Testing**: 12-phase scan workflow covering reconnaissance, vulnerability detection, exploitation validation, and AI-powered analysis
+- **🧠 Multi-AI Intelligence**: Integrates OpenAI GPT-4, Anthropic Claude, and Google Gemini for advanced vulnerability analysis with self-refining capability
+- **📊 Smart Deduplication**: Advanced fingerprinting reduces 89 findings to 11 unique vulnerabilities with confidence scoring
+- **🔐 Enterprise Security**: JWT authentication, 2FA support, role-based access, encrypted API key storage, and comprehensive audit logging
+- **📅 Scheduled Scanning**: Automated recurring scans with cron expressions for continuous monitoring
+- **📄 Professional Reports**: Detailed PDF exports with CVSS scores, exploitation evidence, and remediation recommendations
+- **🎯 Interactive Console**: Built-in terminal for manual security reconnaissance with 8 whitelisted commands
 
 ## 📖 Documentation
 
@@ -19,28 +33,56 @@
 
 See [INSTALLATION.md](INSTALLATION.md) for complete setup instructions.
 
-## Features
+## ✨ Features Overview
 
+### 🔍 **Scanning & Detection**
 - **12 Scan Phases** - Phase 0-11: Intelligent Detection → AI Analysis
-- **15+ Tools** - nmap, nikto, nuclei, ZAP, sqlmap, wpscan
-- **Multi-AI** - OpenAI, Anthropic, Gemini with encrypted key storage
-- **JWT Security** - Cryptographic authentication between frontend/backend
-- **Two-Factor Authentication (2FA)** - TOTP-based MFA with QR code setup
-- **Self-Refine** - Iterative AI analysis with critique loop
-- **Smart Dedup** - 89 → 11 unique vulnerabilities
-- **Evidence-Based** - Each finding includes evidence + confidence score
-- **PDF Reports** - Detailed exports with recommendations
-- **Zero npm Vulnerabilities** - Next.js 14.2.35, jspdf 3.0.4, bcrypt 4.2.1
-- **Scheduled Scans** - Automated recurring scans with cron expressions
+- **15+ Security Tools** - nmap, nikto, nuclei (9,000+ templates), ZAP, sqlmap, wpscan, testssl, whatweb, subfinder, httpx
+- **Evidence-Based** - Each finding includes raw evidence + confidence score (high/medium/low)
+- **Real-time Progress** - Live updates with current phase, completion percentage, and estimated time
 
-## 🏗️ Architecture
+### 🤖 **AI-Powered Analysis**
+- **Multi-AI Support** - OpenAI GPT-4, Anthropic Claude 3.5 Sonnet, Google Gemini Pro
+- **Self-Refine** - Iterative AI analysis with critique loop for improved accuracy
+- **Encrypted Keys** - Fernet symmetric encryption with per-user API key storage
+- **Cost Control** - Token usage tracking and configurable limits per scan
+
+### 🛡️ **Security & Authentication**
+- **JWT Authentication** - HS256 cryptographic signatures with `NEXTAUTH_SECRET`
+- **Two-Factor Authentication (2FA)** - TOTP-based (RFC 6238) compatible with Google Authenticator, Microsoft Authenticator, Authy
+- **Role-Based Access** - 4 roles: SUPER_ADMIN, ADMIN, USER, VIEWER with granular permissions
+- **Username/Email Login** - Flexible authentication methods
+- **Encrypted Storage** - bcrypt password hashing (cost factor 12) + Fernet API key encryption
+
+### 📊 **Reporting & Analytics**
+- **PDF Export** - Professional reports with executive summary, CVSS scores, and remediation steps
+- **Smart Dedup** - 89 → 11 unique vulnerabilities through advanced fingerprinting
+- **Dual Scoring** - AI confidence scores + CVSS severity ratings
+- **Historical Data** - Scan history with trend analysis and comparison
+
+### ⚙️ **Management & Operations**
+- **Scheduled Scans** - Cron-based automated recurring scans
+- **Interactive Console** - Terminal with 8 whitelisted security commands (ping, nslookup, dig, host, whois, traceroute, curl, telnet)
+- **User Management** - Multi-user support with permission management
+- **Audit Logging** - Comprehensive activity tracking
+- **Rate Limiting** - Per-user/IP protection against abuse
+
+### 💻 **Developer Experience**
+- **Zero npm Vulnerabilities** - Next.js 14.2.35, jspdf 3.0.4, bcrypt 4.2.1
+- **Modern Stack** - Next.js 14 + FastAPI + Celery + Redis + MySQL
+- **REST API** - Comprehensive API with interactive Swagger docs
+- **Docker Support** - Full containerization with docker-compose
+
+## 🏗️ System Architecture
+
+### High-Level Overview
 
 ```
-Frontend (Next.js) → JWT Token → Backend (FastAPI) → Celery Worker → Scanners
-       ↑                  │                    ↓              ↓
-   NextAuth JWT          MySQL              Redis Queue    Encrypted Keys
-   (HS256)                ↓                    ↓              ↓
-                    Validates JWT       Scan Results → AI Analysis
+Frontend (Next.js) ──JWT Token──> Backend (FastAPI) ──> Celery Worker ──> Security Scanners
+       ↑                  │                    ↓              ↓                 ↓
+   NextAuth JWT          MySQL              Redis Queue    Encrypted Keys    15+ Tools
+   (HS256)                ↓                    ↓              ↓                 ↓
+                    Validates JWT       Scan Results → AI Analysis ──> Dedup → PDF
 ```
 
 **Security Flow:**
@@ -51,11 +93,54 @@ Frontend (Next.js) → JWT Token → Backend (FastAPI) → Celery Worker → Sca
 5. No forgeable URL parameters - all permissions from verified token
 
 **AI Flow:**
-1. User saves encrypted API key per provider
-2. `POST /scans` decrypts key, enqueues task
-3. Worker runs scan phases, collects findings
+1. User saves encrypted API key per provider (OpenAI/Anthropic/Gemini)
+2. `POST /scans` decrypts key, validates target, enqueues Celery task
+3. Worker executes 12-phase scan (Reconnaissance → Detection → Analysis)
 4. Self-Refine loop: Generate → Critique → Refine (if enabled)
-5. Merged results saved to `final_vulnerabilities.json`
+5. Smart deduplication merges similar findings with fingerprinting
+6. Results saved to MySQL + JSON files, PDF report generated
+
+**Scan Workflow (12 Phases):**
+```
+Phase 0:  DNS Resolution & Port Discovery (nmap)
+Phase 1:  Service Detection & Version Scanning (nmap -sV)
+Phase 2:  SSL/TLS Analysis (testssl.sh)
+Phase 3:  Web Technology Detection (whatweb, httpx)
+Phase 4:  Directory & File Enumeration (ffuf, gobuster)
+Phase 5:  Subdomain Discovery (subfinder, amass)
+Phase 6:  Web Vulnerability Scanning (nikto, nuclei 9k+ templates)
+Phase 7:  OWASP Testing (ZAP active scan)
+Phase 8:  SQL Injection Testing (sqlmap)
+Phase 9:  WordPress Scanning (wpscan) - if detected
+Phase 10: AI-Powered Analysis (Multi-AI with self-refine)
+Phase 11: Smart Deduplication & Report Generation
+```
+
+### Component Communication
+
+**Frontend ↔ Backend:**
+- REST API over HTTP/HTTPS
+- JWT Bearer authentication in headers
+- CORS restricted to localhost:3000 (dev) / domain (prod)
+- Auto-retry with exponential backoff on failures
+
+**Backend ↔ Workers:**
+- Redis as message broker (Celery)
+- Task states: PENDING → STARTED → SUCCESS/FAILURE
+- Real-time progress updates via polling
+- Task result persistence in Redis (7 days TTL)
+
+**Backend ↔ Database:**
+- MySQL for persistent storage (users, scans, vulnerabilities)
+- Async queries with aiomysql
+- Connection pooling for performance
+- Automatic schema migrations with Alembic
+
+**Backend ↔ AI Providers:**
+- HTTPS API calls to OpenAI/Anthropic/Gemini
+- Encrypted API keys retrieved on-demand
+- Token usage tracking per scan
+- Fallback to alternative provider on failure
 
 ## Project Structure
 
