@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional, List, Dict, Any
 from enum import Enum
 
-from fastapi import FastAPI, HTTPException, Depends, status
+from fastapi import FastAPI, HTTPException, Depends, status, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -40,7 +40,7 @@ from database import (
     get_scheduled_scan_by_id, get_scheduled_scans_by_user, get_scheduled_scans_by_status,
     create_scheduled_scan, update_scheduled_scan,
     cancel_scheduled_scan, delete_scheduled_scan, delete_scheduled_scans_by_status,
-    AIModelConfig, SecurityTool
+    AIModelConfig, SecurityTool, get_db_connection
 )
 from encryption import encrypt_api_key, decrypt_api_key
 from auth_jwt import get_current_user_from_token, require_admin, require_super_admin
@@ -83,6 +83,52 @@ def iso_utc(dt: Optional[datetime]):
     else:
         dt = dt.astimezone(timezone.utc)
     return dt.isoformat()
+
+# ============================================================================
+# AUDIT LOGGING HELPER
+# ============================================================================
+
+def log_audit(
+    user_id: str,
+    action_type: str,
+    entity_type: Optional[str] = None,
+    entity_id: Optional[str] = None,
+    action_details: Optional[dict] = None,
+    success: bool = True,
+    error_message: Optional[str] = None,
+    ip_address: Optional[str] = None,
+    user_agent: Optional[str] = None,
+    execution_time: Optional[float] = None
+):
+    """
+    Helper function to log audit events
+    This will not raise exceptions to avoid breaking the main operation
+    """
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO audit_logs 
+            (user_id, action_type, entity_type, entity_id, action_details, success, 
+             error_message, ip_address, user_agent, execution_time, created_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+        """, (
+            user_id,
+            action_type,
+            entity_type,
+            entity_id,
+            json.dumps(action_details) if action_details else None,
+            success,
+            error_message,
+            ip_address,
+            user_agent,
+            execution_time
+        ))
+        conn.commit()
+        cursor.close()
+        conn.close()
+    except Exception as e:
+        print(f"[WARNING] Failed to log audit event: {e}")
 
 # ============================================================================
 # MODELS
@@ -638,12 +684,17 @@ async def update_model_order(
 
 @app.post("/scans", response_model=ScanResponse, status_code=status.HTTP_201_CREATED)
 async def create_scan(
-    request: ScanRequest,
+    scan_request: ScanRequest,
+    request: Request,
     user_id: Optional[str] = None,
     user_email: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
     """Create and start a new security scan using Celery"""
+
+    # Capture IP address and User-Agent for audit
+    client_ip = scan_request.client.host if scan_request.client else None
+    user_agent = scan_request.headers.get("user-agent", None)
 
     # Generate scan ID (backend scan ID - UUID format)
     backend_scan_id = str(uuid.uuid4())
@@ -676,8 +727,8 @@ async def create_scan(
             db.refresh(user)
 
     # Get AI API key from global env if AI is enabled
-    ai_api_key = request.ai_api_key  # Use provided key if given (backward compatibility)
-    if request.use_ai and request.ai_provider and request.ai_provider != AIProvider.NONE:
+    ai_api_key = scan_request.ai_api_key  # Use provided key if given (backward compatibility)
+    if scan_request.use_ai and scan_request.ai_provider and scan_request.ai_provider != AIProvider.NONE:
         # Check if user has AI access permissions
         if not user.canUseAI:
             raise HTTPException(
@@ -693,23 +744,23 @@ async def create_scan(
         
         if not ai_api_key:
             # Get global API key from environment
-            if request.ai_provider == AIProvider.OPENAI:
+            if scan_request.ai_provider == AIProvider.OPENAI:
                 ai_api_key = os.getenv("OPENAI_API_KEY")
-            elif request.ai_provider == AIProvider.ANTHROPIC:
+            elif scan_request.ai_provider == AIProvider.ANTHROPIC:
                 ai_api_key = os.getenv("ANTHROPIC_API_KEY")
-            elif request.ai_provider == AIProvider.GEMINI:
+            elif scan_request.ai_provider == AIProvider.GEMINI:
                 ai_api_key = os.getenv("GEMINI_API_KEY")
             
             if not ai_api_key:
                 raise HTTPException(
                     status_code=400, 
-                    detail=f"Global API key for {request.ai_provider.value} is not configured. Contact your administrator."
+                    detail=f"Global API key for {scan_request.ai_provider.value} is not configured. Contact your administrator."
                 )
 
     # Parse AI provider to match DB enum format
     ai_provider_db = None
-    if request.ai_provider and request.ai_provider != AIProvider.NONE:
-        ai_provider_db = request.ai_provider.value.upper()
+    if scan_request.ai_provider and scan_request.ai_provider != AIProvider.NONE:
+        ai_provider_db = scan_request.ai_provider.value.upper()
 
     # Limit per-user active scans (QUEUED + RUNNING)
     active_user_scans = db.query(DBScan).filter(
@@ -728,28 +779,28 @@ async def create_scan(
         "id": str(uuid.uuid4()),  # Prisma ID
         "userId": user.id,
         "backendScanId": backend_scan_id,
-        "target": str(request.target),
+        "target": str(scan_request.target),
         "status": "QUEUED",
         "progress": 0,
-        "useAI": request.use_ai,
+        "useAI": scan_request.use_ai,
         "aiProvider": ai_provider_db,
-        "aiModel": request.ai_model,  # Set from request if provided
-        "aiAgentId": request.ai_agent_id or "passive-recon-v1",
-        "useExploitAgent": request.use_exploit_agent,
-        "agentMaxIterations": request.agent_max_iterations,
+        "aiModel": scan_request.ai_model,  # Set from request if provided
+        "aiAgentId": scan_request.ai_agent_id or "passive-recon-v1",
+        "useExploitAgent": scan_request.use_exploit_agent,
+        "agentMaxIterations": scan_request.agent_max_iterations,
         # Store timestamps as UTC-aware so frontend can shift to display TZ
         "createdAt": datetime.now(timezone.utc)
     }
 
     # Add scan configuration from options
-    if request.options:
-        if "target_type" in request.options:
-            scan_data["targetType"] = request.options["target_type"]
-        if "technologies" in request.options:
+    if scan_request.options:
+        if "target_type" in scan_request.options:
+            scan_data["targetType"] = scan_request.options["target_type"]
+        if "technologies" in scan_request.options:
             import json
-            scan_data["technologies"] = json.dumps(request.options["technologies"])
-        if "database_type" in request.options:
-            scan_data["database"] = request.options["database_type"]
+            scan_data["technologies"] = json.dumps(scan_request.options["technologies"])
+        if "database_type" in scan_request.options:
+            scan_data["database"] = scan_request.options["database_type"]
 
     scan = db_create_scan(db, scan_data)
     # Decide whether to dispatch immediately or leave queued (1 a la vez por usuario)
@@ -761,18 +812,18 @@ async def create_scan(
     dispatched = False
     if running_user_scans == 0:
         # Build options with exploit agent settings
-        scan_options = request.options or {}
-        scan_options["use_exploit_agent"] = request.use_exploit_agent
-        scan_options["agent_max_iterations"] = request.agent_max_iterations
-        scan_options["ai_model"] = request.ai_model  # Pass AI model to Celery
-        scan_options["ai_agent_id"] = request.ai_agent_id or "passive-recon-v1"  # Pass AI agent to Celery
+        scan_options = scan_request.options or {}
+        scan_options["use_exploit_agent"] = scan_request.use_exploit_agent
+        scan_options["agent_max_iterations"] = scan_request.agent_max_iterations
+        scan_options["ai_model"] = scan_request.ai_model  # Pass AI model to Celery
+        scan_options["ai_agent_id"] = scan_request.ai_agent_id or "passive-recon-v1"  # Pass AI agent to Celery
         
         task = run_scan.apply_async(
             args=[
                 backend_scan_id,
-                str(request.target),
-                request.use_ai,
-                request.ai_provider.value if request.ai_provider else "none",
+                str(scan_request.target),
+                scan_request.use_ai,
+                scan_request.ai_provider.value if scan_request.ai_provider else "none",
                 ai_api_key,
                 scan_options
             ],
@@ -780,15 +831,33 @@ async def create_scan(
             queue='scans'
         )
         dispatched = True
-        agent_msg = " (🤖 Exploit Agent ENABLED)" if request.use_exploit_agent else ""
+        agent_msg = " (🤖 Exploit Agent ENABLED)" if scan_request.use_exploit_agent else ""
         print(f"[API] Scan {backend_scan_id} enqueued in Celery{agent_msg} (task_id: {task.id})")
     else:
         print(f"[API] Scan {backend_scan_id} remains queued (usuario ya tiene un scan RUNNING)")
 
+    # AUDIT LOG: Scan created
+    log_audit(
+        user_id=user.id,
+        action_type='scan_create',
+        entity_type='scan',
+        entity_id=backend_scan_id,
+        action_details={
+            'target': str(scan_request.target),
+            'use_ai': scan_request.use_ai,
+            'ai_provider': ai_provider_db,
+            'use_exploit_agent': scan_request.use_exploit_agent,
+            'dispatched': dispatched
+        },
+        success=True,
+        ip_address=client_ip,
+        user_agent=user_agent
+    )
+
     return ScanResponse(
         scan_id=backend_scan_id,
         status=ScanStatus.QUEUED,
-        target=str(request.target),
+        target=str(scan_request.target),
         created_at=scan.createdAt,
         message=(
             f"Scan queued y {'enviado a ejecución' if dispatched else 'esperando turno del usuario'}. "
@@ -831,10 +900,16 @@ async def list_scheduled_scans(
 @app.delete("/scans/scheduled/{scheduled_id}")
 async def cancel_scheduled_scan_endpoint(
     scheduled_id: str,
+    request: Request,
     user_id: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
     """Cancel or delete a scheduled scan - optionally filter by user_id for authorization"""
+    
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
     scheduled = get_scheduled_scan_by_id(db, scheduled_id)
     if not scheduled:
         raise HTTPException(status_code=404, detail="Scheduled scan not found")
@@ -847,6 +922,19 @@ async def cancel_scheduled_scan_endpoint(
     if scheduled.status in [ScheduledScanStatus.COMPLETED.value, ScheduledScanStatus.CANCELLED.value, ScheduledScanStatus.FAILED.value]:
         from database import delete_scheduled_scan
         delete_scheduled_scan(db, scheduled_id)
+        
+        # AUDIT LOG: Schedule deleted
+        log_audit(
+            user_id=scheduled.userId,
+            action_type='schedule_delete',
+            entity_type='scheduled_scan',
+            entity_id=scheduled_id,
+            action_details={'endpoint_id': scheduled.endpointId, 'status': scheduled.status},
+            success=True,
+            ip_address=client_ip,
+            user_agent=user_agent
+        )
+        
         return {"message": "Scheduled scan deleted successfully", "deleted": True}
     
     # If scan is pending or queued - cancel it
@@ -862,6 +950,18 @@ async def cancel_scheduled_scan_endpoint(
     
     # Update status to cancelled
     cancel_scheduled_scan(db, scheduled_id)
+    
+    # AUDIT LOG: Schedule cancelled
+    log_audit(
+        user_id=scheduled.userId,
+        action_type='schedule_cancel',
+        entity_type='scheduled_scan',
+        entity_id=scheduled_id,
+        action_details={'endpoint_id': scheduled.endpointId, 'celery_task_id': scheduled.celeryTaskId},
+        success=True,
+        ip_address=client_ip,
+        user_agent=user_agent
+    )
     
     return {"message": "Scheduled scan cancelled successfully", "deleted": False}
 
@@ -1489,11 +1589,16 @@ async def list_scans(
 @app.delete("/scans/{scan_id}")
 async def delete_scan(
     scan_id: str,
+    request: Request,
     user_id: Optional[str] = None,
     user_email: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
     """Delete a scan and its results - optionally filter by user_id/email for authorization"""
+    
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
     # Resolve user id from email when needed for authorization
     resolved_user_id = user_id
     if not resolved_user_id and user_email:
@@ -1529,6 +1634,18 @@ async def delete_scan(
     # Delete from database
     db.delete(scan)
     db.commit()
+
+    # AUDIT LOG: Scan deleted
+    log_audit(
+        user_id=scan.userId,
+        action_type='scan_delete',
+        entity_type='scan',
+        entity_id=scan_id,
+        action_details={'target': scan.target, 'output_dir': str(output_dir)},
+        success=True,
+        ip_address=client_ip,
+        user_agent=user_agent
+    )
 
     return {"message": f"Scan {scan_id} deleted successfully"}
 
@@ -1599,8 +1716,18 @@ async def restore_scan(
     return {"message": "Scan restored", "scan_id": scan.backendScanId or scan.id, "archived": False}
 
 @app.post("/scans/{scan_id}/cancel")
-async def cancel_scan_endpoint(scan_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
+async def cancel_scan_endpoint(
+    scan_id: str, 
+    request: Request,
+    user_id: Optional[str] = None, 
+    db: Session = Depends(get_db)
+):
     """Cancel a running or queued scan using Celery revoke - optionally filter by user_id for authorization"""
+    
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
     scan = get_scan_by_id(db, scan_id)
     if not scan:
         raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found")
@@ -1657,6 +1784,18 @@ async def cancel_scan_endpoint(scan_id: str, user_id: Optional[str] = None, db: 
         # Best-effort: avoid blocking cancellation if scheduled lookup fails
         pass
 
+    # AUDIT LOG: Scan cancelled
+    log_audit(
+        user_id=scan.userId,
+        action_type='scan_cancel',
+        entity_type='scan',
+        entity_id=scan_id,
+        action_details={'target': scan.target, 'backend_id': backend_id},
+        success=True,
+        ip_address=client_ip,
+        user_agent=user_agent
+    )
+
     print(f"[!] Scan {scan_id} cancelled by user", flush=True)
 
     return {
@@ -1667,8 +1806,13 @@ async def cancel_scan_endpoint(scan_id: str, user_id: Optional[str] = None, db: 
     }
 
 @app.get("/scans/{scan_id}/download/{file_type}")
-async def download_scan_report(scan_id: str, file_type: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
+async def download_scan_report(scan_id: str, file_type: str, request: Request, user_id: Optional[str] = None, db: Session = Depends(get_db)):
     """Download scan report in specified format - optionally filter by user_id for authorization"""
+    
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
     scan = get_scan_by_id(db, scan_id)
     if not scan:
         raise HTTPException(status_code=404, detail=f"Scan {scan_id} not found")
@@ -1706,6 +1850,18 @@ async def download_scan_report(scan_id: str, file_type: str, user_id: Optional[s
     if not file_path.exists():
         raise HTTPException(status_code=404, detail=f"Report file not found: {file_map[file_type]}")
 
+    # AUDIT LOG: Report downloaded
+    log_audit(
+        user_id=scan.userId,
+        action_type='report_download',
+        entity_type='scan',
+        entity_id=scan_id,
+        action_details={'file_type': file_type, 'target': scan.target},
+        success=True,
+        ip_address=client_ip,
+        user_agent=user_agent
+    )
+
     return FileResponse(
         path=file_path,
         filename=f"scan_{scan_id}_{file_type}.{file_path.suffix.lstrip('.')}",
@@ -1713,11 +1869,15 @@ async def download_scan_report(scan_id: str, file_type: str, user_id: Optional[s
     )
 
 @app.post("/scans/{scan_id}/export-pdf")
-async def export_scan_pdf(scan_id: str, user_id: Optional[str] = None, db: Session = Depends(get_db)):
+async def export_scan_pdf(scan_id: str, request: Request, user_id: Optional[str] = None, db: Session = Depends(get_db)):
     """Generate and download PDF report for a completed scan - optionally filter by user_id for authorization"""
     from pdf_report_generator import generate_pdf_report
     from vulnerability_enhancer import enhance_vulnerability_list
     from fastapi.responses import StreamingResponse
+
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
 
     # Get scan from database or check disk
     scan = get_scan_by_id(db, scan_id)
@@ -1815,6 +1975,18 @@ async def export_scan_pdf(scan_id: str, user_id: Optional[str] = None, db: Sessi
     try:
         # Generate PDF
         pdf_buffer = generate_pdf_report(scan_data)
+
+        # AUDIT LOG: PDF exported
+        log_audit(
+            user_id=scan.userId if scan else 'unknown',
+            action_type='report_export_pdf',
+            entity_type='scan',
+            entity_id=scan_id,
+            action_details={'target': scan.target if scan else 'unknown'},
+            success=True,
+            ip_address=client_ip,
+            user_agent=user_agent
+        )
 
         # Return as streaming response
         return StreamingResponse(
@@ -2470,28 +2642,45 @@ def validate_and_normalize_url(url: str) -> tuple[str, str]:
 
 @app.post("/endpoints", response_model=EndpointResponse)
 async def create_new_endpoint(
-    request: EndpointRequest,
+    endpoint_request: EndpointRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user_from_token),
     db: Session = Depends(get_db)
 ):
     """Create a new endpoint for scanning - requires authentication"""
     user_id = current_user["id"]
     
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
     try:
         # Validate and normalize URL
-        normalized_url, endpoint_type = validate_and_normalize_url(request.url)
+        normalized_url, endpoint_type = validate_and_normalize_url(endpoint_request.url)
         
         endpoint_data = {
             "userId": user_id,
-            "name": request.name,
+            "name": endpoint_request.name,
             "url": normalized_url,
             "type": endpoint_type,
-            "targetType": request.targetType,
-            "technologies": json.dumps(request.technologies) if request.technologies else None,
-            "database": request.database,
+            "targetType": endpoint_request.targetType,
+            "technologies": json.dumps(endpoint_request.technologies) if endpoint_request.technologies else None,
+            "database": endpoint_request.database,
         }
         
         endpoint = create_endpoint(db, endpoint_data)
+        
+        # AUDIT LOG: Endpoint created
+        log_audit(
+            user_id=user_id,
+            action_type='endpoint_create',
+            entity_type='endpoint',
+            entity_id=endpoint.id,
+            action_details={'name': endpoint.name, 'url': endpoint.url, 'type': endpoint.type},
+            success=True,
+            ip_address=client_ip,
+            user_agent=user_agent
+        )
         
         return EndpointResponse(
             id=endpoint.id,
@@ -2580,11 +2769,17 @@ async def get_endpoint(
 @app.put("/endpoints/{endpoint_id}", response_model=EndpointResponse)
 async def update_existing_endpoint(
     endpoint_id: str,
-    request: EndpointRequest,
+    endpoint_request: EndpointRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user_from_token),
     db: Session = Depends(get_db)
 ):
     """Update an existing endpoint - checks ownership unless SUPER_ADMIN"""
+    
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
     endpoint = get_endpoint_by_id(db, endpoint_id)
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
@@ -2594,18 +2789,30 @@ async def update_existing_endpoint(
         raise HTTPException(status_code=403, detail="Access denied - you can only update your own endpoints")
     
     try:
-        normalized_url, endpoint_type = validate_and_normalize_url(request.url)
+        normalized_url, endpoint_type = validate_and_normalize_url(endpoint_request.url)
         
         update_data = {
-            "name": request.name,
+            "name": endpoint_request.name,
             "url": normalized_url,
             "type": endpoint_type,
-            "targetType": request.targetType,
-            "technologies": json.dumps(request.technologies) if request.technologies else None,
-            "database": request.database,
+            "targetType": endpoint_request.targetType,
+            "technologies": json.dumps(endpoint_request.technologies) if endpoint_request.technologies else None,
+            "database": endpoint_request.database,
         }
         
         updated = update_endpoint(db, endpoint_id, update_data)
+        
+        # AUDIT LOG: Endpoint updated
+        log_audit(
+            user_id=current_user["id"],
+            action_type='endpoint_update',
+            entity_type='endpoint',
+            entity_id=endpoint_id,
+            action_details={'name': updated.name, 'url': updated.url, 'changes': update_data},
+            success=True,
+            ip_address=client_ip,
+            user_agent=user_agent
+        )
         
         return EndpointResponse(
             id=updated.id,
@@ -2627,10 +2834,16 @@ async def update_existing_endpoint(
 @app.delete("/endpoints/{endpoint_id}")
 async def delete_existing_endpoint(
     endpoint_id: str,
+    request: Request,
     current_user: dict = Depends(get_current_user_from_token),
     db: Session = Depends(get_db)
 ):
     """Delete (deactivate) an endpoint - checks ownership unless SUPER_ADMIN"""
+    
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
     endpoint = get_endpoint_by_id(db, endpoint_id)
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
@@ -2639,9 +2852,24 @@ async def delete_existing_endpoint(
     if current_user["role"] != "SUPER_ADMIN" and endpoint.userId != current_user["id"]:
         raise HTTPException(status_code=403, detail="Access denied - you can only delete your own endpoints")
     
+    endpoint_name = endpoint.name
+    endpoint_url = endpoint.url
+    
     success = delete_endpoint(db, endpoint_id)
     if not success:
         raise HTTPException(status_code=404, detail="Endpoint not found")
+    
+    # AUDIT LOG: Endpoint deleted
+    log_audit(
+        user_id=current_user["id"],
+        action_type='endpoint_delete',
+        entity_type='endpoint',
+        entity_id=endpoint_id,
+        action_details={'name': endpoint_name, 'url': endpoint_url},
+        success=True,
+        ip_address=client_ip,
+        user_agent=user_agent
+    )
     
     return {"message": "Endpoint deleted successfully", "id": endpoint_id}
 
@@ -2683,16 +2911,22 @@ async def test_endpoint_connectivity(
 
 @app.post("/scans/schedule", response_model=ScheduledScanResponse)
 async def schedule_new_scan(
-    request: ScheduledScanRequest,
+    schedule_request: ScheduledScanRequest,
+    request: Request,
     user_id: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
     """Schedule a scan for a specific time using Celery ETA - requires user_id"""
+    
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
     if not user_id:
         raise HTTPException(status_code=400, detail="user_id is required")
     
     # Validate endpoint exists and belongs to user
-    endpoint = get_endpoint_by_id(db, request.endpointId)
+    endpoint = get_endpoint_by_id(db, schedule_request.endpointId)
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
     
@@ -2700,8 +2934,8 @@ async def schedule_new_scan(
         raise HTTPException(status_code=403, detail="Access denied - you can only schedule scans for your own endpoints")
     
     # Make sure scheduledAt is timezone-aware, use request timezone or SYSTEM_TIMEZONE
-    scheduled_at = request.scheduledAt
-    effective_timezone = request.timezone or SYSTEM_TIMEZONE
+    scheduled_at = schedule_request.scheduledAt
+    effective_timezone = schedule_request.timezone or SYSTEM_TIMEZONE
     if scheduled_at.tzinfo is None:
         # Parse timezone from request (e.g., "America/Bogota")
         import pytz
@@ -2720,11 +2954,14 @@ async def schedule_new_scan(
             detail="Scheduled time must be in the future"
         )
 
+    # Initialize api_key
+    api_key = None
+
     # If AI analysis is requested, enforce provider and model presence
-    if request.useAI:
-        if not request.aiProvider:
+    if schedule_request.useAI:
+        if not schedule_request.aiProvider:
             raise HTTPException(status_code=400, detail="AI provider is required when AI analysis is enabled")
-        if not request.aiModel:
+        if not schedule_request.aiModel:
             raise HTTPException(status_code=400, detail="AI model is required when AI analysis is enabled")
         
         # Check if user has AI analysis permissions
@@ -2745,11 +2982,11 @@ async def schedule_new_scan(
             )
         
         # Get global API key from environment
-        if request.aiProvider == "openai":
+        if schedule_request.aiProvider == "openai":
             api_key = os.getenv("OPENAI_API_KEY")
-        elif request.aiProvider == "anthropic":
+        elif schedule_request.aiProvider == "anthropic":
             api_key = os.getenv("ANTHROPIC_API_KEY")
-        elif request.aiProvider == "google":
+        elif schedule_request.aiProvider == "google":
             api_key = os.getenv("GEMINI_API_KEY")
         else:
             api_key = None
@@ -2757,21 +2994,21 @@ async def schedule_new_scan(
         if not api_key:
             raise HTTPException(
                 status_code=400,
-                detail=f"Global API key for {request.aiProvider} is not configured. Contact your administrator."
+                detail=f"Global API key for {schedule_request.aiProvider} is not configured. Contact your administrator."
             )
     
     # Create scheduled scan record
     scheduled_data = {
         "userId": user_id,
-        "endpointId": request.endpointId,
+        "endpointId": schedule_request.endpointId,
         "scheduledAt": scheduled_at,
         "timezone": effective_timezone,
-        "targetType": request.targetType or endpoint.targetType,
-        "technologies": json.dumps(request.technologies) if request.technologies else endpoint.technologies,
-        "database": request.database or endpoint.database,
-        "useAI": request.useAI,
-        "aiProvider": request.aiProvider,
-        "aiModel": request.aiModel,
+        "targetType": schedule_request.targetType or endpoint.targetType,
+        "technologies": json.dumps(schedule_request.technologies) if schedule_request.technologies else endpoint.technologies,
+        "database": schedule_request.database or endpoint.database,
+        "useAI": schedule_request.useAI,
+        "aiProvider": schedule_request.aiProvider,
+        "aiModel": schedule_request.aiModel,
         "status": ScheduledScanStatus.PENDING.value,
     }
     
@@ -2779,10 +3016,10 @@ async def schedule_new_scan(
     
     # Create the scan options
     scan_options = {
-        "target_type": request.targetType or endpoint.targetType or "web",
-        "technologies": request.technologies or (json.loads(endpoint.technologies) if endpoint.technologies else []),
-        "database": request.database or endpoint.database,
-        "deep_scan": bool(request.deepScan),
+        "target_type": schedule_request.targetType or endpoint.targetType or "web",
+        "technologies": schedule_request.technologies or (json.loads(endpoint.technologies) if endpoint.technologies else []),
+        "database": schedule_request.database or endpoint.database,
+        "deep_scan": bool(schedule_request.deepScan),
     }
     
     # Convert scheduled_at to UTC for Celery eta
@@ -2794,8 +3031,8 @@ async def schedule_new_scan(
         args=[
             scheduled.id,  # Use scheduled scan ID
             endpoint.url,
-            request.useAI,
-            request.aiProvider or "",
+            schedule_request.useAI,
+            schedule_request.aiProvider or "",
             api_key or "",  # Use the resolved API key
             scan_options,
         ],
@@ -2808,6 +3045,23 @@ async def schedule_new_scan(
         "celeryTaskId": task.id,
         "status": ScheduledScanStatus.QUEUED.value
     })
+    
+    # AUDIT LOG: Schedule created
+    log_audit(
+        user_id=user_id,
+        action_type='schedule_create',
+        entity_type='scheduled_scan',
+        entity_id=scheduled.id,
+        action_details={
+            'endpoint_id': endpoint.id,
+            'endpoint_url': endpoint.url,
+            'scheduled_at': scheduled.scheduledAt.isoformat(),
+            'use_ai': schedule_request.useAI
+        },
+        success=True,
+        ip_address=client_ip,
+        user_agent=user_agent
+    )
     
     return ScheduledScanResponse(
         id=scheduled.id,
@@ -2849,19 +3103,70 @@ class LoginResponse(BaseModel):
     tempToken: Optional[str] = None
 
 @app.post("/auth/login", response_model=LoginResponse)
-async def login(request: LoginRequest, db: Session = Depends(get_db)):
+async def login(login_request: LoginRequest, request: Request, db: Session = Depends(get_db)):
     """Authenticate user and return user data"""
+    
+    # Capture IP address and User-Agent for audit
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
     try:
         # Find user by email or username
         user = db.query(DBUser).filter(
-            (DBUser.email == request.email) | (DBUser.username == request.email)
+            (DBUser.email == login_request.email) | (DBUser.username == login_request.email)
         ).first()
         
         if not user or not user.password:
+            # AUDIT LOG: Failed login - user not found
+            try:
+                conn = get_db_connection()
+                cursor = conn.cursor()
+                cursor.execute("""
+                    INSERT INTO audit_logs 
+                    (user_id, action_type, action_details, success, error_message, ip_address, user_agent, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+                """, (
+                    'unknown',
+                    'login_failed',
+                    json.dumps({'email': login_request.email, 'reason': 'user_not_found'}),
+                    False,
+                    'Invalid credentials - user not found',
+                    client_ip,
+                    user_agent
+                ))
+                conn.commit()
+                cursor.close()
+                conn.close()
+            except Exception as audit_error:
+                print(f"[WARNING] Failed to log failed login: {audit_error}")
+            
             raise HTTPException(status_code=401, detail="Invalid credentials")
         
         # Verify password using bcrypt
-        if not bcrypt.checkpw(request.password.encode('utf-8'), user.password.encode('utf-8')):
+        if not bcrypt.checkpw(login_request.password.encode('utf-8'), user.password.encode('utf-8')):
+            # AUDIT LOG: Failed login - wrong password
+            try:
+                conn = get_db_connection()
+                cursor = conn.cursor()
+                cursor.execute("""
+                    INSERT INTO audit_logs 
+                    (user_id, action_type, action_details, success, error_message, ip_address, user_agent, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+                """, (
+                    user.id,
+                    'login_failed',
+                    json.dumps({'email': user.email, 'reason': 'wrong_password'}),
+                    False,
+                    'Invalid credentials - wrong password',
+                    client_ip,
+                    user_agent
+                ))
+                conn.commit()
+                cursor.close()
+                conn.close()
+            except Exception as audit_error:
+                print(f"[WARNING] Failed to log failed login: {audit_error}")
+            
             raise HTTPException(status_code=401, detail="Invalid credentials")
         
         # Check if user is active
@@ -2873,7 +3178,7 @@ async def login(request: LoginRequest, db: Session = Depends(get_db)):
         
         # If 2FA is enabled, verify the code
         if requires2FA:
-            if not request.twoFactorCode:
+            if not login_request.twoFactorCode:
                 # Return flag to indicate 2FA is required
                 return LoginResponse(user={
                     "id": user.id,
@@ -2898,12 +3203,72 @@ async def login(request: LoginRequest, db: Session = Depends(get_db)):
                 
                 decrypted_secret = decrypt_2fa_secret(user.twoFactorSecret)
                 
-                if not verify_totp_code(decrypted_secret, request.twoFactorCode):
+                if not verify_totp_code(decrypted_secret, login_request.twoFactorCode):
+                    # AUDIT LOG: Failed 2FA
+                    try:
+                        conn = get_db_connection()
+                        cursor = conn.cursor()
+                        cursor.execute("""
+                            INSERT INTO audit_logs 
+                            (user_id, action_type, action_details, success, error_message, ip_address, user_agent, created_at)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+                        """, (
+                            user.id,
+                            'login_failed',
+                            json.dumps({'email': user.email, 'reason': 'invalid_2fa'}),
+                            False,
+                            'Invalid 2FA code',
+                            client_ip,
+                            user_agent
+                        ))
+                        conn.commit()
+                        cursor.close()
+                        conn.close()
+                    except Exception as audit_error:
+                        print(f"[WARNING] Failed to log failed 2FA: {audit_error}")
+                    
                     raise HTTPException(status_code=401, detail="Invalid verification code")
                 
                 # Generate temporary token (valid for 2 minutes)
                 # Use email as identifier (primary key for authentication)
                 temp_token = generate_temp_token(user.email)
+                
+                # AUDIT LOG: Successful login with 2FA
+                # Only log if no recent login (prevent duplicates)
+                try:
+                    conn = get_db_connection()
+                    cursor = conn.cursor()
+                    
+                    # Check if there's a recent login (last 10 seconds)
+                    cursor.execute("""
+                        SELECT COUNT(*) as count FROM audit_logs 
+                        WHERE user_id = %s 
+                        AND action_type = 'login' 
+                        AND ip_address = %s
+                        AND created_at > DATE_SUB(NOW(), INTERVAL 10 SECOND)
+                    """, (user.id, client_ip))
+                    result = cursor.fetchone()
+                    
+                    # Only log if no recent login
+                    if result['count'] == 0:
+                        cursor.execute("""
+                            INSERT INTO audit_logs 
+                            (user_id, action_type, action_details, success, ip_address, user_agent, created_at)
+                            VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                        """, (
+                            user.id,
+                            'login',
+                            json.dumps({'email': user.email, 'with_2fa': True}),
+                            True,
+                            client_ip,
+                            user_agent
+                        ))
+                        conn.commit()
+                    
+                    cursor.close()
+                    conn.close()
+                except Exception as audit_error:
+                    print(f"[WARNING] Failed to log successful login: {audit_error}")
                 
                 # Return user data with temporary token
                 return LoginResponse(
@@ -2927,6 +3292,43 @@ async def login(request: LoginRequest, db: Session = Depends(get_db)):
                 logger.error(f"Error verifying 2FA code: {str(e)}")
                 raise HTTPException(status_code=500, detail="Error verifying 2FA code")
         
+        # AUDIT LOG: Successful login without 2FA
+        # Only log if no recent login (prevent duplicates from NextAuth multiple calls)
+        try:
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            
+            # Check if there's a recent login (last 10 seconds) from this user and IP
+            cursor.execute("""
+                SELECT COUNT(*) as count FROM audit_logs 
+                WHERE user_id = %s 
+                AND action_type = 'login' 
+                AND ip_address = %s
+                AND created_at > DATE_SUB(NOW(), INTERVAL 10 SECOND)
+            """, (user.id, client_ip))
+            result = cursor.fetchone()
+            
+            # Only log if no recent login
+            if result['count'] == 0:
+                cursor.execute("""
+                    INSERT INTO audit_logs 
+                    (user_id, action_type, action_details, success, ip_address, user_agent, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                """, (
+                    user.id,
+                    'login',
+                    json.dumps({'email': user.email, 'with_2fa': False}),
+                    True,
+                    client_ip,
+                    user_agent
+                ))
+                conn.commit()
+            
+            cursor.close()
+            conn.close()
+        except Exception as audit_error:
+            print(f"[WARNING] Failed to log successful login: {audit_error}")
+        
         # Return user data (excluding password) - no 2FA required
         return LoginResponse(user={
             "id": user.id,
@@ -2945,6 +3347,48 @@ async def login(request: LoginRequest, db: Session = Depends(get_db)):
     except Exception as e:
         print(f"Login error: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
+
+@app.post("/auth/logout")
+async def logout(
+    request: Request,
+    user_email: Optional[str] = None,
+    user_id: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    """Log user logout for audit trail"""
+    
+    print(f"[LOGOUT] Received logout request - user_email: {user_email}, user_id: {user_id}")
+    
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
+    print(f"[LOGOUT] IP: {client_ip}, User-Agent: {user_agent}")
+    
+    # Try to get user info
+    resolved_user_id = user_id
+    if not resolved_user_id and user_email:
+        user = db.query(DBUser).filter(DBUser.email == user_email).first()
+        if user:
+            resolved_user_id = user.id
+            print(f"[LOGOUT] Resolved user_id from email: {resolved_user_id}")
+    
+    if resolved_user_id:
+        # AUDIT LOG: Logout
+        print(f"[LOGOUT] Logging audit for user: {resolved_user_id}")
+        log_audit(
+            user_id=resolved_user_id,
+            action_type='logout',
+            action_details={'email': user_email or 'unknown'},
+            success=True,
+            ip_address=client_ip,
+            user_agent=user_agent
+        )
+        print(f"[LOGOUT] Audit log completed successfully")
+    else:
+        print(f"[LOGOUT] WARNING: Could not resolve user_id, logout not logged")
+    
+    return {"message": "Logout successful"}
 
 class VerifyTempTokenRequest(BaseModel):
     token: str
@@ -3073,43 +3517,61 @@ async def get_users(
 
 @app.post("/users")
 async def create_user(
-    request: UserCreateRequest,
+    user_request: UserCreateRequest,
+    request: Request,
     current_user: Dict[str, Any] = Depends(require_super_admin),
     db: Session = Depends(get_db)
 ):
     """Create a new user (SUPER_ADMIN only) - JWT authenticated"""
+    
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
     # Check if user already exists
     existing = db.query(DBUser).filter(
-        (DBUser.email == request.email) |
-        (DBUser.username == request.username if request.username else False)
+        (DBUser.email == user_request.email) |
+        (DBUser.username == user_request.username if user_request.username else False)
     ).first()
     if existing:
-        if existing.email == request.email:
+        if existing.email == user_request.email:
             raise HTTPException(status_code=400, detail="User with this email already exists")
         else:
             raise HTTPException(status_code=400, detail="User with this username already exists")
     
     # Hash password
-    hashed_password = bcrypt.hashpw(request.password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    hashed_password = bcrypt.hashpw(user_request.password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
     
     # Create user
     new_user = DBUser(
         id=str(uuid.uuid4()),
-        email=request.email,
-        name=request.name,
-        username=request.username,
+        email=user_request.email,
+        name=user_request.name,
+        username=user_request.username,
         password=hashed_password,
-        role=request.role,
-        organization=request.organization,
+        role=user_request.role,
+        organization=user_request.organization,
         isActive=True,
-        canUseAI=request.canUseAI,
-        aiAnalysisEnabled=request.aiAnalysisEnabled,
-        maxScansPerDay=request.maxScansPerDay
+        canUseAI=user_request.canUseAI,
+        aiAnalysisEnabled=user_request.aiAnalysisEnabled,
+        maxScansPerDay=user_request.maxScansPerDay
     )
     
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
+    
+    # AUDIT LOG: User created
+    log_audit(
+        user_id=current_user["id"],
+        action_type='user_create',
+        entity_type='user',
+        entity_id=new_user.id,
+        action_details={'email': new_user.email, 'role': new_user.role, 'name': new_user.name},
+        success=True,
+        ip_address=client_ip,
+        user_agent=user_agent
+    )
     
     return {
         "id": new_user.id,
@@ -3157,45 +3619,74 @@ async def get_user(
 @app.put("/users/{user_id}")
 async def update_user(
     user_id: str,
-    request: UserUpdateRequest,
+    user_request: UserUpdateRequest,
+    request: Request,
     current_user: Dict[str, Any] = Depends(require_super_admin),
     db: Session = Depends(get_db)
 ):
     """Update user (SUPER_ADMIN only) - JWT authenticated"""
+    
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
     user = db.query(DBUser).filter(DBUser.id == user_id).first()
     
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
+    # Track changes
+    changes = {}
+    
     # Update fields
-    if request.name is not None:
-        user.name = request.name
-    if request.username is not None:
+    if user_request.name is not None:
+        changes['name'] = {'old': user.name, 'new': user_request.name}
+        user.name = user_request.name
+    if user_request.username is not None:
         # Check if username is already taken by another user
-        if request.username:
+        if user_request.username:
             existing = db.query(DBUser).filter(
-                DBUser.username == request.username,
+                DBUser.username == user_request.username,
                 DBUser.id != user_id
             ).first()
             if existing:
                 raise HTTPException(status_code=400, detail="Username already taken")
-        user.username = request.username
-    if request.role is not None:
-        user.role = request.role
-    if request.organization is not None:
-        user.organization = request.organization
-    if request.isActive is not None:
-        user.isActive = request.isActive
-    if request.canUseAI is not None:
-        user.canUseAI = request.canUseAI
-    if request.aiAnalysisEnabled is not None:
-        user.aiAnalysisEnabled = request.aiAnalysisEnabled
-    if request.maxScansPerDay is not None:
-        user.maxScansPerDay = request.maxScansPerDay
+        changes['username'] = {'old': user.username, 'new': user_request.username}
+        user.username = user_request.username
+    if user_request.role is not None:
+        changes['role'] = {'old': user.role, 'new': user_request.role}
+        user.role = user_request.role
+    if user_request.organization is not None:
+        changes['organization'] = {'old': user.organization, 'new': user_request.organization}
+        user.organization = user_request.organization
+    if user_request.isActive is not None:
+        changes['isActive'] = {'old': user.isActive, 'new': user_request.isActive}
+        user.isActive = user_request.isActive
+    if user_request.canUseAI is not None:
+        changes['canUseAI'] = {'old': user.canUseAI, 'new': user_request.canUseAI}
+        user.canUseAI = user_request.canUseAI
+    if user_request.aiAnalysisEnabled is not None:
+        changes['aiAnalysisEnabled'] = {'old': user.aiAnalysisEnabled, 'new': user_request.aiAnalysisEnabled}
+        user.aiAnalysisEnabled = user_request.aiAnalysisEnabled
+    if user_request.maxScansPerDay is not None:
+        changes['maxScansPerDay'] = {'old': user.maxScansPerDay, 'new': user_request.maxScansPerDay}
+        user.maxScansPerDay = user_request.maxScansPerDay
     
     user.updatedAt = datetime.utcnow()
     db.commit()
     db.refresh(user)
+    
+    # AUDIT LOG: User updated
+    log_audit(
+        user_id=current_user["id"],
+        action_type='user_update',
+        entity_type='user',
+        entity_id=user_id,
+        action_details={'email': user.email, 'changes': changes},
+        success=True,
+        ip_address=client_ip,
+        user_agent=user_agent
+    )
     
     return {
         "id": user.id,
@@ -3213,17 +3704,38 @@ async def update_user(
 @app.delete("/users/{user_id}")
 async def delete_user(
     user_id: str,
+    request: Request,
     current_user: Dict[str, Any] = Depends(require_super_admin),
     db: Session = Depends(get_db)
 ):
     """Delete user (SUPER_ADMIN only) - JWT authenticated"""
+    
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
     user = db.query(DBUser).filter(DBUser.id == user_id).first()
     
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
+    user_email = user.email
+    user_name = user.name
+    
     db.delete(user)
     db.commit()
+    
+    # AUDIT LOG: User deleted
+    log_audit(
+        user_id=current_user["id"],
+        action_type='user_delete',
+        entity_type='user',
+        entity_id=user_id,
+        action_details={'email': user_email, 'name': user_name},
+        success=True,
+        ip_address=client_ip,
+        user_agent=user_agent
+    )
     
     return {"message": "User deleted successfully"}
 
@@ -3660,12 +4172,18 @@ IMPORTANT: Always respond with valid JSON in this exact format."""
 @app.post("/ai-agents")
 async def create_ai_agent(
     agent_data: AgentCreateRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user_from_token)
 ):
     """
     Create a new AI agent
     Requires authentication
     """
+    
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
     try:
         import json
 
@@ -3708,6 +4226,18 @@ async def create_ai_agent(
         loader = get_agent_loader()
         loader._load_all_agents()
 
+        # AUDIT LOG: Agent created
+        log_audit(
+            user_id=current_user["id"],
+            action_type='agent_create',
+            entity_type='ai_agent',
+            entity_id=agent_data.id,
+            action_details={'name': agent_data.name, 'type': agent_data.type, 'version': agent_data.version},
+            success=True,
+            ip_address=client_ip,
+            user_agent=user_agent
+        )
+
         return {
             "status": "created",
             "agent_id": agent_data.id,
@@ -3725,12 +4255,18 @@ async def create_ai_agent(
 async def update_ai_agent(
     agent_id: str,
     update_data: AgentUpdateRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user_from_token)
 ):
     """
     Update an AI agent configuration
     Requires authentication
     """
+    
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
     try:
         from ai_agents import get_agent_loader
         import json
@@ -3780,6 +4316,18 @@ async def update_ai_agent(
         # Clear agent cache by reloading
         loader._load_all_agents()
         
+        # AUDIT LOG: Agent updated
+        log_audit(
+            user_id=current_user["id"],
+            action_type='agent_update',
+            entity_type='ai_agent',
+            entity_id=agent_id,
+            action_details={'version': config['version'], 'name': config.get('name')},
+            success=True,
+            ip_address=client_ip,
+            user_agent=user_agent
+        )
+        
         return {
             "status": "updated",
             "agent_id": agent_id,
@@ -3796,6 +4344,7 @@ async def update_ai_agent(
 @app.delete("/ai-agents/{agent_id}")
 async def delete_ai_agent(
     agent_id: str,
+    request: Request,
     current_user: dict = Depends(get_current_user_from_token)
 ):
     """
@@ -3803,6 +4352,11 @@ async def delete_ai_agent(
     Requires authentication
     Protected agents cannot be deleted
     """
+    
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
     try:
         from ai_agents import get_agent_loader
         import json
@@ -3832,6 +4386,10 @@ async def delete_ai_agent(
         # Get agent loader
         loader = get_agent_loader()
         
+        # Get agent name before deleting
+        agent = loader.get_agent(agent_id)
+        agent_name = agent.get('name', agent_id) if agent else agent_id
+        
         # Delete the agent file
         os.remove(agent_file)
 
@@ -3841,6 +4399,18 @@ async def delete_ai_agent(
         # Verify agent was removed from cache
         if loader.get_agent(agent_id):
             print(f"[WARNING] Agent {agent_id} still in cache after reload!")
+
+        # AUDIT LOG: Agent deleted
+        log_audit(
+            user_id=current_user["id"],
+            action_type='agent_delete',
+            entity_type='ai_agent',
+            entity_id=agent_id,
+            action_details={'name': agent_name},
+            success=True,
+            ip_address=client_ip,
+            user_agent=user_agent
+        )
 
         print(f"[AUDIT] User {current_user.get('email', 'unknown')} deleted agent: {agent_id}")
 
@@ -3909,12 +4479,6 @@ ALLOWED_COMMANDS = {
         "allowed_flags": ["-m", "-q"],
         "description": "Trace route to host"
     },
-    "curl": {
-        "max_args": 10,
-        "timeout": 15,
-        "allowed_flags": ["-I", "-X", "-H", "-k", "-s", "-v", "-L", "--head", "--max-time"],
-        "description": "Transfer data from/to server"
-    },
     "telnet": {
         "max_args": 2,
         "timeout": 10,
@@ -3941,10 +4505,16 @@ async def get_available_commands():
 @app.post("/console/execute", response_model=ConsoleResponse)
 async def execute_console_command(
     command_data: ConsoleCommand,
+    request: Request,
     current_user: dict = Depends(get_current_user_from_token)
 ):
     """Execute a whitelisted security command"""
     user_id = current_user.get("id")
+    
+    # Capture IP address and User-Agent for audit
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
     import subprocess
     import time
     import shlex
@@ -3960,6 +4530,29 @@ async def execute_console_command(
         )
     
     config = ALLOWED_COMMANDS[command]
+    
+    # SECURITY: Block localhost targets to prevent scanning the OpenPenTest server itself
+    BLOCKED_LOCALHOST = [
+        'localhost',
+        '127.0.0.1',
+        '127.',  # Any 127.x.x.x
+        '0.0.0.0',
+        '::1',  # IPv6 localhost
+        '0:0:0:0:0:0:0:1',  # IPv6 localhost full
+        'metadata.google.internal',  # Cloud metadata
+        'metadata.azure.com',  # Azure metadata
+        '169.254.169.254',  # AWS/GCP metadata
+    ]
+    
+    # Check if any argument contains blocked localhost targets
+    for arg in args:
+        arg_lower = arg.lower()
+        for blocked in BLOCKED_LOCALHOST:
+            if blocked in arg_lower:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Access to localhost/internal server resources is not allowed for security reasons"
+                )
     
     # Auto-agregar flags para evitar comandos infinitos
     if command == "ping":
@@ -3978,8 +4571,8 @@ async def execute_console_command(
             detail=f"Too many arguments. Maximum {config['max_args']} allowed for {command}"
         )
     
-    # Validar flags peligrosos
-    dangerous_chars = [";", "|", "&", ">", "<", "`", "$", "(", ")", "{", "}", "[", "]", "\\n", "\\r"]
+    # Validar caracteres peligrosos
+    dangerous_chars = [";", "&", "|", ">", "<", "`", "$", "\\n", "\\r"]
     for arg in args:
         for char in dangerous_chars:
             if char in arg:
@@ -4017,6 +4610,35 @@ async def execute_console_command(
         if len(error) > max_output:
             error = error[:max_output] + "\n\n[Error truncated - too large]"
         
+        # AUDIT LOG: Save all console commands for security tracking
+        try:
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO audit_logs 
+                (user_id, action_type, entity_type, action_details, success, execution_time, ip_address, user_agent, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
+            """, (
+                user_id,
+                'console_command',
+                command,
+                json.dumps({
+                    'command': command,
+                    'arguments': args,
+                    'output_size': len(output) + len(error)
+                }),
+                result.returncode == 0,
+                round(execution_time, 2),
+                client_ip,
+                user_agent
+            ))
+            conn.commit()
+            cursor.close()
+            conn.close()
+        except Exception as audit_error:
+            # Don't fail the command if audit logging fails
+            print(f"[WARNING] Failed to log console command: {audit_error}")
+        
         return ConsoleResponse(
             success=result.returncode == 0,
             output=output,
@@ -4026,6 +4648,30 @@ async def execute_console_command(
         )
         
     except subprocess.TimeoutExpired:
+        # AUDIT LOG: Log timeout
+        try:
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO audit_logs 
+                (user_id, action_type, entity_type, action_details, success, execution_time, error_message, ip_address, user_agent, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+            """, (
+                user_id, 
+                'console_command', 
+                command, 
+                json.dumps({'command': command, 'arguments': args}),
+                False, 
+                config["timeout"], 
+                "Command timed out",
+                client_ip,
+                user_agent
+            ))
+            conn.commit()
+            cursor.close()
+            conn.close()
+        except:
+            pass
         raise HTTPException(
             status_code=408,
             detail=f"Command timed out after {config['timeout']} seconds"
@@ -4036,9 +4682,241 @@ async def execute_console_command(
             detail=f"Command '{command}' not found. Please install it first."
         )
     except Exception as e:
+        # AUDIT LOG: Log error
+        try:
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO audit_logs 
+                (user_id, action_type, entity_type, action_details, success, error_message, ip_address, user_agent, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
+            """, (
+                user_id, 
+                'console_command', 
+                command, 
+                json.dumps({'command': command, 'arguments': args}),
+                False, 
+                str(e),
+                client_ip,
+                user_agent
+            ))
+            conn.commit()
+            cursor.close()
+            conn.close()
+        except:
+            pass
         raise HTTPException(
             status_code=500,
             detail=f"Error executing command: {str(e)}"
+        )
+
+
+# ============================================================================
+# AUDIT LOGS - SUPER ADMIN ONLY
+# ============================================================================
+
+class AuditLogResponse(BaseModel):
+    id: int
+    user_id: str
+    username: str
+    email: str
+    role: str
+    action_type: str
+    entity_type: Optional[str]
+    entity_id: Optional[str]
+    action_details: Optional[dict]
+    success: bool
+    error_message: Optional[str]
+    ip_address: Optional[str]
+    user_agent: Optional[str]
+    execution_time: Optional[float]
+    created_at: str
+
+class AuditLogsListResponse(BaseModel):
+    logs: List[AuditLogResponse]
+    total: int
+    page: int
+    per_page: int
+    total_pages: int
+
+@app.get("/audit-logs", response_model=AuditLogsListResponse)
+async def get_audit_logs(
+    page: int = 1,
+    per_page: int = 50,
+    action_type: Optional[str] = None,
+    user_id: Optional[str] = None,
+    success: Optional[bool] = None,
+    current_user: dict = Depends(require_super_admin)
+):
+    """
+    Get audit logs (SUPER_ADMIN only)
+    Supports pagination and filtering
+    """
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        
+        # Build WHERE clause
+        where_conditions = []
+        params = []
+        
+        if action_type:
+            where_conditions.append("a.action_type = %s")
+            params.append(action_type)
+        
+        if user_id:
+            where_conditions.append("a.user_id = %s")
+            params.append(user_id)
+        
+        if success is not None:
+            where_conditions.append("a.success = %s")
+            params.append(success)
+        
+        where_clause = " AND " + " AND ".join(where_conditions) if where_conditions else ""
+        
+        # Get total count
+        count_query = f"""
+            SELECT COUNT(*) as total
+            FROM audit_logs a
+            WHERE 1=1 {where_clause}
+        """
+        cursor.execute(count_query, params)
+        total = cursor.fetchone()['total']
+        
+        # Calculate pagination
+        total_pages = (total + per_page - 1) // per_page
+        offset = (page - 1) * per_page
+        
+        # Get paginated logs
+        query = f"""
+            SELECT 
+                a.id,
+                a.user_id,
+                u.username,
+                u.email,
+                u.role,
+                a.action_type,
+                a.entity_type,
+                a.entity_id,
+                a.action_details,
+                a.success,
+                a.error_message,
+                a.ip_address,
+                a.user_agent,
+                a.execution_time,
+                a.created_at
+            FROM audit_logs a
+            JOIN User u ON a.user_id = u.id
+            WHERE 1=1 {where_clause}
+            ORDER BY a.created_at DESC
+            LIMIT %s OFFSET %s
+        """
+        cursor.execute(query, params + [per_page, offset])
+        logs = cursor.fetchall()
+        
+        # Format logs
+        formatted_logs = []
+        for log in logs:
+            formatted_logs.append({
+                "id": log['id'],
+                "user_id": log['user_id'],
+                "username": log['username'],
+                "email": log['email'],
+                "role": log['role'],
+                "action_type": log['action_type'],
+                "entity_type": log['entity_type'],
+                "entity_id": log['entity_id'],
+                "action_details": json.loads(log['action_details']) if log['action_details'] else None,
+                "success": bool(log['success']),
+                "error_message": log['error_message'],
+                "ip_address": log['ip_address'],
+                "user_agent": log['user_agent'],
+                "execution_time": float(log['execution_time']) if log['execution_time'] else None,
+                "created_at": log['created_at'].isoformat() if log['created_at'] else None
+            })
+        
+        cursor.close()
+        conn.close()
+        
+        return {
+            "logs": formatted_logs,
+            "total": total,
+            "page": page,
+            "per_page": per_page,
+            "total_pages": total_pages
+        }
+        
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to fetch audit logs: {str(e)}"
+        )
+
+@app.get("/audit-logs/stats")
+async def get_audit_stats(
+    current_user: dict = Depends(require_super_admin)
+):
+    """Get audit statistics (SUPER_ADMIN only)"""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        
+        # Total actions
+        cursor.execute("SELECT COUNT(*) as total FROM audit_logs")
+        total_actions = cursor.fetchone()['total']
+        
+        # Actions today
+        cursor.execute("""
+            SELECT COUNT(*) as total 
+            FROM audit_logs 
+            WHERE DATE(created_at) = CURDATE()
+        """)
+        today_actions = cursor.fetchone()['total']
+        
+        # Failed actions
+        cursor.execute("SELECT COUNT(*) as total FROM audit_logs WHERE success = FALSE")
+        failed_actions = cursor.fetchone()['total']
+        
+        # Top action types
+        cursor.execute("""
+            SELECT action_type, COUNT(*) as count
+            FROM audit_logs
+            GROUP BY action_type
+            ORDER BY count DESC
+            LIMIT 5
+        """)
+        top_actions = cursor.fetchall()
+        
+        # Most active users
+        cursor.execute("""
+            SELECT 
+                u.username,
+                u.email,
+                COUNT(*) as action_count
+            FROM audit_logs a
+            JOIN User u ON a.user_id = u.id
+            WHERE a.created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+            GROUP BY u.username, u.email
+            ORDER BY action_count DESC
+            LIMIT 5
+        """)
+        active_users = cursor.fetchall()
+        
+        cursor.close()
+        conn.close()
+        
+        return {
+            "total_actions": total_actions,
+            "today_actions": today_actions,
+            "failed_actions": failed_actions,
+            "top_action_types": top_actions,
+            "most_active_users": active_users
+        }
+        
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to fetch audit stats: {str(e)}"
         )
 
 

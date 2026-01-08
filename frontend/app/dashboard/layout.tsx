@@ -14,6 +14,7 @@ import {
   Menu,
   X,
   ChevronRight,
+  ChevronLeft,
   Moon,
   Sun,
   BookOpen,
@@ -50,6 +51,7 @@ const statusItems = [
 const adminItems = [
   { href: '/dashboard/users', icon: Users, label: 'Users' },
   { href: '/dashboard/ai-status', icon: Sparkles, label: 'AI Status' },
+  { href: '/dashboard/audit', icon: Shield, label: 'Audit Logs', superAdminOnly: true },
 ]
 
 const infoItems = [
@@ -66,6 +68,7 @@ export default function DashboardLayout({
   const router = useRouter()
   const pathname = usePathname()
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const { theme, toggleTheme } = useTheme()
 
   useEffect(() => {
@@ -120,20 +123,33 @@ export default function DashboardLayout({
       {/* Sidebar */}
       <aside className={`
         fixed lg:static inset-y-0 left-0 z-50
-        w-64 h-screen bg-slate-900 text-white
-        transform transition-transform duration-200 ease-in-out
+        ${sidebarCollapsed ? 'w-20' : 'w-64'} h-screen bg-slate-900 text-white
+        transform transition-all duration-200 ease-in-out
         ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
         flex flex-col lg:sticky lg:top-0 overflow-hidden
       `}>
         {/* Logo */}
         <div className="h-14 flex items-center px-5 border-b border-slate-800 dark:border-slate-700">
-          <Shield className={`h-7 w-7 ${theme === 'dark' ? 'text-green-500' : 'text-purple-500'}`} />
-          <span className="ml-2.5 text-lg font-bold">OpenPenTest</span>
+          <Shield className={`h-7 w-7 ${theme === 'dark' ? 'text-green-500' : 'text-purple-500'} ${sidebarCollapsed ? 'mx-auto' : ''}`} />
+          {!sidebarCollapsed && (
+            <span className="ml-2.5 text-lg font-bold">OpenPenTest</span>
+          )}
           <button 
             onClick={() => setSidebarOpen(false)}
             className="ml-auto lg:hidden p-1 hover:bg-slate-800 rounded"
           >
             <X className="h-5 w-5" />
+          </button>
+          <button 
+            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+            className="ml-auto hidden lg:block p-1 hover:bg-slate-800 rounded"
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {sidebarCollapsed ? (
+              <ChevronRight className="h-5 w-5" />
+            ) : (
+              <ChevronLeft className="h-5 w-5" />
+            )}
           </button>
         </div>
 
@@ -141,32 +157,46 @@ export default function DashboardLayout({
         <div className="px-3 py-2 border-b border-slate-800 dark:border-slate-700">
           <button
             onClick={toggleTheme}
-            className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
+            className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between'} px-3 py-1.5 rounded-lg text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition-colors`}
+            title={sidebarCollapsed ? (theme === 'dark' ? 'Dark Mode' : 'Light Mode') : ''}
           >
-            <span className="flex items-center">
-              {theme === 'dark' ? (
-                <>
-                  <Moon className="h-4 w-4 mr-2 text-green-500" />
-                  Dark Mode
-                </>
+            {!sidebarCollapsed && (
+              <span className="flex items-center">
+                {theme === 'dark' ? (
+                  <>
+                    <Moon className="h-4 w-4 mr-2 text-green-500" />
+                    Dark Mode
+                  </>
+                ) : (
+                  <>
+                    <Sun className="h-4 w-4 mr-2 text-yellow-500" />
+                    Light Mode
+                  </>
+                )}
+              </span>
+            )}
+            {sidebarCollapsed ? (
+              theme === 'dark' ? (
+                <Moon className="h-5 w-5 text-green-500" />
               ) : (
-                <>
-                  <Sun className="h-4 w-4 mr-2 text-yellow-500" />
-                  Light Mode
-                </>
-              )}
-            </span>
-            <div className={`w-9 h-5 rounded-full transition-colors ${theme === 'dark' ? 'bg-green-600' : 'bg-slate-600'}`}>
-              <div className={`w-4 h-4 rounded-full bg-white mt-0.5 transition-transform ${theme === 'dark' ? 'ml-4' : 'ml-0.5'}`} />
-            </div>
+                <Sun className="h-5 w-5 text-yellow-500" />
+              )
+            ) : (
+              <div className={`w-9 h-5 rounded-full transition-colors ${theme === 'dark' ? 'bg-green-600' : 'bg-slate-600'}`}>
+                <div className={`w-4 h-4 rounded-full bg-white mt-0.5 transition-transform ${theme === 'dark' ? 'ml-4' : 'ml-0.5'}`} />
+              </div>
+            )}
           </button>
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 px-3 py-2 space-y-0.5 overflow-y-hidden">
-          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mb-1">
-            Main
-          </div>
+        <nav className="flex-1 px-3 py-1 space-y-0.5 overflow-y-auto overflow-x-hidden">
+          {!sidebarCollapsed && (
+            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mb-0.5">
+              Main
+            </div>
+          )}
+          {sidebarCollapsed && <div className="border-t border-slate-800 mb-0.5"></div>}
           {navItems
             .filter((item) => !item.requiresAI || hasAIAccess) // Filter out AI items if user doesn't have access
             .map((item) => {
@@ -177,7 +207,7 @@ export default function DashboardLayout({
                   key={item.href}
                   href={item.href}
                   className={`
-                    flex items-center px-3 py-2 rounded-lg text-sm font-medium
+                    flex items-center px-3 py-1.5 rounded-lg text-sm font-medium
                     transition-colors duration-150
                     ${active
                       ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
@@ -185,58 +215,87 @@ export default function DashboardLayout({
                     }
                   `}
                 >
-                  <Icon className="h-[18px] w-[18px] mr-2.5" />
-                  {item.label}
-                  {active && <ChevronRight className="h-4 w-4 ml-auto" />}
+                  <Icon className={`h-[18px] w-[18px] ${sidebarCollapsed ? 'mx-auto' : 'mr-2.5'}`} />
+                  {!sidebarCollapsed && item.label}
+                  {!sidebarCollapsed && active && <ChevronRight className="h-4 w-4 ml-auto" />}
                 </Link>
               )
             })}
 
           {isAdmin && (
             <>
-              <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mt-4 mb-1">
-                Administration
-              </div>
+              {!sidebarCollapsed && (
+                <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mt-2 mb-0.5">
+                  Administration
+                </div>
+              )}
+              {sidebarCollapsed && (
+                <div className="border-t border-slate-800 mt-2 mb-0.5"></div>
+              )}
               {/* Users - Only SUPER_ADMIN */}
               {isSuperAdmin && (
                 <Link
                   href="/dashboard/users"
                   className={`
-                    flex items-center px-3 py-2 rounded-lg text-sm font-medium
+                    flex items-center px-3 py-1.5 rounded-lg text-sm font-medium
                     transition-colors duration-150
                     ${isActive('/dashboard/users')
                       ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
                       : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                     }
                   `}
+                  title={sidebarCollapsed ? 'Users' : ''}
                 >
-                  <Users className="h-[18px] w-[18px] mr-2.5" />
-                  Users
-                  {isActive('/dashboard/users') && <ChevronRight className="h-4 w-4 ml-auto" />}
+                  <Users className={`h-[18px] w-[18px] ${sidebarCollapsed ? 'mx-auto' : 'mr-2.5'}`} />
+                  {!sidebarCollapsed && 'Users'}
+                  {!sidebarCollapsed && isActive('/dashboard/users') && <ChevronRight className="h-4 w-4 ml-auto" />}
                 </Link>
               )}
               {/* AI Status - ADMIN and SUPER_ADMIN */}
               <Link
                 href="/dashboard/ai-status"
                 className={`
-                  flex items-center px-3 py-2 rounded-lg text-sm font-medium
+                  flex items-center px-3 py-1.5 rounded-lg text-sm font-medium
                   transition-colors duration-150
                   ${isActive('/dashboard/ai-status')
                     ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                   }
                 `}
+                title={sidebarCollapsed ? 'AI Status' : ''}
               >
-                <Sparkles className="h-[18px] w-[18px] mr-2.5" />
-                AI Status
-                {isActive('/dashboard/ai-status') && <ChevronRight className="h-4 w-4 ml-auto" />}
+                <Sparkles className={`h-[18px] w-[18px] ${sidebarCollapsed ? 'mx-auto' : 'mr-2.5'}`} />
+                {!sidebarCollapsed && 'AI Status'}
+                {!sidebarCollapsed && isActive('/dashboard/ai-status') && <ChevronRight className="h-4 w-4 ml-auto" />}
               </Link>
+              {/* Audit Logs - Only SUPER_ADMIN */}
+              {isSuperAdmin && (
+                <Link
+                  href="/dashboard/audit"
+                  className={`
+                    flex items-center px-3 py-1.5 rounded-lg text-sm font-medium
+                    transition-colors duration-150
+                    ${isActive('/dashboard/audit')
+                      ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }
+                  `}
+                  title={sidebarCollapsed ? 'Audit Logs' : ''}
+                >
+                  <Shield className={`h-[18px] w-[18px] ${sidebarCollapsed ? 'mx-auto' : 'mr-2.5'}`} />
+                  {!sidebarCollapsed && 'Audit Logs'}
+                  {!sidebarCollapsed && isActive('/dashboard/audit') && <ChevronRight className="h-4 w-4 ml-auto" />}
+                </Link>
+              )}
             </>
           )}
 
-          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mt-4 mb-1">
-            Tools
-          </div>
+          {!sidebarCollapsed && (
+            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mt-2 mb-0.5">
+              Tools
+            </div>
+          )}
+          {sidebarCollapsed && <div className="border-t border-slate-800 mt-2 mb-0.5"></div>}
           {toolItems.map((item) => {
             const Icon = item.icon
             const active = isActive(item.href)
@@ -245,24 +304,28 @@ export default function DashboardLayout({
                 key={item.href}
                 href={item.href}
                 className={`
-                  flex items-center px-3 py-2 rounded-lg text-sm font-medium
+                  flex items-center px-3 py-1.5 rounded-lg text-sm font-medium
                   transition-colors duration-150
                   ${active 
                     ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                   }
                 `}
+                title={sidebarCollapsed ? item.label : ''}
               >
-                <Icon className="h-[18px] w-[18px] mr-2.5" />
-                {item.label}
-                {active && <ChevronRight className="h-4 w-4 ml-auto" />}
+                <Icon className={`h-[18px] w-[18px] ${sidebarCollapsed ? 'mx-auto' : 'mr-2.5'}`} />
+                {!sidebarCollapsed && item.label}
+                {!sidebarCollapsed && active && <ChevronRight className="h-4 w-4 ml-auto" />}
               </Link>
             )
           })}
 
-          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mt-4 mb-1">
-            Status
-          </div>
+          {!sidebarCollapsed && (
+            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mt-2 mb-0.5">
+              Status
+            </div>
+          )}
+          {sidebarCollapsed && <div className="border-t border-slate-800 mt-2 mb-0.5"></div>}
           {statusItems.map((item) => {
             const Icon = item.icon
             const active = isActive(item.href)
@@ -271,24 +334,28 @@ export default function DashboardLayout({
                 key={item.href}
                 href={item.href}
                 className={`
-                  flex items-center px-3 py-2 rounded-lg text-sm font-medium
+                  flex items-center px-3 py-1.5 rounded-lg text-sm font-medium
                   transition-colors duration-150
                   ${active 
                     ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                   }
                 `}
+                title={sidebarCollapsed ? item.label : ''}
               >
-                <Icon className="h-[18px] w-[18px] mr-2.5" />
-                {item.label}
-                {active && <ChevronRight className="h-4 w-4 ml-auto" />}
+                <Icon className={`h-[18px] w-[18px] ${sidebarCollapsed ? 'mx-auto' : 'mr-2.5'}`} />
+                {!sidebarCollapsed && item.label}
+                {!sidebarCollapsed && active && <ChevronRight className="h-4 w-4 ml-auto" />}
               </Link>
             )
           })}
 
-          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mt-4 mb-1">
-            Information
-          </div>
+          {!sidebarCollapsed && (
+            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mt-2 mb-0.5">
+              Information
+            </div>
+          )}
+          {sidebarCollapsed && <div className="border-t border-slate-800 mt-2 mb-0.5"></div>}
           {infoItems.map((item) => {
             const Icon = item.icon
             const active = isActive(item.href)
@@ -297,17 +364,18 @@ export default function DashboardLayout({
                 key={item.href}
                 href={item.href}
                 className={`
-                  flex items-center px-3 py-2 rounded-lg text-sm font-medium
+                  flex items-center px-3 py-1.5 rounded-lg text-sm font-medium
                   transition-colors duration-150
                   ${active 
                     ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                   }
                 `}
+                title={sidebarCollapsed ? item.label : ''}
               >
-                <Icon className="h-[18px] w-[18px] mr-2.5" />
-                {item.label}
-                {active && <ChevronRight className="h-4 w-4 ml-auto" />}
+                <Icon className={`h-[18px] w-[18px] ${sidebarCollapsed ? 'mx-auto' : 'mr-2.5'}`} />
+                {!sidebarCollapsed && item.label}
+                {!sidebarCollapsed && active && <ChevronRight className="h-4 w-4 ml-auto" />}
               </Link>
             )
           })}
@@ -319,26 +387,53 @@ export default function DashboardLayout({
             href="/dashboard/profile"
             className="flex items-center hover:bg-slate-800 dark:hover:bg-slate-700 rounded-lg p-1.5 -m-1.5 transition-colors"
           >
-            <div className={`w-8 h-8 rounded-full ${theme === 'dark' ? 'bg-green-600' : 'bg-purple-600'} flex items-center justify-center text-white text-sm font-medium`}>
+            <div className={`w-8 h-8 rounded-full ${theme === 'dark' ? 'bg-green-600' : 'bg-purple-600'} flex items-center justify-center text-white text-sm font-medium ${sidebarCollapsed ? 'mx-auto' : ''}`}>
               {(session.user?.name?.[0] || session.user?.email?.[0] || 'U').toUpperCase()}
             </div>
-            <div className="ml-2.5 flex-1 min-w-0">
-              <p className="text-sm font-medium text-white truncate">
-                {session.user?.name || 'User'}
-              </p>
-              <p className="text-xs text-slate-400 truncate">
-                {session.user?.email}
-              </p>
-            </div>
+            {!sidebarCollapsed && (
+              <div className="ml-2.5 flex-1 min-w-0">
+                <p className="text-sm font-medium text-white truncate">
+                  {session.user?.name || 'User'}
+                </p>
+                <p className="text-xs text-slate-400 truncate">
+                  {session.user?.email}
+                </p>
+              </div>
+            )}
           </Link>
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => signOut({ callbackUrl: '/auth/login' })}
-            className="w-full mt-2 text-slate-400 hover:text-white hover:bg-slate-800 justify-start h-8"
+            onClick={async () => {
+              // Log logout for audit trail
+              try {
+                const response = await fetch('/api/auth/logout', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    user_email: session?.user?.email,
+                    user_id: session?.user?.id
+                  })
+                })
+                
+                // Wait for the response to ensure it's logged
+                if (response.ok) {
+                  console.log('Logout logged successfully')
+                } else {
+                  console.error('Failed to log logout')
+                }
+              } catch (error) {
+                console.error('Failed to log logout:', error)
+              } finally {
+                // Always sign out even if logging fails
+                await signOut({ callbackUrl: '/auth/login' })
+              }
+            }}
+            className={`w-full mt-2 text-slate-400 hover:text-white hover:bg-slate-800 h-8 ${sidebarCollapsed ? 'justify-center px-0' : 'justify-start'}`}
+            title={sidebarCollapsed ? 'Sign Out' : ''}
           >
-            <LogOut className="h-4 w-4 mr-2" />
-            Sign Out
+            <LogOut className={`h-4 w-4 ${sidebarCollapsed ? '' : 'mr-2'}`} />
+            {!sidebarCollapsed && 'Sign Out'}
           </Button>
         </div>
       </aside>

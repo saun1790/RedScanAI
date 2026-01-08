@@ -41,6 +41,15 @@ interface AgentCardProps {
 export default function AgentCard({ agent, onEdit, onClone, onDelete }: AgentCardProps) {
   const [isFlipped, setIsFlipped] = useState(false);
 
+  // Check if agent is protected
+  const PROTECTED_AGENTS = [
+    'passive-recon-v1',
+    'active-exploit-v1',
+    'balanced-agent-v1',
+    'stealth-recon-v1'
+  ];
+  const isProtected = PROTECTED_AGENTS.includes(agent.id);
+
   // Get icon and color based on agent type
   const getAgentIcon = () => {
     switch (agent.safety_level) {
@@ -134,9 +143,17 @@ export default function AgentCard({ agent, onEdit, onClone, onDelete }: AgentCar
                 </div>
                 <div className="text-3xl">{getTypeIcon()}</div>
               </div>
-              <Badge variant="outline" className="text-xs">
-                v{agent.version}
-              </Badge>
+              <div className="flex flex-col gap-2 items-end">
+                <Badge variant="outline" className="text-xs">
+                  v{agent.version}
+                </Badge>
+                {isProtected && (
+                  <Badge variant="outline" className="text-xs bg-yellow-50 dark:bg-yellow-900/20 text-yellow-700 dark:text-yellow-400 border-yellow-300 dark:border-yellow-600 flex items-center gap-1">
+                    <Lock className="w-3 h-3" />
+                    Protected
+                  </Badge>
+                )}
+              </div>
             </div>
 
             {/* Title */}

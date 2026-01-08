@@ -112,7 +112,7 @@ export default function AgentManagementPage() {
 
   // Filter agents based on search and filters
   useEffect(() => {
-    let filtered = agents;
+    let filtered = [...agents]; // Create a copy to avoid mutation
 
     // Search filter
     if (searchTerm.trim()) {
@@ -136,7 +136,24 @@ export default function AgentManagementPage() {
       filtered = filtered.filter((agent) => agent.type === typeFilter);
     }
 
-    setFilteredAgents(filtered);
+    // Sort: Protected agents first
+    const PROTECTED_AGENTS = [
+      'passive-recon-v1',
+      'active-exploit-v1',
+      'balanced-agent-v1',
+      'stealth-recon-v1'
+    ];
+    
+    const sorted = filtered.sort((a, b) => {
+      const aProtected = PROTECTED_AGENTS.includes(a.id);
+      const bProtected = PROTECTED_AGENTS.includes(b.id);
+      
+      if (aProtected && !bProtected) return -1;
+      if (!aProtected && bProtected) return 1;
+      return 0; // Keep original order for same type
+    });
+
+    setFilteredAgents(sorted);
     setCurrentPage(1); // Reset to page 1 when filters change
   }, [searchTerm, agents, safetyLevelFilter, typeFilter]);
 
@@ -388,24 +405,43 @@ export default function AgentManagementPage() {
 
         {/* Stats */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
-          <Card className="bg-white dark:bg-gray-800/50 border-slate-200 dark:border-gray-700">
+          <Card 
+            className="bg-white dark:bg-gray-800/50 border-slate-200 dark:border-gray-700 cursor-pointer hover:shadow-lg transition-shadow"
+            onClick={() => {
+              setSafetyLevelFilter('all');
+              setTypeFilter('all');
+              setSearchTerm('');
+            }}
+          >
             <CardContent className="p-4">
               <div className="text-sm text-slate-600 dark:text-gray-400">Total Agents</div>
-              <div className="text-2xl font-bold text-slate-900 dark:text-white">{agents.length}</div>
+              <div className="text-2xl font-bold text-slate-900 dark:text-white hover:text-purple-600 dark:hover:text-purple-400 transition-colors">{agents.length}</div>
             </CardContent>
           </Card>
-          <Card className="bg-white dark:bg-gray-800/50 border-slate-200 dark:border-gray-700">
+          <Card 
+            className="bg-white dark:bg-gray-800/50 border-slate-200 dark:border-gray-700 cursor-pointer hover:shadow-lg transition-shadow"
+            onClick={() => {
+              setSafetyLevelFilter('passive');
+              setTypeFilter('all');
+            }}
+          >
             <CardContent className="p-4">
               <div className="text-sm text-slate-600 dark:text-gray-400">Passive Mode</div>
-              <div className="text-2xl font-bold text-blue-600 dark:text-blue-400">
+              <div className="text-2xl font-bold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors">
                 {agents.filter((a) => a.safety_level === 'passive').length}
               </div>
             </CardContent>
           </Card>
-          <Card className="bg-white dark:bg-gray-800/50 border-slate-200 dark:border-gray-700">
+          <Card 
+            className="bg-white dark:bg-gray-800/50 border-slate-200 dark:border-gray-700 cursor-pointer hover:shadow-lg transition-shadow"
+            onClick={() => {
+              setSafetyLevelFilter('active');
+              setTypeFilter('all');
+            }}
+          >
             <CardContent className="p-4">
               <div className="text-sm text-slate-600 dark:text-gray-400">Active Mode</div>
-              <div className="text-2xl font-bold text-orange-600 dark:text-orange-400">
+              <div className="text-2xl font-bold text-orange-600 dark:text-orange-400 hover:text-orange-700 dark:hover:text-orange-300 transition-colors">
                 {agents.filter((a) => a.safety_level === 'active').length}
               </div>
             </CardContent>

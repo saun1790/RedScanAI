@@ -14,7 +14,7 @@ OpenPenTest is a complete security testing platform that combines **15+ industry
 - **🔐 Enterprise Security**: JWT authentication, 2FA support, role-based access, encrypted API key storage, and comprehensive audit logging
 - **📅 Scheduled Scanning**: Automated recurring scans with cron expressions for continuous monitoring
 - **📄 Professional Reports**: Detailed PDF exports with CVSS scores, exploitation evidence, and remediation recommendations
-- **🎯 Interactive Console**: Built-in terminal for manual security reconnaissance with 8 whitelisted commands
+- **🎯 Interactive Console**: Built-in terminal for manual security reconnaissance with 7 whitelisted commands
 
 ## 📖 Documentation
 
@@ -41,6 +41,16 @@ OpenPenTest is a complete security testing platform that combines **15+ industry
 - **Role-Based Access** - 4 roles: SUPER_ADMIN, ADMIN, USER, VIEWER with granular permissions
 - **Username/Email Login** - Flexible authentication methods
 - **Encrypted Storage** - bcrypt password hashing (cost factor 12) + Fernet API key encryption
+- **Audit Logging** - System-wide activity tracking with detailed action logs (SUPER_ADMIN only)
+
+### 📋 **Audit Logs & Compliance**
+- **Complete Activity Trail** - Tracks all user actions including logins, scans, configuration changes, console commands
+- **Detailed Context** - Captures user identity, IP address, action type, affected resources, execution time
+- **Advanced Filtering** - Search by user, action type, status, date range (Last 7 Days, 30 Days, 3 Months)
+- **Expandable Details** - Click-to-expand IDs, inline display of URLs, endpoints, commands
+- **Real-time Stats** - Total actions, today's activity, failed actions, active users (7d)
+- **Paginated View** - Configurable page size (10, 20, 50, 100 records per page)
+- **SUPER_ADMIN Access** - Restricted visibility for security and compliance auditing
 
 ### 📊 **Reporting & Analytics**
 - **PDF Export** - Professional reports with executive summary, CVSS scores, and remediation steps
@@ -50,7 +60,7 @@ OpenPenTest is a complete security testing platform that combines **15+ industry
 
 ### ⚙️ **Management & Operations**
 - **Scheduled Scans** - Cron-based automated recurring scans
-- **Interactive Console** - Terminal with 8 whitelisted security commands (ping, nslookup, dig, host, whois, traceroute, curl, telnet)
+- **Interactive Console** - Terminal with 7 whitelisted security commands (ping, nslookup, dig, host, whois, traceroute, telnet)
 - **User Management** - Multi-user support with permission management
 - **Audit Logging** - Comprehensive activity tracking
 - **Rate Limiting** - Per-user/IP protection against abuse
@@ -158,6 +168,11 @@ frontend/
 - **Backend Validation**: FastAPI dependencies verify cryptographic signatures
 - **Two-Factor Authentication**: TOTP-based (RFC 6238) with 30-second time window
   - Compatible with Google Authenticator, Microsoft Authenticator, Authy
+- **Audit Logging**: Comprehensive activity tracking with MySQL storage
+  - All user actions logged with timestamp, IP, user details, and action context
+  - `audit_logs` table: 14 fields including action_type, entity_type, success status, execution_time
+  - Automatic cleanup of old logs (configurable retention period)
+  - Real-time statistics and filtering for security analysis
   - Encrypted secrets stored in database with Fernet encryption
   - Temporary one-time tokens (2-minute TTL) for secure session creation
   - QR code generation for easy mobile app setup

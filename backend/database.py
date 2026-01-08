@@ -528,6 +528,30 @@ def get_scheduled_scans_by_status(db, user_id: str, statuses: List[str]):
     ).all()
 
 
+def get_db_connection():
+    """
+    Get a raw MySQL connection for operations that need direct database access
+    (like audit logs with raw SQL queries)
+    """
+    import pymysql
+    
+    # Extract connection parameters from DATABASE_URL
+    db_user = os.getenv("DB_USER", "openpentest")
+    db_password = os.getenv("DB_PASSWORD", "S1st3m4s018*+")
+    db_host = os.getenv("DB_HOST", "localhost")
+    db_port = int(os.getenv("DB_PORT", "3306"))
+    db_name = os.getenv("DB_NAME", "openpentest")
+    
+    return pymysql.connect(
+        host=db_host,
+        port=db_port,
+        user=db_user,
+        password=db_password,
+        database=db_name,
+        charset='utf8mb4',
+        cursorclass=pymysql.cursors.DictCursor
+    )
+
 def delete_scheduled_scans_by_status(db, user_id: str, statuses: List[str]) -> int:
     """Bulk delete scheduled scans for a user by status"""
     result = db.query(ScheduledScan).filter(
