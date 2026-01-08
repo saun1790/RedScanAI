@@ -1,0 +1,39 @@
+OpenPenTest (OPT) - AI-Powered Vulnerability Scanner
+Copyright (C) 2025-2026 Salomon Aun (saloaun | saun1790)
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+================================================================================
+
+ADDITIONAL TERMS (Section 7 of AGPL-3.0):
+
+1. Network Use Disclosure:
+   If you modify this program and provide access to it over a network,
+   you MUST make the complete modified source code available to users
+   of that network service.
+
+2. Attribution Requirement:
+   You must preserve the original copyright notice and attribution to
+   "OpenPenTest by Salomon Aun" in all copies and derivative works.
+
+3. Third-Party Components:
+   This software integrates with third-party security tools. Each tool
+   maintains its own license and must be obtained separately. See
+   INSTALLATION.md for the complete list of required tools.
+
+================================================================================
+
+Contact: saloaun@gmail.com
+Project: https://github.com/saun1790/openpentest
+License: GNU Affero General Public License v3.0 (AGPL-3.0)

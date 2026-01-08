@@ -2,6 +2,7 @@
   "name": "opt-openpentest-frontend",
   "version": "4.0.0",
   "description": "Modern web interface for OPT - OpenPenTest with AI integration",
+  "license": "AGPL-3.0",
   "private": true,
   "scripts": {
     "dev": "next dev",

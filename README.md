@@ -195,7 +195,32 @@ frontend/
 
 ## License
 
-MIT - See LICENSE file
+**GNU Affero General Public License v3.0 (AGPL-3.0)**
+
+OpenPenTest is free and open-source software licensed under AGPL-3.0. This means:
+
+✅ **You CAN:**
+- Use it for personal or commercial purposes
+- Modify and distribute the code
+- Use it to provide security services
+
+⚠️ **You MUST:**
+- Share your modifications under AGPL-3.0
+- If you run it as a web service, provide source code to users
+- Preserve copyright and attribution notices
+- Document your changes
+
+❌ **You CANNOT:**
+- Create a proprietary closed-source derivative
+- Use it in a SaaS without releasing your modifications
+- Remove or modify copyright notices
+
+**Why AGPL?** To ensure that improvements to this security tool benefit the entire community, especially when used in network services.
+
+See [LICENSE](LICENSE) and [COPYRIGHT](COPYRIGHT) for full details.
+
+---
+
 📊 Scanner Evidence
 
 All scanners output findings with:
