@@ -42,6 +42,11 @@ const toolItems = [
   { href: '/dashboard/console', icon: Terminal, label: 'Console' },
 ]
 
+const statusItems = [
+  { href: '/dashboard/info/tools', icon: Wrench, label: 'Security Tools' },
+  { href: '/dashboard/info/services', icon: Activity, label: 'Services' },
+]
+
 const adminItems = [
   { href: '/dashboard/users', icon: Users, label: 'Users' },
   { href: '/dashboard/ai-status', icon: Sparkles, label: 'AI Status' },
@@ -50,8 +55,6 @@ const adminItems = [
 const infoItems = [
   { href: '/dashboard/info/guide', icon: BookOpen, label: 'User Guide' },
   { href: '/dashboard/info/architecture', icon: GitBranch, label: 'Architecture' },
-  { href: '/dashboard/info/tools', icon: Wrench, label: 'Security Tools' },
-  { href: '/dashboard/info/services', icon: Activity, label: 'Services' },
 ]
 
 export default function DashboardLayout({
@@ -160,7 +163,7 @@ export default function DashboardLayout({
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 px-3 py-2 space-y-0.5 overflow-y-auto sidebar-scroll">
+        <nav className="flex-1 px-3 py-2 space-y-0.5 overflow-y-hidden">
           <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mb-1">
             Main
           </div>
@@ -235,6 +238,32 @@ export default function DashboardLayout({
             Tools
           </div>
           {toolItems.map((item) => {
+            const Icon = item.icon
+            const active = isActive(item.href)
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`
+                  flex items-center px-3 py-2 rounded-lg text-sm font-medium
+                  transition-colors duration-150
+                  ${active 
+                    ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }
+                `}
+              >
+                <Icon className="h-[18px] w-[18px] mr-2.5" />
+                {item.label}
+                {active && <ChevronRight className="h-4 w-4 ml-auto" />}
+              </Link>
+            )
+          })}
+
+          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mt-4 mb-1">
+            Status
+          </div>
+          {statusItems.map((item) => {
             const Icon = item.icon
             const active = isActive(item.href)
             return (

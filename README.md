@@ -21,18 +21,6 @@ OpenPenTest is a complete security testing platform that combines **15+ industry
 - **[Installation Guide](INSTALLATION.md)** - Complete setup instructions
 - **[API Docs](http://localhost:8000/docs)** - Interactive API documentation (after installation)
 
-## 🚀 Quick Links
-
-```bash
-# Install dependencies
-./scripts/install_tools.sh
-
-# Start all services
-./scripts/run_services.sh
-```
-
-See [INSTALLATION.md](INSTALLATION.md) for complete setup instructions.
-
 ## ✨ Features Overview
 
 ### 🔍 **Scanning & Detection**

@@ -53,6 +53,10 @@ RUN apt-get update && apt-get install -y \
     netcat-traditional \
     dnsutils \
     net-tools \
+    telnet \
+    traceroute \
+    iputils-ping \
+    whois \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Install testssl.sh

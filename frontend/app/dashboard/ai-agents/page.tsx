@@ -301,55 +301,33 @@ export default function AgentManagementPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-gradient-to-br dark:from-gray-900 dark:via-gray-800 dark:to-gray-900 p-6">
-      <div className="max-w-7xl mx-auto">
-        {/* Header */}
-        <div className="mb-8">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-3 bg-purple-100 dark:bg-purple-500/10 rounded-lg">
-                <Brain className="w-8 h-8 text-purple-600 dark:text-purple-400" />
-              </div>
-              <div>
-                <h1 className="text-3xl font-bold text-slate-900 dark:text-white">
-                  AI Agents Management
-                </h1>
-                <p className="text-slate-600 dark:text-gray-400">
-                  Manage and customize AI security agents
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                onClick={() => setIsCreateModalOpen(true)}
-                className="gap-2 bg-purple-600 hover:bg-purple-700"
-              >
-                <Plus className="w-4 h-4" />
-                Create Agent
-              </Button>
-              <Button
-                onClick={loadAgents}
-                variant="outline"
-                className="gap-2"
-                disabled={isLoading}
-              >
-                {isLoading ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <RefreshCw className="w-4 h-4" />
-                )}
-                Reload
-              </Button>
-            </div>
-          </div>
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Brain className="h-8 w-8 text-purple-600 dark:text-purple-400" />
+            AI Agents
+          </h1>
+          <p className="text-slate-600 dark:text-slate-400 mt-1">
+            Manage and customize AI security agents
+          </p>
         </div>
+        <Button
+          onClick={() => setIsCreateModalOpen(true)}
+          className="gap-2 bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700"
+        >
+          <Plus className="w-4 h-4" />
+          Create Agent
+        </Button>
+      </div>
 
-        {/* Search and Filters */}
-        <div className="mb-6 space-y-4">
-          {/* Search Bar */}
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-slate-400 dark:text-gray-400" />
-            <Input
+      {/* Search and Filters */}
+      <div className="space-y-4">
+        {/* Search Bar */}
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-slate-400" />
+          <Input
               type="text"
               placeholder="Search agents by name, type, or safety level..."
               value={searchTerm}
@@ -515,7 +493,6 @@ export default function AgentManagementPage() {
             )}
           </>
         )}
-      </div>
 
       {/* Create Modal */}
       <AgentCreateModal

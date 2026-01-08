@@ -243,29 +243,25 @@ export default function ReportsPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <div className="flex items-center justify-center w-14 h-14 rounded-xl bg-purple-100 dark:bg-green-900">
-              <FileText className="h-8 w-8 text-purple-600 dark:text-green-400" />
-            </div>
-            <div>
-              <h1 className="text-3xl font-bold text-slate-900 dark:text-white">Security Reports</h1>
-              <p className="text-slate-600 dark:text-slate-400 mt-1">
-                Comprehensive vulnerability analysis and trends
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <Button
-              variant="outline"
-              className="gap-2"
-              onClick={exportAllScans}
-            >
-              <Download className="h-4 w-4" />
-              Export PDF
-            </Button>
-          </div>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <FileText className="h-8 w-8 text-purple-600 dark:text-green-500" />
+            Security Reports
+          </h1>
+          <p className="text-slate-600 dark:text-slate-400 mt-1">
+            Comprehensive vulnerability analysis and trends
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <Button
+            variant="outline"
+            className="gap-2"
+            onClick={exportAllScans}
+          >
+            <Download className="h-4 w-4" />
+            Export PDF
+          </Button>
         </div>
       </div>
 

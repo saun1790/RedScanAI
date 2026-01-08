@@ -167,15 +167,15 @@ export default function ConsolePage() {
   }
 
   return (
-    <div className="container mx-auto p-6 space-y-6">
+    <div className="space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold flex items-center gap-2">
-            <Terminal className="h-8 w-8" />
+          <h1 className="text-3xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Terminal className="h-8 w-8 text-purple-600 dark:text-green-500" />
             Console
           </h1>
-          <p className="text-muted-foreground mt-1">
+          <p className="text-slate-600 dark:text-slate-400 mt-1">
             Execute security reconnaissance commands
           </p>
         </div>
