@@ -3857,6 +3857,199 @@ async def delete_ai_agent(
 
 
 # ============================================================================
+# CONSOLE / SECURITY TOOLS
+# ============================================================================
+
+class ConsoleCommand(BaseModel):
+    command: str
+    args: List[str] = []
+
+class ConsoleResponse(BaseModel):
+    success: bool
+    output: str
+    error: str = ""
+    execution_time: float
+    command_executed: str
+
+# Whitelist de comandos permitidos con sus configuraciones
+ALLOWED_COMMANDS = {
+    "ping": {
+        "max_args": 3,
+        "timeout": 10,
+        "allowed_flags": ["-c", "-W", "-i", "-t"],
+        "description": "Test network connectivity"
+    },
+    "nslookup": {
+        "max_args": 2,
+        "timeout": 5,
+        "allowed_flags": [],
+        "description": "Query DNS servers"
+    },
+    "dig": {
+        "max_args": 3,
+        "timeout": 5,
+        "allowed_flags": ["+short", "+trace", "ANY", "A", "AAAA", "MX", "NS", "TXT", "SOA"],
+        "description": "DNS lookup utility"
+    },
+    "host": {
+        "max_args": 2,
+        "timeout": 5,
+        "allowed_flags": ["-a", "-t"],
+        "description": "DNS lookup"
+    },
+    "whois": {
+        "max_args": 1,
+        "timeout": 10,
+        "allowed_flags": [],
+        "description": "Query domain registration info"
+    },
+    "traceroute": {
+        "max_args": 2,
+        "timeout": 30,
+        "allowed_flags": ["-m", "-q"],
+        "description": "Trace route to host"
+    },
+    "curl": {
+        "max_args": 10,
+        "timeout": 15,
+        "allowed_flags": ["-I", "-X", "-H", "-k", "-s", "-v", "-L", "--head", "--max-time"],
+        "description": "Transfer data from/to server"
+    },
+    "httpx": {
+        "max_args": 5,
+        "timeout": 15,
+        "allowed_flags": ["-silent", "-title", "-status-code", "-tech-detect"],
+        "description": "HTTP toolkit"
+    },
+    "whatweb": {
+        "max_args": 3,
+        "timeout": 20,
+        "allowed_flags": ["-a", "--quiet"],
+        "description": "Web scanner"
+    },
+    "subfinder": {
+        "max_args": 3,
+        "timeout": 30,
+        "allowed_flags": ["-d", "-silent"],
+        "description": "Subdomain discovery"
+    },
+    "testssl": {
+        "max_args": 3,
+        "timeout": 60,
+        "allowed_flags": ["--fast", "--quiet", "-p"],
+        "description": "Test SSL/TLS"
+    },
+}
+
+@app.get("/console/commands")
+async def get_available_commands():
+    """Get list of available console commands"""
+    return {
+        "commands": [
+            {
+                "name": cmd,
+                "description": config["description"],
+                "timeout": config["timeout"],
+                "max_args": config["max_args"]
+            }
+            for cmd, config in ALLOWED_COMMANDS.items()
+        ]
+    }
+
+@app.post("/console/execute", response_model=ConsoleResponse)
+async def execute_console_command(
+    command_data: ConsoleCommand,
+    user_id: str = Depends(get_current_user_id)
+):
+    """Execute a whitelisted security command"""
+    import subprocess
+    import time
+    import shlex
+    
+    command = command_data.command.lower()
+    args = command_data.args
+    
+    # Validar que el comando está en la whitelist
+    if command not in ALLOWED_COMMANDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Command '{command}' not allowed. Available commands: {', '.join(ALLOWED_COMMANDS.keys())}"
+        )
+    
+    config = ALLOWED_COMMANDS[command]
+    
+    # Validar número de argumentos
+    if len(args) > config["max_args"]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Too many arguments. Maximum {config['max_args']} allowed for {command}"
+        )
+    
+    # Validar flags peligrosos
+    dangerous_chars = [";", "|", "&", ">", "<", "`", "$", "(", ")", "{", "}", "[", "]", "\\n", "\\r"]
+    for arg in args:
+        for char in dangerous_chars:
+            if char in arg:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Dangerous character '{char}' not allowed in arguments"
+                )
+    
+    # Construir comando
+    full_command = [command] + args
+    command_str = " ".join(full_command)
+    
+    try:
+        print(f"[CONSOLE] User {user_id} executing: {command_str}")
+        start_time = time.time()
+        
+        # Ejecutar comando con timeout
+        result = subprocess.run(
+            full_command,
+            capture_output=True,
+            timeout=config["timeout"],
+            text=True,
+            shell=False  # IMPORTANTE: nunca usar shell=True
+        )
+        
+        execution_time = time.time() - start_time
+        
+        output = result.stdout if result.stdout else ""
+        error = result.stderr if result.stderr else ""
+        
+        # Limitar tamaño de output (máximo 50KB)
+        max_output = 50000
+        if len(output) > max_output:
+            output = output[:max_output] + "\n\n[Output truncated - too large]"
+        if len(error) > max_output:
+            error = error[:max_output] + "\n\n[Error truncated - too large]"
+        
+        return ConsoleResponse(
+            success=result.returncode == 0,
+            output=output,
+            error=error,
+            execution_time=round(execution_time, 2),
+            command_executed=command_str
+        )
+        
+    except subprocess.TimeoutExpired:
+        raise HTTPException(
+            status_code=408,
+            detail=f"Command timed out after {config['timeout']} seconds"
+        )
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Command '{command}' not found. Please install it first."
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error executing command: {str(e)}"
+        )
+
+
+# ============================================================================
 # MAIN
 # ============================================================================
 

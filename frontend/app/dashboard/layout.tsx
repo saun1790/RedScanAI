@@ -21,7 +21,8 @@ import {
   Activity,
   GitBranch,
   Sparkles,
-  Brain
+  Brain,
+  Terminal
 } from 'lucide-react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -35,6 +36,10 @@ const navItems = [
   { href: '/dashboard/ai-agents', icon: Brain, label: 'AI Agents', requiresAI: true }, // Only show if user has AI access
   { href: '/dashboard/schedule', icon: Calendar, label: 'Schedule' },
   { href: '/dashboard/reports', icon: FileText, label: 'Reports' },
+]
+
+const toolItems = [
+  { href: '/dashboard/console', icon: Terminal, label: 'Console' },
 ]
 
 const adminItems = [
@@ -225,6 +230,32 @@ export default function DashboardLayout({
               </Link>
             </>
           )}
+
+          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mt-4 mb-1">
+            Tools
+          </div>
+          {toolItems.map((item) => {
+            const Icon = item.icon
+            const active = isActive(item.href)
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`
+                  flex items-center px-3 py-2 rounded-lg text-sm font-medium
+                  transition-colors duration-150
+                  ${active 
+                    ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }
+                `}
+              >
+                <Icon className="h-[18px] w-[18px] mr-2.5" />
+                {item.label}
+                {active && <ChevronRight className="h-4 w-4 ml-auto" />}
+              </Link>
+            )
+          })}
 
           <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mt-4 mb-1">
             Information
