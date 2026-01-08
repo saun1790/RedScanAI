@@ -9,9 +9,9 @@ import { toast } from 'sonner'
 
 interface CommandResult {
   success: boolean
-  output: string
-  error: string
-  execution_time: float
+  output: string | any
+  error: string | any
+  execution_time: number
   command_executed: string
   timestamp: string
 }
@@ -28,21 +28,13 @@ export default function ConsolePage() {
   const [history, setHistory] = useState<CommandResult[]>([])
   const [isExecuting, setIsExecuting] = useState(false)
   const [availableCommands, setAvailableCommands] = useState<AvailableCommand[]>([])
+  const [showCommands, setShowCommands] = useState(false)
   const terminalRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     loadAvailableCommands()
-    // Focus input on load
-    inputRef.current?.focus()
   }, [])
-
-  useEffect(() => {
-    // Auto-scroll to bottom when new output
-    if (terminalRef.current) {
-      terminalRef.current.scrollTop = terminalRef.current.scrollHeight
-    }
-  }, [history])
 
   const loadAvailableCommands = async () => {
     try {
@@ -62,6 +54,43 @@ export default function ConsolePage() {
     const parts = command.trim().split(/\s+/)
     const cmd = parts[0]
     const args = parts.slice(1)
+
+    // Handle 'help' command locally
+    if (cmd.toLowerCase() === 'help') {
+      const helpText = availableCommands
+        .map(c => `  ${c.name.padEnd(15)} - ${c.description}`)
+        .join('\n')
+      
+      setHistory(prev => [
+        ...prev,
+        {
+          success: true,
+          output: `Available commands:\n\n${helpText}\n\nBuilt-in commands:\n  help            - Show this help message\n  clear           - Clear terminal history\n\nUsage: <command> [arguments]\nExample: ping google.com`,
+          error: '',
+          execution_time: 0,
+          command_executed: 'help',
+          timestamp: new Date().toLocaleTimeString(),
+        },
+      ])
+      setCommand('')
+      setIsExecuting(false)
+      
+      // Scroll to bottom
+      setTimeout(() => {
+        if (terminalRef.current) {
+          terminalRef.current.scrollTop = terminalRef.current.scrollHeight
+        }
+      }, 100)
+      return
+    }
+
+    // Handle 'clear' command locally
+    if (cmd.toLowerCase() === 'clear') {
+      setHistory([])
+      setCommand('')
+      setIsExecuting(false)
+      return
+    }
 
     setIsExecuting(true)
 
@@ -92,6 +121,13 @@ export default function ConsolePage() {
       ])
 
       setCommand('')
+      
+      // Scroll to bottom after adding new command
+      setTimeout(() => {
+        if (terminalRef.current) {
+          terminalRef.current.scrollTop = terminalRef.current.scrollHeight
+        }
+      }, 100)
     } catch (error: any) {
       toast.error(error.message || 'Failed to execute command')
       setHistory(prev => [
@@ -105,6 +141,13 @@ export default function ConsolePage() {
           timestamp: new Date().toLocaleTimeString(),
         },
       ])
+      
+      // Scroll to bottom after adding error
+      setTimeout(() => {
+        if (terminalRef.current) {
+          terminalRef.current.scrollTop = terminalRef.current.scrollHeight
+        }
+      }, 100)
     } finally {
       setIsExecuting(false)
       inputRef.current?.focus()
@@ -130,41 +173,55 @@ export default function ConsolePage() {
         <div>
           <h1 className="text-3xl font-bold flex items-center gap-2">
             <Terminal className="h-8 w-8" />
-            Security Console
+            Console
           </h1>
           <p className="text-muted-foreground mt-1">
             Execute security reconnaissance commands
           </p>
         </div>
+        <Button
+          variant="outline"
+          onClick={() => setShowCommands(!showCommands)}
+          className="gap-2"
+        >
+          <Info className="h-4 w-4" />
+          {showCommands ? 'Hide' : 'Show'} Commands
+        </Button>
       </div>
 
-      {/* Available Commands */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Info className="h-5 w-5" />
-            Available Commands
-          </CardTitle>
-          <CardDescription>
-            Click on a command to use it. All commands are whitelisted and rate-limited for security.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
-            {availableCommands.map((cmd) => (
-              <Button
-                key={cmd.name}
-                variant="outline"
-                className="justify-start font-mono text-sm"
-                onClick={() => setCommand(cmd.name + ' ')}
-              >
-                <Terminal className="h-3 w-3 mr-2" />
-                {cmd.name}
-              </Button>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+      {/* Available Commands - Colapsable */}
+      {showCommands && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <Info className="h-5 w-5" />
+              Available Commands
+            </CardTitle>
+            <CardDescription>
+              Click on a command to use it. All commands are whitelisted and rate-limited for security.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
+              {availableCommands.map((cmd) => (
+                <Button
+                  key={cmd.name}
+                  variant="outline"
+                  size="sm"
+                  className="justify-start font-mono text-xs"
+                  onClick={() => {
+                    setCommand(cmd.name + ' ')
+                    setShowCommands(false)
+                  }}
+                >
+                  <Terminal className="h-3 w-3 mr-2" />
+                  {cmd.name}
+                </Button>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Terminal */}
       <Card className="bg-slate-950 border-slate-800">
@@ -172,7 +229,7 @@ export default function ConsolePage() {
           {/* Output Area */}
           <div
             ref={terminalRef}
-            className="h-[500px] overflow-y-auto p-4 font-mono text-sm space-y-4"
+            className="h-[calc(100vh-320px)] min-h-[400px] overflow-y-auto p-4 font-mono text-sm space-y-4"
           >
             {history.length === 0 ? (
               <div className="text-slate-500 flex flex-col items-center justify-center h-full">
@@ -208,14 +265,18 @@ export default function ConsolePage() {
                   {/* Output */}
                   {result.output && (
                     <pre className="text-slate-300 whitespace-pre-wrap break-words">
-                      {result.output}
+                      {typeof result.output === 'string' 
+                        ? result.output 
+                        : JSON.stringify(result.output, null, 2)}
                     </pre>
                   )}
 
                   {/* Error */}
                   {result.error && (
                     <pre className="text-red-400 whitespace-pre-wrap break-words">
-                      {result.error}
+                      {typeof result.error === 'string' 
+                        ? result.error 
+                        : JSON.stringify(result.error, null, 2)}
                     </pre>
                   )}
 
@@ -241,6 +302,7 @@ export default function ConsolePage() {
                   onKeyPress={handleKeyPress}
                   placeholder="ping google.com -c 4"
                   disabled={isExecuting}
+                  autoFocus
                   className="flex-1 bg-transparent border-0 focus-visible:ring-0 focus-visible:ring-offset-0 font-mono text-sm text-green-400 placeholder:text-slate-600"
                 />
               </div>
@@ -283,40 +345,68 @@ export default function ConsolePage() {
           <CardTitle>Quick Examples</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="space-y-2 font-mono text-sm">
-            <div className="flex items-start gap-2">
-              <span className="text-blue-400">$</span>
-              <div>
-                <span className="text-green-400">ping google.com -c 4</span>
-                <span className="text-slate-500 ml-2">- Test connectivity</span>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Column 1 */}
+            <div className="space-y-2 font-mono text-sm">
+              <div className="flex items-start gap-2">
+                <span className="text-blue-600 dark:text-blue-400">$</span>
+                <div>
+                  <span className="text-green-600 dark:text-green-400">ping google.com</span>
+                  <span className="text-slate-600 dark:text-slate-400 ml-2">- Test connectivity</span>
+                </div>
+              </div>
+              <div className="flex items-start gap-2">
+                <span className="text-blue-600 dark:text-blue-400">$</span>
+                <div>
+                  <span className="text-green-600 dark:text-green-400">nslookup example.com</span>
+                  <span className="text-slate-600 dark:text-slate-400 ml-2">- DNS lookup</span>
+                </div>
+              </div>
+              <div className="flex items-start gap-2">
+                <span className="text-blue-600 dark:text-blue-400">$</span>
+                <div>
+                  <span className="text-green-600 dark:text-green-400">dig example.com +short</span>
+                  <span className="text-slate-600 dark:text-slate-400 ml-2">- Quick DNS query</span>
+                </div>
+              </div>
+              <div className="flex items-start gap-2">
+                <span className="text-blue-600 dark:text-blue-400">$</span>
+                <div>
+                  <span className="text-green-600 dark:text-green-400">whois example.com</span>
+                  <span className="text-slate-600 dark:text-slate-400 ml-2">- Domain info</span>
+                </div>
               </div>
             </div>
-            <div className="flex items-start gap-2">
-              <span className="text-blue-400">$</span>
-              <div>
-                <span className="text-green-400">nslookup example.com</span>
-                <span className="text-slate-500 ml-2">- DNS lookup</span>
+            
+            {/* Column 2 */}
+            <div className="space-y-2 font-mono text-sm">
+              <div className="flex items-start gap-2">
+                <span className="text-blue-600 dark:text-blue-400">$</span>
+                <div>
+                  <span className="text-green-600 dark:text-green-400">curl -I https://example.com</span>
+                  <span className="text-slate-600 dark:text-slate-400 ml-2">- Get HTTP headers</span>
+                </div>
               </div>
-            </div>
-            <div className="flex items-start gap-2">
-              <span className="text-blue-400">$</span>
-              <div>
-                <span className="text-green-400">dig example.com +short</span>
-                <span className="text-slate-500 ml-2">- Quick DNS query</span>
+              <div className="flex items-start gap-2">
+                <span className="text-blue-600 dark:text-blue-400">$</span>
+                <div>
+                  <span className="text-green-600 dark:text-green-400">traceroute google.com</span>
+                  <span className="text-slate-600 dark:text-slate-400 ml-2">- Trace route</span>
+                </div>
               </div>
-            </div>
-            <div className="flex items-start gap-2">
-              <span className="text-blue-400">$</span>
-              <div>
-                <span className="text-green-400">whois example.com</span>
-                <span className="text-slate-500 ml-2">- Domain registration info</span>
+              <div className="flex items-start gap-2">
+                <span className="text-blue-600 dark:text-blue-400">$</span>
+                <div>
+                  <span className="text-green-600 dark:text-green-400">host example.com</span>
+                  <span className="text-slate-600 dark:text-slate-400 ml-2">- Simple DNS lookup</span>
+                </div>
               </div>
-            </div>
-            <div className="flex items-start gap-2">
-              <span className="text-blue-400">$</span>
-              <div>
-                <span className="text-green-400">curl -I https://example.com</span>
-                <span className="text-slate-500 ml-2">- Get HTTP headers</span>
+              <div className="flex items-start gap-2">
+                <span className="text-blue-600 dark:text-blue-400">$</span>
+                <div>
+                  <span className="text-green-600 dark:text-green-400">telnet example.com 80</span>
+                  <span className="text-slate-600 dark:text-slate-400 ml-2">- Test port</span>
+                </div>
               </div>
             </div>
           </div>

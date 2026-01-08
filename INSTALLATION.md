@@ -138,6 +138,26 @@ chmod +x scripts/install_tools.sh
 | **Ghauri** | Injection Testing | Advanced SQL injection scanner |
 | **Arjun** | Reconnaissance | HTTP parameter discovery |
 | **Dirsearch** | Directory Enumeration | Smart directory scanner |
+| **WhatWeb** | Reconnaissance | Web technology fingerprinting |
+| **TestSSL** | SSL/TLS Testing | SSL/TLS configuration testing |
+
+### Console Tools (Available in Web Interface)
+
+The **Security Console** (accessible via `/dashboard/console`) allows executing whitelisted commands:
+
+| Command | Purpose | Example |
+|---------|---------|---------|
+| `ping` | Test connectivity | `ping google.com -c 4` |
+| `nslookup` | DNS lookup | `nslookup example.com` |
+| `dig` | DNS query | `dig example.com +short` |
+| `host` | DNS lookup | `host example.com` |
+| `whois` | Domain info | `whois example.com` |
+| `traceroute` | Route tracing | `traceroute example.com` |
+| `curl` | HTTP requests | `curl -I https://example.com` |
+| `httpx` | HTTP toolkit | `httpx -silent -title example.com` |
+| `whatweb` | Web fingerprinting | `whatweb example.com` |
+| `subfinder` | Subdomain discovery | `subfinder -d example.com -silent` |
+| `testssl` | SSL/TLS testing | `testssl --fast example.com` |
 
 ### Manual Installation (if script fails)
 

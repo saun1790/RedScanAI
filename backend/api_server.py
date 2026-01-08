@@ -3915,29 +3915,11 @@ ALLOWED_COMMANDS = {
         "allowed_flags": ["-I", "-X", "-H", "-k", "-s", "-v", "-L", "--head", "--max-time"],
         "description": "Transfer data from/to server"
     },
-    "httpx": {
-        "max_args": 5,
-        "timeout": 15,
-        "allowed_flags": ["-silent", "-title", "-status-code", "-tech-detect"],
-        "description": "HTTP toolkit"
-    },
-    "whatweb": {
-        "max_args": 3,
-        "timeout": 20,
-        "allowed_flags": ["-a", "--quiet"],
-        "description": "Web scanner"
-    },
-    "subfinder": {
-        "max_args": 3,
-        "timeout": 30,
-        "allowed_flags": ["-d", "-silent"],
-        "description": "Subdomain discovery"
-    },
-    "testssl": {
-        "max_args": 3,
-        "timeout": 60,
-        "allowed_flags": ["--fast", "--quiet", "-p"],
-        "description": "Test SSL/TLS"
+    "telnet": {
+        "max_args": 2,
+        "timeout": 10,
+        "allowed_flags": [],
+        "description": "Test port connectivity"
     },
 }
 
@@ -3959,9 +3941,10 @@ async def get_available_commands():
 @app.post("/console/execute", response_model=ConsoleResponse)
 async def execute_console_command(
     command_data: ConsoleCommand,
-    user_id: str = Depends(get_current_user_id)
+    current_user: dict = Depends(get_current_user_from_token)
 ):
     """Execute a whitelisted security command"""
+    user_id = current_user.get("id")
     import subprocess
     import time
     import shlex
@@ -3978,7 +3961,17 @@ async def execute_console_command(
     
     config = ALLOWED_COMMANDS[command]
     
-    # Validar número de argumentos
+    # Auto-agregar flags para evitar comandos infinitos
+    if command == "ping":
+        # Si no tiene el flag -c, agregar -c 4 automáticamente
+        if "-c" not in args and "--count" not in args:
+            args = ["-c", "4"] + args
+    elif command == "traceroute":
+        # Si no tiene el flag -m (max hops), agregar -m 15 automáticamente
+        if "-m" not in args and "--max-hops" not in args:
+            args = ["-m", "15"] + args
+    
+    # Validar número de argumentos (después de auto-agregar flags)
     if len(args) > config["max_args"]:
         raise HTTPException(
             status_code=400,
