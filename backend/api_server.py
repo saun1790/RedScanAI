@@ -693,8 +693,8 @@ async def create_scan(
     """Create and start a new security scan using Celery"""
 
     # Capture IP address and User-Agent for audit
-    client_ip = scan_request.client.host if scan_request.client else None
-    user_agent = scan_request.headers.get("user-agent", None)
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
 
     # Generate scan ID (backend scan ID - UUID format)
     backend_scan_id = str(uuid.uuid4())
