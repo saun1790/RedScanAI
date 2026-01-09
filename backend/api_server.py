@@ -489,7 +489,7 @@ async def get_ai_models(
     active_only: bool = True,
     db: Session = Depends(get_db)
 ):
-    """Get all AI models, optionally filtered by provider"""
+    """Get all AI models, optionally filtered by provider and API key availability"""
     query = db.query(AIModelConfig)
     
     if provider_id:
@@ -500,9 +500,20 @@ async def get_ai_models(
     
     models = query.order_by(AIModelConfig.providerId, AIModelConfig.displayOrder).all()
     
+    # Check which providers have API keys configured
+    provider_has_key = {
+        "openai": bool(os.getenv("OPENAI_API_KEY")),
+        "anthropic": bool(os.getenv("ANTHROPIC_API_KEY")),
+        "gemini": bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
+    }
+    
     # Group by provider
     providers = {}
     for model in models:
+        # Skip providers without API keys when active_only is True
+        if active_only and not provider_has_key.get(model.providerId, False):
+            continue
+            
         if model.providerId not in providers:
             providers[model.providerId] = {
                 "id": model.providerId,
@@ -511,6 +522,7 @@ async def get_ai_models(
                     "anthropic": "Anthropic Claude",
                     "gemini": "Google Gemini"
                 }.get(model.providerId, model.providerId),
+                "hasApiKey": provider_has_key.get(model.providerId, False),
                 "models": []
             }
         
