@@ -246,5 +246,4 @@ This ensures AI receives quality data with no false positives.
 - Backend API: http://localhost:8000
 - API Docs: http://localhost:8000/docs
 - Flower (Celery): http://localhost:5555
-
-## 📝 
+## 
