@@ -229,12 +229,14 @@ class AdvancedSQLMap:
             '-p', target['parameter'],  # Test ONLY this parameter
             '--batch',
             '--random-agent',
-            '--technique=BT',  # IMPROVED: Boolean + Time-based (more effective)
-            '--level=1',      # OPTIMIZED: Reduced from 2 to 1
-            '--risk=1',       # OPTIMIZED: Reduced from 2 to 1
-            '--threads=5',    # OPTIMIZED: Increased from 4 to 5
-            '--timeout=15',   # OPTIMIZED: Reduced from 20 to 15
-            '--retries=1',
+            '--technique=BEUST',  # OPTIMIZED: All efficient techniques
+            '--level=1',      # OPTIMIZED: Level 1 for speed
+            '--risk=1',       # OPTIMIZED: Risk 1 for safety
+            '--threads=5',    # BALANCED for 16GB RAM (reduced from 10)
+            '-o',             # OPTIMIZED: Bundle optimization (keep-alive + null-connection)
+            '--time-sec=3',   # OPTIMIZED: Reduced delay
+            '--timeout=15',   # OPTIMIZED: 15 second timeout
+            '--retries=1',    # OPTIMIZED: Single retry
             '--skip-static',  # OPTIMIZED: Skip static content
             '--smart',        # OPTIMIZED: Smart heuristics
             '--output-dir', self.output_dir

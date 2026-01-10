@@ -63,8 +63,13 @@
       "SSH: SSH Weak Key Exchange Algorithms Enabled",
       "Weak Cipher Suites Detection",
       "Missing Cookie SameSite Strict",
-      "SSH: SSH SHA-1 HMAC Algorithms Enabled"
+      "SSH: SSH SHA-1 HMAC Algorithms Enabled",
+      "WordPress Readme File",
+      "CVE: Rank Math SEO < 1.0.229 - Unauthenticated User and Term Metadata Insert/Update/Deletion",
+      "WordPress: XML-RPC Enabled",
+      "Web Security: Sensitive Paths in robots.txt",
+      "Missing Subresource Integrity"
     ]
   },
-  "total": 417
+  "total": 576
 }

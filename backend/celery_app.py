@@ -637,6 +637,7 @@ def dispatch_queued_scans():
             return {'dispatched': dispatched, 'scheduled_dispatched': scheduled_dispatched}
 
         except Exception as exc:  # noqa: BLE001
+            db.rollback()
             print(f"[DISPATCH] Error dispatching queued scans: {exc}")
             raise
 
@@ -652,6 +653,10 @@ def db_session():
     db = SessionLocal()
     try:
         yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
 
@@ -668,19 +673,22 @@ class ScanTask(Task):
     def on_failure(self, exc, task_id, args, kwargs, einfo):
         """Called when task fails after all retries"""
         try:
-            from database import get_db, update_scan
+            from database import update_scan
         except ModuleNotFoundError:
-            from backend.database import get_db, update_scan
+            from backend.database import update_scan
 
-        db = next(get_db())
         scan_id = args[0] if args else kwargs.get('scan_id')
 
         if scan_id:
-            update_scan(db, scan_id, {
-                'status': 'FAILED',
-                'error': f'Task failed after retries: {str(exc)[:500]}',
-                'completedAt': datetime.utcnow()
-            })
+            with db_session() as db:
+                try:
+                    update_scan(db, scan_id, {
+                        'status': 'FAILED',
+                        'error': f'Task failed after retries: {str(exc)[:500]}',
+                        'completedAt': datetime.utcnow()
+                    })
+                except Exception as update_exc:
+                    print(f"[CELERY] Failed to update scan status: {update_exc}")
 
         print(f"[CELERY] Task {task_id} failed permanently: {exc}")
 
@@ -1486,6 +1494,14 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
                     for fp in false_positives[:5]:  # Log first 5
                         print(f"  - Filtered: {fp.get('type', 'Unknown')}: {fp.get('description', '')[:80]}")
             
+            # BUGFIX: Ensure we always have vulnerabilities for severity counting
+            # If all were filtered as false positives, use merged_vulnerabilities before filtering
+            if not vulnerabilities and merged_vulnerabilities:
+                print(f"[SCAN {scan_id}] WARNING: All vulnerabilities were filtered. Using pre-filter list for counting.")
+                vulnerabilities_for_counting = merged_vulnerabilities
+            else:
+                vulnerabilities_for_counting = vulnerabilities
+            
             # Second deduplication pass after AI merge to remove semantic duplicates
             # This catches cases where scanner + active_testing found the same issue
             # with different titles but AI validated both
@@ -1539,13 +1555,17 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
 
             # Grouped counts (for display, using deduplication)
             # Note: We still need grouped counts for backward compatibility
+            # BUGFIX: Use vulnerabilities_for_counting to ensure counts are never zero
+            vuln_list_for_counts = vulnerabilities_for_counting if 'vulnerabilities_for_counting' in locals() else vulnerabilities
             severity_counts = {
-                'critical': len([v for v in vulnerabilities if v.get('severity', '').upper() == 'CRITICAL']),
-                'high': len([v for v in vulnerabilities if v.get('severity', '').upper() == 'HIGH']),
-                'medium': len([v for v in vulnerabilities if v.get('severity', '').upper() == 'MEDIUM']),
-                'low': len([v for v in vulnerabilities if v.get('severity', '').upper() == 'LOW']),
-                'info': len([v for v in vulnerabilities if v.get('severity', '').upper() == 'INFO'])
+                'critical': len([v for v in vuln_list_for_counts if v.get('severity', '').upper() == 'CRITICAL']),
+                'high': len([v for v in vuln_list_for_counts if v.get('severity', '').upper() == 'HIGH']),
+                'medium': len([v for v in vuln_list_for_counts if v.get('severity', '').upper() == 'MEDIUM']),
+                'low': len([v for v in vuln_list_for_counts if v.get('severity', '').upper() == 'LOW']),
+                'info': len([v for v in vuln_list_for_counts if v.get('severity', '').upper() == 'INFO'])
             }
+            
+            print(f"[SCAN {scan_id}] Severity counts: Critical={severity_counts['critical']}, High={severity_counts['high']}, Medium={severity_counts['medium']}, Low={severity_counts['low']}, Info={severity_counts['info']}")
 
             # Extract AI tokens and cost from ai_analysis
             ai_tokens_used = None
@@ -1558,11 +1578,13 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
                 ai_cost_usd = budget_info.get('cost_estimate_usd')
 
             # Prepare update data
+            # BUGFIX: Use the correct vulnerability count (same list used for severity_counts)
+            total_vuln_count = len(vuln_list_for_counts) if 'vuln_list_for_counts' in locals() else len(vulnerabilities)
             update_data = {
                 'status': 'COMPLETED',
                 'progress': 100,
                 'completedAt': datetime.utcnow(),
-                'totalVulnerabilities': len(vulnerabilities),
+                'totalVulnerabilities': total_vuln_count,
 
                 # Raw counts (ungrouped)
                 'rawCriticalCount': raw_counts['critical'],

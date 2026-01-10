@@ -11,6 +11,8 @@ import asyncio
 import uuid
 import subprocess
 import signal
+import re
+from urllib.parse import urlparse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, List, Dict, Any
@@ -20,7 +22,10 @@ from fastapi import FastAPI, HTTPException, Depends, status, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl, validator
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 import uvicorn
 from sqlalchemy.orm import Session
 
@@ -171,6 +176,57 @@ class ScanRequest(BaseModel):
     use_exploit_agent: bool = Field(False, description="Enable AI Exploit Agent that EXECUTES real commands")
     agent_max_iterations: int = Field(5, description="Max iterations per vulnerability for exploit agent")
     options: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional scan options")
+    
+    @validator('target')
+    def validate_target(cls, v):
+        """Validate and sanitize target URL/domain/IP to prevent injection attacks"""
+        if not v or not v.strip():
+            raise ValueError('Target cannot be empty')
+        
+        v = v.strip()
+        
+        # Remove dangerous characters that could be used for injection
+        dangerous_chars = [';', '|', '&', '`', '$', '(', ')', '<', '>', '\n', '\r']
+        for char in dangerous_chars:
+            if char in v:
+                raise ValueError(f'Target contains invalid character: {char}')
+        
+        # Validate format: should be URL, domain, or IP
+        # Allow http://, https://, or just domain/IP
+        if v.startswith(('http://', 'https://')):
+            # Validate URL format
+            try:
+                parsed = urlparse(v)
+                if not parsed.netloc:
+                    raise ValueError('Invalid URL format')
+                # Prevent SSRF to localhost/internal IPs
+                netloc = parsed.netloc.split(':')[0]  # Remove port
+                if netloc in ['localhost', '127.0.0.1', '0.0.0.0'] or netloc.startswith('192.168.') or netloc.startswith('10.') or netloc.startswith('172.'):
+                    raise ValueError('Scanning localhost or private IPs is not allowed for security reasons')
+            except Exception as e:
+                raise ValueError(f'Invalid URL format: {str(e)}')
+        else:
+            # Validate domain or IP format
+            # Domain: letters, numbers, dots, hyphens
+            # IP: numbers and dots
+            if not re.match(r'^[a-zA-Z0-9]([a-zA-Z0-9\-\.]+)?[a-zA-Z0-9]$', v):
+                raise ValueError('Invalid domain or IP format')
+            # Prevent localhost/internal
+            if v in ['localhost', '127.0.0.1', '0.0.0.0'] or v.startswith('192.168.') or v.startswith('10.') or v.startswith('172.'):
+                raise ValueError('Scanning localhost or private IPs is not allowed for security reasons')
+        
+        # Max length check
+        if len(v) > 255:
+            raise ValueError('Target exceeds maximum length of 255 characters')
+        
+        return v
+    
+    @validator('agent_max_iterations')
+    def validate_iterations(cls, v):
+        """Limit max iterations to prevent resource exhaustion"""
+        if v < 1 or v > 20:
+            raise ValueError('agent_max_iterations must be between 1 and 20')
+        return v
 
 class ScanResponse(BaseModel):
     scan_id: str
@@ -270,6 +326,11 @@ app = FastAPI(
     docs_url="/docs",
     redoc_url="/redoc"
 )
+
+# Initialize rate limiter
+limiter = Limiter(key_func=get_remote_address)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # Security scheme for Swagger UI
 security = HTTPBearer()
@@ -695,6 +756,7 @@ async def update_model_order(
     return {"success": True, "message": f"Model {model.name} order updated to {new_order}"}
 
 @app.post("/scans", response_model=ScanResponse, status_code=status.HTTP_201_CREATED)
+@limiter.limit("10/minute")  # Limit: 10 scan creations per minute per IP
 async def create_scan(
     scan_request: ScanRequest,
     request: Request,
@@ -3115,6 +3177,7 @@ class LoginResponse(BaseModel):
     tempToken: Optional[str] = None
 
 @app.post("/auth/login", response_model=LoginResponse)
+@limiter.limit("5/minute")  # Limit: 5 login attempts per minute per IP (brute force protection)
 async def login(login_request: LoginRequest, request: Request, db: Session = Depends(get_db)):
     """Authenticate user and return user data"""
     
@@ -3786,47 +3849,49 @@ class RegisterRequest(BaseModel):
     username: Optional[str] = None
 
 @app.post("/auth/register", status_code=201)
+@limiter.limit("3/hour")  # Limit: 3 registrations per hour per IP (prevent spam)
 async def register_user(
-    request: RegisterRequest,
+    user_request: RegisterRequest,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """Register a new user - Public endpoint"""
     # Validate input
-    if not request.name or len(request.name) < 1:
+    if not user_request.name or len(user_request.name) < 1:
         raise HTTPException(status_code=400, detail="Name is required")
     
-    if not request.email or '@' not in request.email:
+    if not user_request.email or '@' not in user_request.email:
         raise HTTPException(status_code=400, detail="Invalid email address")
     
-    if not request.password or len(request.password) < 8:
+    if not user_request.password or len(user_request.password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
     
     # Validate username if provided
-    if request.username:
-        if len(request.username) < 3:
+    if user_request.username:
+        if len(user_request.username) < 3:
             raise HTTPException(status_code=400, detail="Username must be at least 3 characters")
-        if not request.username.replace('_', '').replace('-', '').isalnum():
+        if not user_request.username.replace('_', '').replace('-', '').isalnum():
             raise HTTPException(status_code=400, detail="Username can only contain letters, numbers, underscores and hyphens")
     
     # Check if user already exists
     existing_user = db.query(DBUser).filter(
-        (DBUser.email == request.email) | (DBUser.username == request.username if request.username else False)
+        (DBUser.email == user_request.email) | (DBUser.username == user_request.username if user_request.username else False)
     ).first()
     if existing_user:
-        if existing_user.email == request.email:
+        if existing_user.email == user_request.email:
             raise HTTPException(status_code=400, detail="User already exists with this email")
         else:
             raise HTTPException(status_code=400, detail="Username is already taken")
     
     # Hash password
-    hashed_password = bcrypt.hashpw(request.password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    hashed_password = bcrypt.hashpw(user_request.password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
     
     # Create user with default role USER
     new_user = DBUser(
         id=str(uuid.uuid4()),
-        name=request.name,
-        username=request.username,
-        email=request.email,
+        name=user_request.name,
+        username=user_request.username,
+        email=user_request.email,
         password=hashed_password,
         role="USER",
         isActive=True,
@@ -4398,9 +4463,9 @@ async def delete_ai_agent(
         # Get agent loader
         loader = get_agent_loader()
         
-        # Get agent name before deleting
+        # Get agent name before deleting (agent is a ConcreteAgent object, not a dict)
         agent = loader.get_agent(agent_id)
-        agent_name = agent.get('name', agent_id) if agent else agent_id
+        agent_name = agent.config.name if agent else agent_id
         
         # Delete the agent file
         os.remove(agent_file)

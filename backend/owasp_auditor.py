@@ -100,8 +100,8 @@ class OWASPAuditor:
         self.sqlmap_timeout = int(self.options.get('sqlmap_timeout', self.command_timeout))
         self.sqlmap_techniques = self.options.get('sqlmap_techniques')
 
-        self.nuclei_rate_limit = int(self.options.get('nuclei_rate_limit', 50 if self.deep_scan else 30))
-        self.nuclei_concurrency = int(self.options.get('nuclei_concurrency', 10 if self.deep_scan else 5))
+        self.nuclei_rate_limit = int(self.options.get('nuclei_rate_limit', 100 if self.deep_scan else 100))  # BALANCED for 16GB RAM (with 14GB used)
+        self.nuclei_concurrency = int(self.options.get('nuclei_concurrency', 15 if self.deep_scan else 15))  # BALANCED for 16GB RAM
         self.nuclei_tags = self.options.get('nuclei_tags', 'cve,misconfig,exposure,default-logins')
 
         self.httpx_rate = int(self.options.get('httpx_rate', 50 if self.deep_scan else 30))
@@ -579,13 +579,13 @@ class OWASPAuditor:
 
         phase_results = {}
 
-        # 1.1 DNS Enumeration
+        # 1.1 DNS Enumeration - OPTIMIZED for 8GB RAM
         if self.tools_available.get('nmap'):
             phase_results['dns_enum'] = self.run_command(
-                ['nmap', '-sn', '--dns-servers', '8.8.8.8', self.domain],
+                ['nmap', '-sn', '-T4', '--min-rate', '100', '--max-retries', '2', '--dns-servers', '8.8.8.8', self.domain],
                 'nmap_dns_enum.txt',
-                'DNS Enumeration',
-                120
+                'DNS Enumeration (Optimized)',
+                60  # Reduced from 120 to 60 seconds
             )
 
         # 1.2 Subdomain Discovery - DISABLED (not used in current workflow)
@@ -827,28 +827,30 @@ class OWASPAuditor:
                 # Optimized Nuclei configuration based on ProjectDiscovery docs:
                 # -as (automatic-scan): Auto technology detection and matching templates
                 # -severity: OPTIMIZADO - Incluye INFO para información valiosa (headers, tech stack)
-                # -etags: Solo excluir DoS (permitir fuzz e intrusive para XSS/SQLi)
-                # -timeout: OPTIMIZADO - 20s para evitar falsos negativos en sites lentos
-                # -retries: OPTIMIZADO - 3 reintentos para mejor cobertura
-                # -rl (rate-limit): Requests per second
-                # -c (concurrency): OPTIMIZADO - Más concurrencia para velocidad
-                # -bs (bulk-size): Hosts per template (1 for single target)
-                # -mhe (max-host-error): Mayor tolerancia a errores
-                # -silent: Clean output
+                # BALANCED for 16GB RAM (with heavy usage) - Reduced from aggressive settings
+                # -ss host-spray: Reduce memory by scanning all templates per host
+                # -c 15: Balanced concurrency (reduced from 25)
+                # -bs 15: Balanced bulk size (reduced from 25)
+                # -rl 100: Balanced rate limit (reduced from 200)
+                # -timeout 15: Optimal timeout
+                # -retries 1: Reduced retries for speed
+                # -etags dos: Exclude DoS tests
+                # -mhe 10: Max host errors tolerance
                 nuclei_cmd = [
                     'nuclei',
                     '-u', self.target,
                     '-as',  # Automatic scan with tech detection
-                    '-severity', 'critical,high,medium,low,info',  # OPTIMIZADO: Agregado INFO
-                    '-etags', 'dos',  # Solo excluir DoS (permitir fuzz e intrusive)
-                    '-timeout', '20',  # OPTIMIZADO: Aumentado de 15 a 20
-                    '-retries', '3',   # OPTIMIZADO: Aumentado de 2 a 3
-                    '-rl', str(self.nuclei_rate_limit),
-                    '-c', str(min(self.nuclei_concurrency + 5, 20)),  # OPTIMIZADO: +5 concurrencia (max 20)
-                    '-bs', '1',  # Single target optimization
-                    '-mhe', '10',  # Mayor tolerancia a errores
+                    '-severity', 'critical,high,medium,low,info',
+                    '-etags', 'dos',  # Exclude DoS tests
+                    '-ss', 'host-spray',  # OPTIMIZED: Scan strategy for lower memory
+                    '-timeout', '15',  # OPTIMIZED for balance
+                    '-retries', '1',   # OPTIMIZED for speed
+                    '-rl', str(self.nuclei_rate_limit),  # 100 for balance
+                    '-c', str(self.nuclei_concurrency),   # 15 for balance
+                    '-bs', '15',  # BALANCED (was 25)
+                    '-mhe', '10',
                     '-silent',
-                    '-jsonl',  # JSON Lines output for better parsing
+                    '-jsonl',
                     '-o', os.path.join(self.output_dir, 'nuclei_scan.jsonl')
                 ]
 

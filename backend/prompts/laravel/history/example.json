@@ -1,12 +1,12 @@
 {
   "cwe": null,
-  "vuln_type": "Web Security: Server Version Disclosure",
-  "finding_summary": "Server header exposes: Apache",
+  "vuln_type": "Information: Open Port",
+  "finding_summary": "Port 80/tcp is open - http Cloudflare http proxy",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.8,
+    "confidence": 0.62,
     "explanation": "",
-    "poc": "1. Send a HEAD or GET request to the target and inspect response headers:\n\n   curl -k -I https://apps.cajamag.com.co/SYS/SISU\n\n2. Observe the `Server` header in the response, for example:\n\n   HTTP/1.1 200 OK\n   Server: Apache\n   ...\n\n3. The presence of `Server: Apache` confirms server product disclosure.\n\n4. If a full version is present in the real response (e.g., `Apache/2.4.41 (Ubuntu)`), that would increase the information disclosure impact, but even just `Apache` is enough to fingerprint the server stack."
+    "poc": "Validation steps to determine whether the open port represents risk (collect and attach actual outputs):\n\n1) Verify HTTP behavior (redirect vs. content):\n- Request: http://www.cajamag.com.co/\n- Capture: HTTP status line and Location header (if present).\n- Risk evidence: HTTP 200 (or other non-redirect) serving pages, especially login/authenticated areas.\n\n2) Check for insecure cookie setting over HTTP:\n- Capture any Set-Cookie headers returned over HTTP.\n- Risk evidence: session/auth cookies set over HTTP and missing the Secure attribute.\n\n3) Confirm you are hitting Cloudflare edge (not origin):\n- Capture headers such as `server: cloudflare` and `cf-ray`.\n- This supports the interpretation that port 80 is Cloudflare edge handling redirects.\n\n4) Test for origin bypass (only if you can identify a candidate origin IP):\n- If an origin IP is discovered (DNS history/leaks), connect directly to that IP on port 80 with Host header `www.cajamag.com.co`.\n- Risk evidence: origin responds directly (HTTP 200/redirects) without Cloudflare headers, indicating Cloudflare can be bypassed.\n\nAttach the raw curl outputs (status/headers) as evidence. Without those outputs, this remains an INFO finding rather than a confirmed issue."
   },
-  "timestamp": "2026-01-07T03:28:26.268634+00:00"
+  "timestamp": "2026-01-10T03:54:48.480256+00:00"
 }
