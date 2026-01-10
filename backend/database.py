@@ -288,15 +288,21 @@ def create_scan(db, scan_data: dict) -> Scan:
 
 
 def update_scan(db, scan_id: str, update_data: dict) -> Optional[Scan]:
-    """Update scan record"""
-    scan = get_scan_by_id(db, scan_id)
-    if scan:
-        for key, value in update_data.items():
-            setattr(scan, key, value)
-        scan.updatedAt = datetime.utcnow()
-        db.commit()
-        db.refresh(scan)
-    return scan
+    """Update scan record with proper error handling"""
+    try:
+        scan = get_scan_by_id(db, scan_id)
+        if scan:
+            for key, value in update_data.items():
+                setattr(scan, key, value)
+            scan.updatedAt = datetime.utcnow()
+            db.commit()
+            db.refresh(scan)
+        return scan
+    except Exception as e:
+        # Rollback on any error to prevent PendingRollbackError
+        db.rollback()
+        print(f"[DB ERROR] update_scan failed for {scan_id}: {e}")
+        raise
 
 
 def get_all_scans(db, user_id: Optional[str] = None, status: Optional[str] = None):

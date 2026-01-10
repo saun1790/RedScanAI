@@ -655,9 +655,19 @@ def db_session():
         yield db
         db.commit()
     except Exception:
-        db.rollback()
+        # Always rollback on exception to prevent PendingRollbackError
+        try:
+            db.rollback()
+        except Exception as rollback_error:
+            print(f"[DB] Rollback failed: {rollback_error}")
         raise
     finally:
+        # Force rollback before close to ensure clean state
+        try:
+            if db.is_active:
+                db.rollback()
+        except Exception:
+            pass
         db.close()
 
 
