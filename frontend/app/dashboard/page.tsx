@@ -323,7 +323,10 @@ export default function DashboardPage() {
 
       {/* Stats Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
-        <Card>
+        <Card 
+          className={`cursor-pointer transition-all hover:shadow-md hover:scale-[1.02] ${statusFilter === 'ALL' ? 'ring-2 ring-purple-500 dark:ring-green-500' : ''}`}
+          onClick={() => setStatusFilter('ALL')}
+        >
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Total Scans</CardTitle>
             <Activity className="h-4 w-4 text-slate-600" />
@@ -336,7 +339,10 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card 
+          className={`cursor-pointer transition-all hover:shadow-md hover:scale-[1.02] ${statusFilter === 'RUNNING' ? 'ring-2 ring-blue-500' : ''}`}
+          onClick={() => setStatusFilter('RUNNING')}
+        >
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Running</CardTitle>
             <Clock className="h-4 w-4 text-blue-600" />
@@ -349,7 +355,10 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card 
+          className={`cursor-pointer transition-all hover:shadow-md hover:scale-[1.02] ${statusFilter === 'COMPLETED' ? 'ring-2 ring-green-500' : ''}`}
+          onClick={() => setStatusFilter('COMPLETED')}
+        >
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Completed</CardTitle>
             <CheckCircle className="h-4 w-4 text-green-600" />
@@ -362,7 +371,10 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card 
+          className={`cursor-pointer transition-all hover:shadow-md hover:scale-[1.02] ${statusFilter === 'FAILED' ? 'ring-2 ring-red-500' : ''}`}
+          onClick={() => setStatusFilter('FAILED')}
+        >
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Failed</CardTitle>
             <XCircle className="h-4 w-4 text-red-600" />
@@ -375,7 +387,10 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card 
+          className={`cursor-pointer transition-all hover:shadow-md hover:scale-[1.02] ${statusFilter === 'CANCELLED' ? 'ring-2 ring-orange-500' : ''}`}
+          onClick={() => setStatusFilter('CANCELLED')}
+        >
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Cancelled</CardTitle>
             <XCircle className="h-4 w-4 text-orange-600" />
