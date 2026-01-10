@@ -1,12 +1,12 @@
 {
   "cwe": null,
-  "vuln_type": "Web Server Vulnerability",
-  "finding_summary": "+ /SYS/SISU/: The X-Content-Type-Options header is not set. This could allow the user agent to render the content of the site in a different fashion to the MIME type. See: https://www.netsparker.com/web-vulnerability-scanner/vulnerabilities/missing-content-type-header/",
+  "vuln_type": "Web Security: Server Version Disclosure",
+  "finding_summary": "Server header exposes: Apache",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.8,
+    "confidence": 0.9,
     "explanation": "",
-    "poc": "Manual validation steps to confirm the missing X-Content-Type-Options header on the target:\n\n1. Send an HTTPS request to the affected path:\n   - Method: GET\n   - URL: https://apps.cajamag.com.co/SYS/SISU/\n\n2. Inspect the response headers and verify:\n   - The response does NOT contain the header:\n     X-Content-Type-Options: nosniff\n\n3. Example expected header block (illustrative):\n   HTTP/1.1 200 OK\n   Date: ...\n   Server: ...\n   Content-Type: text/html; charset=UTF-8\n   Content-Length: ...\n   [other headers]\n   \n   # Note: No X-Content-Type-Options header present\n\n4. If the application uses redirects (3xx), repeat the check on the final landing URL that serves the HTML content and confirm the header is still absent there.\n\n5. (Optional context check) Identify whether any user-controlled or uploaded content is served from this origin without strict content types. If such flows exist, the risk from missing `nosniff` increases but the core finding (header missing) remains valid regardless."
+    "poc": "1. Send an HTTPS request to the target endpoint.\n2. Inspect the response headers and observe the `Server` header.\n\nRaw HTTP PoC request:\n\nGET /login HTTP/1.1\nHost: usalliance.micronotes.info\nUser-Agent: security-test\nAccept: */*\nConnection: close\n\nExpected relevant response header (example):\n\nHTTP/1.1 200 OK\nServer: Apache\n...\n\nThe presence of `Server: Apache` confirms the server version disclosure (at least at the product level)."
   },
-  "timestamp": "2026-01-06T19:55:43.974480+00:00"
+  "timestamp": "2026-01-10T20:03:43.163230+00:00"
 }

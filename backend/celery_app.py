@@ -344,7 +344,7 @@ celery_app = Celery(
 
 # Celery Configuration
 # Worker/queue safety limits
-VISIBILITY_TIMEOUT = int(os.getenv("CELERY_VISIBILITY_TIMEOUT", "3600"))
+VISIBILITY_TIMEOUT = int(os.getenv("CELERY_VISIBILITY_TIMEOUT", "14400"))  # 4 hours default
 STALE_SCAN_MINUTES = int(os.getenv("STALE_SCAN_CANCEL_MINUTES", "90"))
 PURGE_ON_WORKER_START = os.getenv("CELERY_PURGE_ON_START", "false").lower() not in {"0", "false", "no"}
 USER_MAX_ACTIVE_SCANS = int(os.getenv("USER_MAX_ACTIVE_SCANS", "5"))
@@ -515,24 +515,36 @@ def dispatch_queued_scans():
                 if not scan:
                     continue
 
-                # Fetch user and optional AI key
+                # Fetch user and AI key source settings
                 user_row = db.execute(text("""
-                    SELECT id, openaiApiKey, anthropicApiKey, googleApiKey
+                    SELECT id, aiKeySource, ownOpenaiKey, ownAnthropicKey, ownGeminiKey
                     FROM User WHERE id = :uid
                 """), {'uid': user_id}).first()
 
                 ai_api_key = None
                 if scan.useAI and scan.aiProvider:
                     provider = scan.aiProvider.lower()
-                    encrypted_key = None
-                    if provider == 'openai':
-                        encrypted_key = user_row.openaiApiKey if user_row else None
-                    elif provider == 'anthropic':
-                        encrypted_key = user_row.anthropicApiKey if user_row else None
-                    elif provider in {'gemini', 'google'}:
-                        encrypted_key = user_row.googleApiKey if user_row else None
-                    if encrypted_key:
-                        ai_api_key = decrypt_api_key(encrypted_key)
+                    user_key_source = user_row.aiKeySource if user_row and hasattr(user_row, 'aiKeySource') else 'organization'
+                    
+                    if user_key_source == 'own':
+                        # Use user's own encrypted keys
+                        encrypted_key = None
+                        if provider == 'openai':
+                            encrypted_key = user_row.ownOpenaiKey if user_row else None
+                        elif provider == 'anthropic':
+                            encrypted_key = user_row.ownAnthropicKey if user_row else None
+                        elif provider in {'gemini', 'google'}:
+                            encrypted_key = user_row.ownGeminiKey if user_row else None
+                        if encrypted_key:
+                            ai_api_key = decrypt_api_key(encrypted_key)
+                    else:
+                        # Use global API keys from environment
+                        if provider == 'openai':
+                            ai_api_key = os.getenv("OPENAI_API_KEY")
+                        elif provider == 'anthropic':
+                            ai_api_key = os.getenv("ANTHROPIC_API_KEY")
+                        elif provider in {'gemini', 'google'}:
+                            ai_api_key = os.getenv("GEMINI_API_KEY")
 
                 # Mark as RUNNING before dispatch to avoid double-enqueue when multiple dispatchers run
                 updated = db.execute(text(
@@ -586,22 +598,34 @@ def dispatch_queued_scans():
 
                 # Fetch user keys once per scheduled scan
                 user_row = db.execute(text("""
-                    SELECT id, openaiApiKey, anthropicApiKey, googleApiKey
+                    SELECT id, aiKeySource, ownOpenaiKey, ownAnthropicKey, ownGeminiKey
                     FROM User WHERE id = :uid
                 """), {'uid': ss.userId}).first()
 
                 ai_api_key = None
                 if ss.useAI and ss.aiProvider:
                     provider = ss.aiProvider.lower()
-                    encrypted_key = None
-                    if provider == 'openai':
-                        encrypted_key = user_row.openaiApiKey if user_row else None
-                    elif provider == 'anthropic':
-                        encrypted_key = user_row.anthropicApiKey if user_row else None
-                    elif provider in {'gemini', 'google'}:
-                        encrypted_key = user_row.googleApiKey if user_row else None
-                    if encrypted_key:
-                        ai_api_key = decrypt_api_key(encrypted_key)
+                    user_key_source = user_row.aiKeySource if user_row and hasattr(user_row, 'aiKeySource') else 'organization'
+                    
+                    if user_key_source == 'own':
+                        # Use user's own encrypted keys
+                        encrypted_key = None
+                        if provider == 'openai':
+                            encrypted_key = user_row.ownOpenaiKey if user_row else None
+                        elif provider == 'anthropic':
+                            encrypted_key = user_row.ownAnthropicKey if user_row else None
+                        elif provider in {'gemini', 'google'}:
+                            encrypted_key = user_row.ownGeminiKey if user_row else None
+                        if encrypted_key:
+                            ai_api_key = decrypt_api_key(encrypted_key)
+                    else:
+                        # Use global API keys from environment
+                        if provider == 'openai':
+                            ai_api_key = os.getenv("OPENAI_API_KEY")
+                        elif provider == 'anthropic':
+                            ai_api_key = os.getenv("ANTHROPIC_API_KEY")
+                        elif provider in {'gemini', 'google'}:
+                            ai_api_key = os.getenv("GEMINI_API_KEY")
 
                 options = {
                     'target_type': ss.targetType or 'web',
@@ -644,17 +668,21 @@ def dispatch_queued_scans():
 
 @contextmanager
 def db_session():
-    """Provide a transactional scope around a series of operations."""
+    """
+    Provide a transactional scope around a series of operations.
+    Creates a NEW session each time to avoid stale connection issues.
+    """
     try:
-        from database import SessionLocal  # Local import to avoid circulars at module import time
+        from database import _session_factory, engine  # Use factory directly for fresh session
     except ModuleNotFoundError:
-        from backend.database import SessionLocal
+        from backend.database import _session_factory, engine
 
-    db = SessionLocal()
+    # Create a fresh session (not from scoped_session) to avoid thread issues
+    db = _session_factory()
     try:
         yield db
         db.commit()
-    except Exception:
+    except Exception as e:
         # Always rollback on exception to prevent PendingRollbackError
         try:
             db.rollback()
@@ -662,13 +690,16 @@ def db_session():
             print(f"[DB] Rollback failed: {rollback_error}")
         raise
     finally:
-        # Force rollback before close to ensure clean state
+        # Force rollback and close to ensure clean state
         try:
             if db.is_active:
                 db.rollback()
         except Exception:
             pass
-        db.close()
+        try:
+            db.close()
+        except Exception:
+            pass
 
 
 class ScanTask(Task):
@@ -826,6 +857,16 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
 
     with db_session() as db:
         try:
+            # GUARD: Prevent re-execution if scan already completed (e.g., due to visibility_timeout re-queue)
+            existing_scan = get_scan_by_id(db, scan_id)
+            if existing_scan and existing_scan.status in ('COMPLETED', 'FAILED', 'CANCELLED'):
+                print(f"[SCAN {scan_id}] ⚠️ Ignoring duplicate execution - scan already {existing_scan.status}")
+                return {
+                    'status': 'SKIPPED',
+                    'reason': f'Scan already {existing_scan.status} - ignoring duplicate task',
+                    'scan_id': scan_id
+                }
+            
             def abort_if_revoked(phase: str = "revoked"):
                 """Stop gracefully if task was revoked, updating DB state."""
                 # When called directly (tests/scripts), Celery request may not exist

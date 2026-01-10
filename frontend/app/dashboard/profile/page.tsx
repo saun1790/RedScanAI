@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { User, Mail, Shield, Calendar, Lock, Eye, EyeOff, Loader2, ShieldCheck, Smartphone } from 'lucide-react'
+import { User, Mail, Shield, Calendar, Lock, Eye, EyeOff, Loader2, ShieldCheck, Smartphone, BarChart3 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -42,7 +42,19 @@ export default function ProfilePage() {
     confirm: false,
   })
 
-  // Load 2FA status
+  // Scan usage state
+  const [scanUsage, setScanUsage] = useState<{
+    scans_this_month: number
+    max_monthly: number | null
+    is_unlimited: boolean
+    remaining: number | null
+    active_scans: number
+    max_active_scans: number
+    current_month: string
+  } | null>(null)
+  const [loadingScanUsage, setLoadingScanUsage] = useState(true)
+
+  // Load 2FA status and scan usage
   useEffect(() => {
     const load2FAStatus = async () => {
       try {
@@ -55,7 +67,23 @@ export default function ProfilePage() {
         console.error('Failed to load 2FA status:', error)
       }
     }
+    
+    const loadScanUsage = async () => {
+      try {
+        const response = await fetch('/api/users/me/scan-usage')
+        if (response.ok) {
+          const data = await response.json()
+          setScanUsage(data)
+        }
+      } catch (error) {
+        console.error('Failed to load scan usage:', error)
+      } finally {
+        setLoadingScanUsage(false)
+      }
+    }
+    
     load2FAStatus()
+    loadScanUsage()
   }, [])
 
   const handleEnable2FA = async () => {
@@ -274,6 +302,94 @@ export default function ProfilePage() {
               </div>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      {/* Scan Usage */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center">
+            <BarChart3 className="h-5 w-5 mr-2 text-purple-600" />
+            Scan Usage
+          </CardTitle>
+          <CardDescription>
+            Your monthly scan quota and usage
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {loadingScanUsage ? (
+            <div className="flex items-center justify-center py-6">
+              <Loader2 className="h-6 w-6 animate-spin text-purple-600" />
+            </div>
+          ) : scanUsage ? (
+            <div className="space-y-4">
+              {/* Monthly Usage */}
+              <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-lg">
+                <div className="flex justify-between items-center mb-2">
+                  <span className="text-sm text-slate-600 dark:text-slate-400">
+                    {scanUsage.current_month}
+                  </span>
+                  {scanUsage.is_unlimited ? (
+                    <span className="text-sm font-medium text-green-600 dark:text-green-400">
+                      Unlimited
+                    </span>
+                  ) : (
+                    <span className="text-sm font-medium text-slate-900 dark:text-white">
+                      {scanUsage.scans_this_month} / {scanUsage.max_monthly} scans
+                    </span>
+                  )}
+                </div>
+                {!scanUsage.is_unlimited && scanUsage.max_monthly && (
+                  <div className="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-2">
+                    <div
+                      className={`h-2 rounded-full transition-all ${
+                        scanUsage.remaining === 0 
+                          ? 'bg-red-500' 
+                          : scanUsage.remaining && scanUsage.remaining <= 2 
+                            ? 'bg-amber-500' 
+                            : 'bg-purple-600'
+                      }`}
+                      style={{ width: `${Math.min(100, (scanUsage.scans_this_month / scanUsage.max_monthly) * 100)}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Stats Grid */}
+              <div className="grid grid-cols-2 gap-4">
+                <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-lg text-center">
+                  <p className="text-2xl font-bold text-slate-900 dark:text-white">
+                    {scanUsage.is_unlimited ? '∞' : scanUsage.remaining ?? 0}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Scans Remaining
+                  </p>
+                </div>
+                <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-lg text-center">
+                  <p className="text-2xl font-bold text-slate-900 dark:text-white">
+                    {scanUsage.active_scans}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Active Scans
+                  </p>
+                </div>
+              </div>
+
+              {/* Warning if low */}
+              {!scanUsage.is_unlimited && scanUsage.remaining === 0 && (
+                <div className="flex items-center gap-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+                  <Shield className="h-5 w-5 text-red-600 dark:text-red-400" />
+                  <p className="text-sm text-red-700 dark:text-red-400">
+                    You have reached your monthly limit. Contact your administrator for more scans.
+                  </p>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-slate-500 text-center py-4">
+              No se pudo cargar la información de uso
+            </p>
+          )}
         </CardContent>
       </Card>
 

@@ -800,7 +800,7 @@ async def create_scan(
             db.commit()
             db.refresh(user)
 
-    # Get AI API key from global env if AI is enabled
+    # Get AI API key based on user's aiKeySource setting
     ai_api_key = scan_request.ai_api_key  # Use provided key if given (backward compatibility)
     if scan_request.use_ai and scan_request.ai_provider and scan_request.ai_provider != AIProvider.NONE:
         # Check if user has AI access permissions
@@ -817,19 +817,41 @@ async def create_scan(
             )
         
         if not ai_api_key:
-            # Get global API key from environment
-            if scan_request.ai_provider == AIProvider.OPENAI:
-                ai_api_key = os.getenv("OPENAI_API_KEY")
-            elif scan_request.ai_provider == AIProvider.ANTHROPIC:
-                ai_api_key = os.getenv("ANTHROPIC_API_KEY")
-            elif scan_request.ai_provider == AIProvider.GEMINI:
-                ai_api_key = os.getenv("GEMINI_API_KEY")
+            # Determine key source: 'organization' (global .env) or 'own' (user's encrypted keys)
+            user_key_source = getattr(user, 'aiKeySource', 'organization')
             
-            if not ai_api_key:
-                raise HTTPException(
-                    status_code=400, 
-                    detail=f"Global API key for {scan_request.ai_provider.value} is not configured. Contact your administrator."
-                )
+            if user_key_source == 'own':
+                # Use user's own encrypted keys
+                encrypted_key = None
+                if scan_request.ai_provider == AIProvider.OPENAI:
+                    encrypted_key = getattr(user, 'ownOpenaiKey', None)
+                elif scan_request.ai_provider == AIProvider.ANTHROPIC:
+                    encrypted_key = getattr(user, 'ownAnthropicKey', None)
+                elif scan_request.ai_provider == AIProvider.GEMINI:
+                    encrypted_key = getattr(user, 'ownGeminiKey', None)
+                
+                if encrypted_key:
+                    ai_api_key = decrypt_api_key(encrypted_key)
+                
+                if not ai_api_key:
+                    raise HTTPException(
+                        status_code=400, 
+                        detail=f"You need to configure your own {scan_request.ai_provider.value} API key in Settings. Your account is set to use your own keys."
+                    )
+            else:
+                # Use global API key from environment (organization)
+                if scan_request.ai_provider == AIProvider.OPENAI:
+                    ai_api_key = os.getenv("OPENAI_API_KEY")
+                elif scan_request.ai_provider == AIProvider.ANTHROPIC:
+                    ai_api_key = os.getenv("ANTHROPIC_API_KEY")
+                elif scan_request.ai_provider == AIProvider.GEMINI:
+                    ai_api_key = os.getenv("GEMINI_API_KEY")
+                
+                if not ai_api_key:
+                    raise HTTPException(
+                        status_code=400, 
+                        detail=f"Global API key for {scan_request.ai_provider.value} is not configured. Contact your administrator."
+                    )
 
     # Parse AI provider to match DB enum format
     ai_provider_db = None
@@ -845,8 +867,27 @@ async def create_scan(
     if active_user_scans >= USER_MAX_ACTIVE_SCANS:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Scan limit reached ({USER_MAX_ACTIVE_SCANS} active per usuario). Cancela o espera a que terminen."
+            detail=f"Scan limit reached ({USER_MAX_ACTIVE_SCANS} active scans per user). Cancel or wait for them to complete."
         )
+
+    # Validate monthly scan limit (maxScansPerDay is used as monthly limit)
+    # -1 or None means unlimited, 0 means no scans allowed
+    max_monthly = user.maxScansPerDay  # Field name is legacy, but used as monthly limit
+    if max_monthly is not None and max_monthly >= 0:
+        from sqlalchemy import func
+        # Get first day of current month
+        now = datetime.now(timezone.utc)
+        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        scans_this_month = db.query(DBScan).filter(
+            DBScan.userId == user.id,
+            DBScan.createdAt >= month_start
+        ).count()
+        
+        if scans_this_month >= max_monthly:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Monthly limit reached. You have used {scans_this_month} scans but your limit is {max_monthly}. Try next month or contact your administrator."
+            )
 
     # Create scan in database
     scan_data = {
@@ -2644,6 +2685,110 @@ async def get_ai_usage_stats(
     }
 
 
+@app.get("/users/me/ai-usage-stats")
+async def get_my_ai_usage_stats(
+    period: str = "7d",  # 1d, 7d, 30d, 90d, 1y, all
+    current_user: Dict[str, Any] = Depends(get_current_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """Get AI usage statistics for the current user's scans"""
+    from datetime import datetime, timedelta
+    from sqlalchemy import func
+    
+    user_id = current_user["id"]
+    
+    # Calculate date range
+    now = datetime.utcnow()
+    if period == "1d":
+        start_date = now - timedelta(days=1)
+    elif period == "7d":
+        start_date = now - timedelta(days=7)
+    elif period == "30d":
+        start_date = now - timedelta(days=30)
+    elif period == "90d":
+        start_date = now - timedelta(days=90)
+    elif period == "1y":
+        start_date = now - timedelta(days=365)
+    else:  # "all"
+        start_date = datetime(2000, 1, 1)
+    
+    # Base query filters - only user's scans
+    base_filters = [
+        DBScan.userId == user_id,
+        DBScan.useAI == True,
+        DBScan.status == "COMPLETED",
+        DBScan.completedAt >= start_date
+    ]
+    
+    # Get totals
+    total_scans = db.query(DBScan).filter(*base_filters).count()
+    
+    # Sum tokens and cost
+    totals = db.query(
+        func.sum(DBScan.aiTokensUsed).label("total_tokens"),
+        func.sum(DBScan.aiCostUsd).label("total_cost")
+    ).filter(*base_filters).first()
+    
+    total_tokens = totals.total_tokens or 0
+    total_cost = totals.total_cost or 0.0
+    
+    # Breakdown by provider
+    provider_stats = db.query(
+        DBScan.aiProvider,
+        func.count(DBScan.id).label("scan_count"),
+        func.sum(DBScan.aiTokensUsed).label("tokens"),
+        func.sum(DBScan.aiCostUsd).label("cost")
+    ).filter(
+        *base_filters,
+        DBScan.aiProvider.isnot(None)
+    ).group_by(DBScan.aiProvider).all()
+    
+    by_provider = {}
+    for stat in provider_stats:
+        by_provider[stat.aiProvider] = {
+            "scans": stat.scan_count,
+            "tokens": stat.tokens or 0,
+            "cost": round(float(stat.cost or 0), 6)
+        }
+    
+    # Breakdown by model
+    model_stats = db.query(
+        DBScan.aiModel,
+        DBScan.aiProvider,
+        func.count(DBScan.id).label("scan_count"),
+        func.sum(DBScan.aiTokensUsed).label("tokens"),
+        func.sum(DBScan.aiCostUsd).label("cost")
+    ).filter(
+        *base_filters,
+        DBScan.aiModel.isnot(None)
+    ).group_by(DBScan.aiModel, DBScan.aiProvider).order_by(func.sum(DBScan.aiCostUsd).desc()).all()
+    
+    by_model = []
+    for stat in model_stats:
+        by_model.append({
+            "model": stat.aiModel,
+            "provider": stat.aiProvider,
+            "scans": stat.scan_count,
+            "tokens": stat.tokens or 0,
+            "cost": round(float(stat.cost or 0), 6)
+        })
+    
+    return {
+        "period": period,
+        "start_date": start_date.isoformat(),
+        "end_date": now.isoformat(),
+        "summary": {
+            "total_scans": total_scans,
+            "total_tokens": total_tokens,
+            "total_cost_usd": round(float(total_cost), 4),
+            "avg_tokens_per_scan": round(total_tokens / total_scans) if total_scans > 0 else 0,
+            "avg_cost_per_scan": round(total_cost / total_scans, 4) if total_scans > 0 else 0
+        },
+        "by_provider": by_provider,
+        "by_model": by_model
+    }
+
+
 # ============================================================================
 # ENDPOINTS MANAGEMENT API
 # ============================================================================
@@ -3007,6 +3152,38 @@ async def schedule_new_scan(
     if endpoint.userId != user_id:
         raise HTTPException(status_code=403, detail="Access denied - you can only schedule scans for your own endpoints")
     
+    # Validate monthly scan limit
+    user = db.query(DBUser).filter(DBUser.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    max_monthly = user.maxScansPerDay  # Field name is legacy, but used as monthly limit
+    if max_monthly is not None and max_monthly >= 0:
+        # Count scans this month (including scheduled pending scans)
+        now_check = datetime.now(timezone.utc)
+        month_start = now_check.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        
+        # Count completed/running scans
+        scans_this_month = db.query(DBScan).filter(
+            DBScan.userId == user_id,
+            DBScan.createdAt >= month_start
+        ).count()
+        
+        # Count pending scheduled scans for this month
+        pending_scheduled = db.query(ScheduledScan).filter(
+            ScheduledScan.userId == user_id,
+            ScheduledScan.status == ScheduledScanStatus.PENDING.value,
+            ScheduledScan.scheduledAt >= month_start
+        ).count()
+        
+        total_planned = scans_this_month + pending_scheduled
+        
+        if total_planned >= max_monthly:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Monthly limit reached. You have {scans_this_month} scans and {pending_scheduled} scheduled this month, but your limit is {max_monthly}. Contact your administrator for more scans."
+            )
+    
     # Make sure scheduledAt is timezone-aware, use request timezone or SYSTEM_TIMEZONE
     scheduled_at = schedule_request.scheduledAt
     effective_timezone = schedule_request.timezone or SYSTEM_TIMEZONE
@@ -3038,11 +3215,7 @@ async def schedule_new_scan(
         if not schedule_request.aiModel:
             raise HTTPException(status_code=400, detail="AI model is required when AI analysis is enabled")
         
-        # Check if user has AI analysis permissions
-        user = db.query(DBUser).filter(DBUser.id == user_id).first()
-        if not user:
-            raise HTTPException(status_code=404, detail="User not found")
-        
+        # Check if user has AI analysis permissions (user already loaded above)
         if not user.canUseAI:
             raise HTTPException(
                 status_code=403, 
@@ -3177,7 +3350,7 @@ class LoginResponse(BaseModel):
     tempToken: Optional[str] = None
 
 @app.post("/auth/login", response_model=LoginResponse)
-@limiter.limit("5/minute")  # Limit: 5 login attempts per minute per IP (brute force protection)
+@limiter.limit("20/minute")  # Limit: 20 login attempts per minute per IP (brute force protection)
 async def login(login_request: LoginRequest, request: Request, db: Session = Depends(get_db)):
     """Authenticate user and return user data"""
     
@@ -3544,6 +3717,7 @@ class UserCreateRequest(BaseModel):
     canUseAI: bool = True
     aiAnalysisEnabled: bool = True
     maxScansPerDay: int = 10
+    aiKeySource: str = "organization"  # 'organization' or 'own'
 
 class UserUpdateRequest(BaseModel):
     name: Optional[str] = None
@@ -3554,6 +3728,7 @@ class UserUpdateRequest(BaseModel):
     canUseAI: Optional[bool] = None
     aiAnalysisEnabled: Optional[bool] = None
     maxScansPerDay: Optional[int] = None
+    aiKeySource: Optional[str] = None  # 'organization' or 'own'
 
 class ChangePasswordRequest(BaseModel):
     currentPassword: str
@@ -3686,6 +3861,7 @@ async def get_user(
         "isActive": user.isActive,
         "canUseAI": user.canUseAI,
         "aiAnalysisEnabled": user.aiAnalysisEnabled,
+        "aiKeySource": getattr(user, 'aiKeySource', 'organization'),
         "maxScansPerDay": user.maxScansPerDay,
         "createdAt": iso_utc(user.createdAt),
         "_count": {"scans": scan_count}
@@ -3746,6 +3922,11 @@ async def update_user(
     if user_request.maxScansPerDay is not None:
         changes['maxScansPerDay'] = {'old': user.maxScansPerDay, 'new': user_request.maxScansPerDay}
         user.maxScansPerDay = user_request.maxScansPerDay
+    if user_request.aiKeySource is not None:
+        if user_request.aiKeySource not in ('organization', 'own'):
+            raise HTTPException(status_code=400, detail="aiKeySource must be 'organization' or 'own'")
+        changes['aiKeySource'] = {'old': getattr(user, 'aiKeySource', 'organization'), 'new': user_request.aiKeySource}
+        user.aiKeySource = user_request.aiKeySource
     
     user.updatedAt = datetime.utcnow()
     db.commit()
@@ -3773,6 +3954,7 @@ async def update_user(
         "isActive": user.isActive,
         "canUseAI": user.canUseAI,
         "aiAnalysisEnabled": user.aiAnalysisEnabled,
+        "aiKeySource": getattr(user, 'aiKeySource', 'organization'),
         "maxScansPerDay": user.maxScansPerDay
     }
 
@@ -3841,6 +4023,53 @@ async def change_password(
     db.commit()
     
     return {"message": "Password changed successfully"}
+
+
+@app.get("/users/me/scan-usage")
+async def get_user_scan_usage(
+    current_user: Dict[str, Any] = Depends(get_current_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """Get current user's scan usage and limits"""
+    user_email = current_user.get('email')
+    user = db.query(DBUser).filter(DBUser.email == user_email).first()
+    
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Get monthly limit
+    max_monthly = user.maxScansPerDay  # Field name is legacy, but used as monthly limit
+    is_unlimited = max_monthly is None or max_monthly < 0
+    
+    # Count scans this month
+    now = datetime.now(timezone.utc)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    scans_this_month = db.query(DBScan).filter(
+        DBScan.userId == user.id,
+        DBScan.createdAt >= month_start
+    ).count()
+    
+    # Count active scans
+    active_scans = db.query(DBScan).filter(
+        DBScan.userId == user.id,
+        DBScan.status.in_(['RUNNING', 'QUEUED'])
+    ).count()
+    
+    # Calculate remaining
+    remaining = None
+    if not is_unlimited and max_monthly is not None:
+        remaining = max(0, max_monthly - scans_this_month)
+    
+    return {
+        "scans_this_month": scans_this_month,
+        "max_monthly": max_monthly if not is_unlimited else None,
+        "is_unlimited": is_unlimited,
+        "remaining": remaining,
+        "active_scans": active_scans,
+        "max_active_scans": USER_MAX_ACTIVE_SCANS,
+        "current_month": now.strftime("%B %Y")
+    }
+
 
 class RegisterRequest(BaseModel):
     name: str
@@ -4250,11 +4479,11 @@ IMPORTANT: Always respond with valid JSON in this exact format."""
 async def create_ai_agent(
     agent_data: AgentCreateRequest,
     request: Request,
-    current_user: dict = Depends(get_current_user_from_token)
+    current_user: dict = Depends(require_admin)
 ):
     """
     Create a new AI agent
-    Requires authentication
+    Requires ADMIN or SUPER_ADMIN role
     """
     
     # Capture IP and user-agent
@@ -4333,7 +4562,7 @@ async def update_ai_agent(
     agent_id: str,
     update_data: AgentUpdateRequest,
     request: Request,
-    current_user: dict = Depends(get_current_user_from_token)
+    current_user: dict = Depends(require_admin)
 ):
     """
     Update an AI agent configuration
@@ -4422,11 +4651,11 @@ async def update_ai_agent(
 async def delete_ai_agent(
     agent_id: str,
     request: Request,
-    current_user: dict = Depends(get_current_user_from_token)
+    current_user: dict = Depends(require_admin)
 ):
     """
     Delete an AI agent
-    Requires authentication
+    Requires ADMIN or SUPER_ADMIN role
     Protected agents cannot be deleted
     """
     
@@ -4995,6 +5224,169 @@ async def get_audit_stats(
             status_code=500,
             detail=f"Failed to fetch audit stats: {str(e)}"
         )
+
+
+# ============================================================================
+# USER API KEYS MANAGEMENT
+# ============================================================================
+
+class UserApiKeyRequest(BaseModel):
+    provider: str  # 'openai', 'anthropic', 'gemini'
+    apiKey: str
+
+
+def mask_api_key(key: Optional[str]) -> Optional[str]:
+    """Mask API key for display, showing only last 4 characters"""
+    if not key:
+        return None
+    if len(key) <= 8:
+        return "***" + key[-2:]
+    return "***" + key[-4:]
+
+
+@app.get("/users/me/api-keys")
+async def get_user_api_keys(
+    current_user: Dict[str, Any] = Depends(get_current_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """Get current user's API key status (masked) and aiKeySource"""
+    user = db.query(DBUser).filter(DBUser.id == current_user["id"]).first()
+    
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Decrypt and mask keys for display
+    openai_masked = None
+    anthropic_masked = None
+    gemini_masked = None
+    
+    if user.ownOpenaiKey:
+        decrypted = decrypt_api_key(user.ownOpenaiKey)
+        openai_masked = mask_api_key(decrypted)
+    
+    if user.ownAnthropicKey:
+        decrypted = decrypt_api_key(user.ownAnthropicKey)
+        anthropic_masked = mask_api_key(decrypted)
+    
+    if user.ownGeminiKey:
+        decrypted = decrypt_api_key(user.ownGeminiKey)
+        gemini_masked = mask_api_key(decrypted)
+    
+    return {
+        "aiKeySource": getattr(user, 'aiKeySource', 'organization'),
+        "canUseAI": user.canUseAI,
+        "aiAnalysisEnabled": user.aiAnalysisEnabled,
+        "keys": {
+            "openai": {
+                "configured": bool(user.ownOpenaiKey),
+                "masked": openai_masked
+            },
+            "anthropic": {
+                "configured": bool(user.ownAnthropicKey),
+                "masked": anthropic_masked
+            },
+            "gemini": {
+                "configured": bool(user.ownGeminiKey),
+                "masked": gemini_masked
+            }
+        }
+    }
+
+
+@app.put("/users/me/api-keys/{provider}")
+async def set_user_api_key(
+    provider: str,
+    request: Request,
+    key_request: UserApiKeyRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """Set user's own API key for a specific provider"""
+    if provider not in ('openai', 'anthropic', 'gemini'):
+        raise HTTPException(status_code=400, detail="Invalid provider. Must be 'openai', 'anthropic', or 'gemini'")
+    
+    user = db.query(DBUser).filter(DBUser.id == current_user["id"]).first()
+    
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Check if user is allowed to use AI
+    if not user.canUseAI:
+        raise HTTPException(status_code=403, detail="AI access not permitted for this account")
+    
+    # Encrypt and store the key
+    encrypted_key = encrypt_api_key(key_request.apiKey)
+    
+    if provider == 'openai':
+        user.ownOpenaiKey = encrypted_key
+    elif provider == 'anthropic':
+        user.ownAnthropicKey = encrypted_key
+    elif provider == 'gemini':
+        user.ownGeminiKey = encrypted_key
+    
+    user.updatedAt = datetime.utcnow()
+    db.commit()
+    
+    # Capture IP and user-agent for audit
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
+    log_audit(
+        user_id=current_user["id"],
+        action_type='api_key_update',
+        entity_type='user',
+        entity_id=current_user["id"],
+        action_details={'provider': provider, 'action': 'set'},
+        success=True,
+        ip_address=client_ip,
+        user_agent=user_agent
+    )
+    
+    return {"success": True, "message": f"{provider.capitalize()} API key saved successfully"}
+
+
+@app.delete("/users/me/api-keys/{provider}")
+async def delete_user_api_key(
+    provider: str,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """Delete user's API key for a specific provider"""
+    if provider not in ('openai', 'anthropic', 'gemini'):
+        raise HTTPException(status_code=400, detail="Invalid provider. Must be 'openai', 'anthropic', or 'gemini'")
+    
+    user = db.query(DBUser).filter(DBUser.id == current_user["id"]).first()
+    
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    if provider == 'openai':
+        user.ownOpenaiKey = None
+    elif provider == 'anthropic':
+        user.ownAnthropicKey = None
+    elif provider == 'gemini':
+        user.ownGeminiKey = None
+    
+    user.updatedAt = datetime.utcnow()
+    db.commit()
+    
+    # Capture IP and user-agent for audit
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
+    log_audit(
+        user_id=current_user["id"],
+        action_type='api_key_delete',
+        entity_type='user',
+        entity_id=current_user["id"],
+        action_details={'provider': provider, 'action': 'delete'},
+        success=True,
+        ip_address=client_ip,
+        user_agent=user_agent
+    )
+    
+    return {"success": True, "message": f"{provider.capitalize()} API key deleted successfully"}
 
 
 # ============================================================================

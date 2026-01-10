@@ -31,8 +31,10 @@
       "Laravel/PHP: Debug Endpoint Exposed",
       "Laravel/PHP: Exposed Storage Directory",
       "Local File Inclusion (LFI)",
-      "Cross-Site Scripting (XSS)"
+      "Cross-Site Scripting (XSS)",
+      "Certificate Name Mismatch",
+      "Web Security: Exposed Admin Panel"
     ]
   },
-  "total": 138
+  "total": 143
 }

@@ -11,7 +11,7 @@ from typing import Optional, List
 from pathlib import Path
 from sqlalchemy import create_engine, Column, String, Integer, Boolean, DateTime, Text, ForeignKey, Index, Float
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker, relationship
+from sqlalchemy.orm import sessionmaker, relationship, scoped_session
 from dotenv import load_dotenv
 
 # Load environment variables from parent directory
@@ -32,16 +32,26 @@ if not DATABASE_URL:
 if DATABASE_URL.startswith("mysql://"):
     DATABASE_URL = DATABASE_URL.replace("mysql://", "mysql+pymysql://", 1)
 
-# Create engine
+# Create engine with robust connection handling
 engine = create_engine(
     DATABASE_URL,
-    pool_pre_ping=True,  # Verify connections before using
-    pool_recycle=3600,   # Recycle connections after 1 hour
-    echo=False           # Set to True for SQL query logging
+    pool_pre_ping=True,      # Verify connections before using (detect stale connections)
+    pool_recycle=300,        # Recycle connections every 5 minutes (was 1 hour - too long)
+    pool_size=5,             # Maintain 5 connections in the pool
+    max_overflow=10,         # Allow up to 10 additional connections
+    pool_timeout=30,         # Wait up to 30 seconds for a connection
+    echo=False,              # Set to True for SQL query logging
+    connect_args={
+        'connect_timeout': 10,  # Connection timeout in seconds
+        'read_timeout': 60,     # Read timeout for long queries
+        'write_timeout': 60,    # Write timeout
+    }
 )
 
-# Create session factory
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# Create session factory with scoped session for thread safety
+# This ensures each thread gets its own session
+_session_factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+SessionLocal = scoped_session(_session_factory)
 
 # Base class for models
 Base = declarative_base()
@@ -94,6 +104,12 @@ class User(Base):
     # Two-Factor Authentication
     twoFactorEnabled = Column(Boolean, nullable=False, default=False)
     twoFactorSecret = Column(String(255), nullable=True)
+
+    # AI API Key Configuration
+    aiKeySource = Column(String(20), nullable=False, default='organization')  # 'organization' or 'own'
+    ownOpenaiKey = Column(String(500), nullable=True)  # Encrypted
+    ownAnthropicKey = Column(String(500), nullable=True)  # Encrypted
+    ownGeminiKey = Column(String(500), nullable=True)  # Encrypted
 
     # Timestamps
     createdAt = Column(DateTime, nullable=False, default=datetime.utcnow)
@@ -255,12 +271,20 @@ class SecurityTool(Base):
 
 # Database utilities
 def get_db():
-    """Get database session"""
-    db = SessionLocal()
+    """Get database session with proper cleanup"""
+    db = _session_factory()  # Use factory directly for fresh connection
     try:
         yield db
+    except Exception as e:
+        db.rollback()
+        raise
     finally:
         db.close()
+
+
+def get_fresh_session():
+    """Get a completely fresh database session (for long-running tasks)"""
+    return _session_factory()
 
 
 def init_db():

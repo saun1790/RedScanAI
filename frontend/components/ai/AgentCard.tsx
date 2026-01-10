@@ -33,12 +33,13 @@ interface AgentCardProps {
     capabilities?: string[];
     limitations?: string[];
   };
-  onEdit: (agent: any) => void;
+  onEdit?: (agent: any) => void;
   onClone?: (agent: any) => void;
   onDelete?: (agent: any) => void;
+  isAdmin?: boolean;
 }
 
-export default function AgentCard({ agent, onEdit, onClone, onDelete }: AgentCardProps) {
+export default function AgentCard({ agent, onEdit, onClone, onDelete, isAdmin = false }: AgentCardProps) {
   const [isFlipped, setIsFlipped] = useState(false);
 
   // Check if agent is protected
@@ -239,18 +240,20 @@ export default function AgentCard({ agent, onEdit, onClone, onDelete }: AgentCar
                     <Copy className="w-3 h-3" />
                   </Button>
                 )}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onEdit(agent);
-                  }}
-                  className="h-7 w-7 p-0 flex items-center justify-center"
-                  title="Edit Agent"
-                >
-                  <Edit className="w-3 h-3" />
-                </Button>
+                {onEdit && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onEdit(agent);
+                    }}
+                    className="h-7 w-7 p-0 flex items-center justify-center"
+                    title="Edit Agent"
+                  >
+                    <Edit className="w-3 h-3" />
+                  </Button>
+                )}
                 {onDelete && (
                   <Button
                     size="sm"

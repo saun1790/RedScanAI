@@ -188,6 +188,7 @@ mysql -u openpentest -p openpentest < migrations/001_add_api_keys_to_user.sql
 mysql -u openpentest -p openpentest < migrations/002_add_is_archived_to_scan.sql
 mysql -u openpentest -p openpentest < migrations/002_add_ai_tokens_cost.sql
 mysql -u openpentest -p openpentest < migrations/003_create_ai_models_table.sql
+mysql -u openpentest -p openpentest < migrations/007_add_user_own_api_keys.sql
 
 # Verify tables
 mysql -u openpentest -p openpentest -e "SHOW TABLES;"

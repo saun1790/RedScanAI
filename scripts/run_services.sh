@@ -73,15 +73,20 @@ echo -e "${YELLOW}[3/4] Starting Celery Worker with Beat scheduler...${NC}"
 pkill -9 -f "celery" 2>/dev/null
 sleep 3
 
+# Concurrency based on available resources
+# Default: 4 workers (safe for 8GB RAM, 4 CPU)
+# Adjust CELERY_CONCURRENCY env var for different server specs
+CELERY_WORKERS="${CELERY_CONCURRENCY:-4}"
+
 cd "$BACKEND_DIR"
 nohup "$BACKEND_DIR/venv/bin/python" -m celery -A celery_app worker \
     --loglevel=info \
-    --concurrency=2 \
+    --concurrency=$CELERY_WORKERS \
     -B \
     > "$BACKEND_DIR/logs/celery_worker.log" 2>&1 &
 
 CELERY_PID=$!
-echo -e "${GREEN}✓ Celery Worker + Beat started (PID: $CELERY_PID)${NC}"
+echo -e "${GREEN}✓ Celery Worker + Beat started (PID: $CELERY_PID, Workers: $CELERY_WORKERS)${NC}"
 echo -e "  Logs: ${BACKEND_DIR}/logs/celery_worker.log"
 echo -e "  ${BLUE}(Integrated Beat dispatches queued scans every 30s)${NC}"
 echo ""

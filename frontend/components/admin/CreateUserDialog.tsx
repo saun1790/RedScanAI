@@ -43,6 +43,7 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
   const [organization, setOrganization] = useState('')
   const [canUseAI, setCanUseAI] = useState(true)
   const [maxScansPerDay, setMaxScansPerDay] = useState(10)
+  const [aiKeySource, setAiKeySource] = useState('organization')
 
   const resetForm = () => {
     setName('')
@@ -53,6 +54,7 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
     setOrganization('')
     setCanUseAI(true)
     setMaxScansPerDay(10)
+    setAiKeySource('organization')
     setError('')
     setSuccess(false)
   }
@@ -76,6 +78,7 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
           organization: organization || null,
           canUseAI,
           maxScansPerDay: parseInt(maxScansPerDay.toString()) || 10,
+          aiKeySource,
         })
       })
 
@@ -251,6 +254,30 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
               onCheckedChange={setCanUseAI}
             />
           </div>
+
+          {canUseAI && (
+            <div className="space-y-2 pl-2 border-l-2 border-purple-500 ml-2">
+              <Label htmlFor="aiKeySource" className="dark:text-slate-200">AI API Key Source</Label>
+              <Select value={aiKeySource} onValueChange={setAiKeySource}>
+                <SelectTrigger id="aiKeySource" className="dark:bg-slate-800 dark:border-slate-700 dark:text-white">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="dark:bg-slate-800 dark:border-slate-700">
+                  <SelectItem value="organization" className="dark:text-white dark:focus:bg-slate-700">
+                    Organization (Global Keys)
+                  </SelectItem>
+                  <SelectItem value="own" className="dark:text-white dark:focus:bg-slate-700">
+                    User&apos;s Own Keys
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {aiKeySource === 'organization' 
+                  ? 'Uses global API keys configured in server environment'
+                  : 'User must configure their own API keys in Settings'}
+              </p>
+            </div>
+          )}
 
           <DialogFooter className="pt-4">
             <Button

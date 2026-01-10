@@ -200,7 +200,7 @@ export default function SchedulePage() {
       
       if (!res.ok) {
         const data = await res.json()
-        throw new Error(data.detail || 'Failed to schedule scan')
+        throw new Error(data.error || data.detail || 'Failed to schedule scan')
       }
       
       toast.success('Scan scheduled successfully!')

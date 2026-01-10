@@ -28,6 +28,7 @@ interface User {
   organization: string | null
   isActive: boolean
   canUseAI: boolean
+  aiKeySource?: string
   maxScansPerDay: number
   createdAt: string
   _count?: {
@@ -55,6 +56,7 @@ export default function EditUserPage() {
   const [organization, setOrganization] = useState('')
   const [isActive, setIsActive] = useState(true)
   const [canUseAI, setCanUseAI] = useState(true)
+  const [aiKeySource, setAiKeySource] = useState('organization')
   const [maxScansPerDay, setMaxScansPerDay] = useState(10)
 
   // Check authorization
@@ -91,6 +93,7 @@ export default function EditUserPage() {
         setOrganization(data.organization || '')
         setIsActive(data.isActive)
         setCanUseAI(data.canUseAI)
+        setAiKeySource(data.aiKeySource || 'organization')
         setMaxScansPerDay(data.maxScansPerDay || 10)
       } else {
         setError('Failed to load user')
@@ -120,6 +123,7 @@ export default function EditUserPage() {
           organization: organization || null,
           isActive,
           canUseAI,
+          aiKeySource,
           maxScansPerDay: parseInt(maxScansPerDay.toString()) || 10,
         })
       })
@@ -379,6 +383,30 @@ export default function EditUserPage() {
                   onCheckedChange={setCanUseAI}
                 />
               </div>
+
+              {canUseAI && (
+                <div className="space-y-2 pl-4 border-l-2 border-purple-500 ml-2">
+                  <Label htmlFor="aiKeySource">AI API Key Source</Label>
+                  <Select value={aiKeySource} onValueChange={setAiKeySource}>
+                    <SelectTrigger id="aiKeySource">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="organization">
+                        Organization (Global Keys)
+                      </SelectItem>
+                      <SelectItem value="own">
+                        User&apos;s Own Keys
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {aiKeySource === 'organization' 
+                      ? 'Uses global API keys configured in server environment'
+                      : 'User must configure their own API keys in Settings'}
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Actions */}

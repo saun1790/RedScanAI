@@ -317,6 +317,9 @@ export default function AgentManagementPage() {
     );
   }
 
+  // Check if user is admin
+  const isAdmin = session?.user?.role === 'ADMIN' || session?.user?.role === 'SUPER_ADMIN';
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -330,13 +333,15 @@ export default function AgentManagementPage() {
             Manage and customize AI security agents
           </p>
         </div>
-        <Button
-          onClick={() => setIsCreateModalOpen(true)}
-          className="gap-2 bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700"
-        >
-          <Plus className="w-4 h-4" />
-          Create Agent
-        </Button>
+        {isAdmin && (
+          <Button
+            onClick={() => setIsCreateModalOpen(true)}
+            className="gap-2 bg-purple-600 hover:bg-purple-700 dark:bg-green-600 dark:hover:bg-green-700"
+          >
+            <Plus className="w-4 h-4" />
+            Create Agent
+          </Button>
+        )}
       </div>
 
       {/* Search and Filters */}
@@ -485,9 +490,10 @@ export default function AgentManagementPage() {
                 <AgentCard
                   key={agent.id}
                   agent={agent}
-                  onEdit={handleEditAgent}
-                  onClone={handleCloneAgent}
-                  onDelete={handleDeleteAgent}
+                  onEdit={isAdmin ? handleEditAgent : undefined}
+                  onClone={isAdmin ? handleCloneAgent : undefined}
+                  onDelete={isAdmin ? handleDeleteAgent : undefined}
+                  isAdmin={isAdmin}
                 />
               ))}
             </div>

@@ -23,7 +23,8 @@ import {
   GitBranch,
   Sparkles,
   Brain,
-  Terminal
+  Terminal,
+  Settings
 } from 'lucide-react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -106,7 +107,8 @@ export default function DashboardLayout({
 
   const isAdmin = session.user?.role === 'SUPER_ADMIN' || session.user?.role === 'ADMIN'
   const isSuperAdmin = session.user?.role === 'SUPER_ADMIN'
-  const hasAIAccess = session.user?.canUseAI === true
+  // Show AI Status if canUseAI is true OR if it's not explicitly set to false (backwards compatibility)
+  const hasAIAccess = session.user?.canUseAI !== false
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex transition-colors duration-200 relative">
@@ -251,23 +253,6 @@ export default function DashboardLayout({
                   {!sidebarCollapsed && isActive('/dashboard/users') && <ChevronRight className="h-4 w-4 ml-auto" />}
                 </Link>
               )}
-              {/* AI Status - ADMIN and SUPER_ADMIN */}
-              <Link
-                href="/dashboard/ai-status"
-                className={`
-                  flex items-center px-3 py-1.5 rounded-lg text-sm font-medium
-                  transition-colors duration-150
-                  ${isActive('/dashboard/ai-status')
-                    ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                  }
-                `}
-                title={sidebarCollapsed ? 'AI Status' : ''}
-              >
-                <Sparkles className={`h-[18px] w-[18px] ${sidebarCollapsed ? 'mx-auto' : 'mr-2.5'}`} />
-                {!sidebarCollapsed && 'AI Status'}
-                {!sidebarCollapsed && isActive('/dashboard/ai-status') && <ChevronRight className="h-4 w-4 ml-auto" />}
-              </Link>
               {/* Audit Logs - Only SUPER_ADMIN */}
               {isSuperAdmin && (
                 <Link
@@ -287,6 +272,36 @@ export default function DashboardLayout({
                   {!sidebarCollapsed && isActive('/dashboard/audit') && <ChevronRight className="h-4 w-4 ml-auto" />}
                 </Link>
               )}
+            </>
+          )}
+
+          {/* AI Status - All users with AI access (outside admin block) */}
+          {hasAIAccess && (
+            <>
+              {!sidebarCollapsed && !isAdmin && (
+                <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-2 mt-2 mb-0.5">
+                  AI
+                </div>
+              )}
+              {sidebarCollapsed && !isAdmin && (
+                <div className="border-t border-slate-800 mt-2 mb-0.5"></div>
+              )}
+              <Link
+                href="/dashboard/ai-status"
+                className={`
+                  flex items-center px-3 py-1.5 rounded-lg text-sm font-medium
+                  transition-colors duration-150
+                  ${isActive('/dashboard/ai-status')
+                    ? theme === 'dark' ? 'bg-green-600 text-white' : 'bg-purple-600 text-white'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }
+                `}
+                title={sidebarCollapsed ? 'AI Status' : ''}
+              >
+                <Sparkles className={`h-[18px] w-[18px] ${sidebarCollapsed ? 'mx-auto' : 'mr-2.5'}`} />
+                {!sidebarCollapsed && 'AI Status'}
+                {!sidebarCollapsed && isActive('/dashboard/ai-status') && <ChevronRight className="h-4 w-4 ml-auto" />}
+              </Link>
             </>
           )}
 
