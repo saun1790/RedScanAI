@@ -400,7 +400,7 @@ Create `/etc/nginx/sites-available/openpentest`:
 server {
     listen 80;
     listen [::]:80;
-    server_name opt.cajamag.com.co;
+    server_name opt.example.com;
     return 301 https://$server_name$request_uri;
 }
 
@@ -408,7 +408,7 @@ server {
 server {
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
-    server_name opt.cajamag.com.co;
+    server_name opt.example.com;
 
     # SSL Certificates
     ssl_certificate /etc/ssl/opt/fullchain.pem;
@@ -539,10 +539,10 @@ Edit `.env` (root) and `frontend/.env.local`:
 
 ```env
 # Update URLs for production domain
-NEXTAUTH_URL=https://opt.cajamag.com.co
-NEXT_PUBLIC_API_URL=https://opt.cajamag.com.co
-NEXT_PUBLIC_FRONTEND_URL=https://opt.cajamag.com.co
-ALLOWED_ORIGINS=https://opt.cajamag.com.co
+NEXTAUTH_URL=https://opt.example.com
+NEXT_PUBLIC_API_URL=https://opt.example.com
+NEXT_PUBLIC_FRONTEND_URL=https://opt.example.com
+ALLOWED_ORIGINS=https://opt.example.com
 ```
 
 **IMPORTANT:** After changing environment variables, rebuild the frontend:
@@ -695,11 +695,11 @@ sudo systemctl restart openpentest-backend openpentest-celery openpentest-fronte
 
 ## Final Verification
 
-Access: **https://opt.cajamag.com.co**
+Access: **https://opt.example.com**
 
 ```bash
 # Check all services
-curl -k https://opt.cajamag.com.co/health
+curl -k https://opt.example.com/health
 
 # Expected response
 {

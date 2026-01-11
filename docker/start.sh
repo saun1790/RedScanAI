@@ -93,7 +93,19 @@ build_images() {
 # Start services
 start_services() {
     print_msg "Starting all services..."
-    docker-compose up -d
+    
+    # Check if using local or external database
+    source .env 2>/dev/null
+    
+    if [ "$DB_HOST" == "mysql" ] || [ -z "$DB_HOST" ]; then
+        print_info "Using LOCAL MySQL (Docker container)"
+        docker-compose --profile local-db up -d
+    else
+        print_info "Using EXTERNAL MySQL: $DB_HOST"
+        print_warn "Make sure your external database is configured and accessible!"
+        docker-compose up -d
+    fi
+    
     print_msg "Services started ✓"
 }
 
@@ -101,18 +113,26 @@ start_services() {
 wait_for_services() {
     print_msg "Waiting for services to be ready..."
 
-    # Wait for MySQL
-    print_info "Waiting for MySQL..."
-    timeout=60
-    while ! docker-compose exec -T mysql mysqladmin ping -h localhost -u root -p${MYSQL_ROOT_PASSWORD:-root123} --silent &> /dev/null; do
-        timeout=$((timeout - 1))
-        if [ $timeout -le 0 ]; then
-            print_error "MySQL failed to start"
-            exit 1
-        fi
-        sleep 1
-    done
-    print_msg "MySQL is ready ✓"
+    # Load environment
+    source .env 2>/dev/null
+
+    # Wait for MySQL (only if using local container)
+    if [ "$DB_HOST" == "mysql" ] || [ -z "$DB_HOST" ]; then
+        print_info "Waiting for MySQL container..."
+        timeout=60
+        while ! docker-compose exec -T mysql mysqladmin ping -h localhost -u root -p${MYSQL_ROOT_PASSWORD:-root123} --silent &> /dev/null; do
+            timeout=$((timeout - 1))
+            if [ $timeout -le 0 ]; then
+                print_error "MySQL failed to start"
+                exit 1
+            fi
+            sleep 1
+        done
+        print_msg "MySQL container is ready ✓"
+    else
+        print_info "Using external MySQL at $DB_HOST - skipping container check"
+        print_warn "Make sure your external database is running and accessible!"
+    fi
 
     # Wait for backend
     print_info "Waiting for Backend API..."
@@ -145,6 +165,9 @@ wait_for_services() {
 
 # Display access information
 show_info() {
+    # Load environment
+    source .env 2>/dev/null
+    
     echo ""
     echo -e "${GREEN}╔════════════════════════════════════════════════════╗${NC}"
     echo -e "${GREEN}║          OpenPenTest is now running!               ║${NC}"
@@ -153,6 +176,13 @@ show_info() {
     echo -e "  ${BLUE}Frontend:${NC}    http://localhost:3000"
     echo -e "  ${BLUE}API Docs:${NC}    http://localhost:8000/docs"
     echo -e "  ${BLUE}Health:${NC}      http://localhost:8000/health"
+    echo ""
+    
+    if [ "$DB_HOST" == "mysql" ] || [ -z "$DB_HOST" ]; then
+        echo -e "  ${BLUE}Database:${NC}    MySQL container (local)"
+    else
+        echo -e "  ${BLUE}Database:${NC}    External MySQL at ${DB_HOST}:${DB_PORT:-3306}"
+    fi
     echo ""
     echo -e "  ${YELLOW}Default Credentials:${NC}"
     echo -e "    Email:    admin@openpentest.com"
