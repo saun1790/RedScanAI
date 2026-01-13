@@ -14,7 +14,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { Shield, UserPlus } from 'lucide-react'
+import { Shield, UserPlus, Check, X, Loader2 } from 'lucide-react'
 
 export default function RegisterPage() {
   const router = useRouter()
@@ -29,6 +29,14 @@ export default function RegisterPage() {
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [mousePosition, setMousePosition] = useState({ x: 0, y: 0 })
+  
+  // Username validation state
+  const [usernameStatus, setUsernameStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'invalid'>('idle')
+  const usernameCheckTimeout = useRef<NodeJS.Timeout | null>(null)
+  
+  // Email validation state
+  const [emailStatus, setEmailStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'invalid'>('idle')
+  const emailCheckTimeout = useRef<NodeJS.Timeout | null>(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -115,24 +123,149 @@ export default function RegisterPage() {
     }
   }, [])
 
+  // Check username availability
+  const checkUsernameAvailability = async (username: string) => {
+    if (!username || username.length < 3) {
+      setUsernameStatus('idle')
+      return
+    }
+    
+    // Validate format
+    if (!/^[a-zA-Z0-9_-]{3,20}$/.test(username)) {
+      setUsernameStatus('invalid')
+      return
+    }
+    
+    setUsernameStatus('checking')
+    
+    try {
+      const response = await fetch(`/api/users/check-username?username=${encodeURIComponent(username)}`)
+      if (response.ok) {
+        const data = await response.json()
+        setUsernameStatus(data.exists ? 'taken' : 'available')
+      }
+    } catch {
+      setUsernameStatus('idle')
+    }
+  }
+
+  // Check email availability
+  const checkEmailAvailability = async (email: string) => {
+    if (!email) {
+      setEmailStatus('idle')
+      return
+    }
+    
+    // Validate email format
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+    if (!emailRegex.test(email)) {
+      setEmailStatus('invalid')
+      return
+    }
+    
+    setEmailStatus('checking')
+    
+    try {
+      const response = await fetch(`/api/users/check-email?email=${encodeURIComponent(email)}`)
+      if (response.ok) {
+        const data = await response.json()
+        setEmailStatus(data.exists ? 'taken' : 'available')
+      }
+    } catch {
+      setEmailStatus('idle')
+    }
+  }
+
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const { id, value } = e.target
     setFormData({
       ...formData,
-      [e.target.id]: e.target.value,
+      [id]: value,
     })
+    
+    // Check username with debounce
+    if (id === 'username') {
+      if (usernameCheckTimeout.current) {
+        clearTimeout(usernameCheckTimeout.current)
+      }
+      usernameCheckTimeout.current = setTimeout(() => {
+        checkUsernameAvailability(value)
+      }, 500)
+    }
+    
+    // Check email with debounce
+    if (id === 'email') {
+      if (emailCheckTimeout.current) {
+        clearTimeout(emailCheckTimeout.current)
+      }
+      emailCheckTimeout.current = setTimeout(() => {
+        checkEmailAvailability(value)
+      }, 500)
+    }
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
+    
+    // Check email before submitting
+    if (emailStatus === 'taken') {
+      setError('Email is already registered')
+      return
+    }
+    
+    if (emailStatus === 'invalid') {
+      setError('Please enter a valid email address')
+      return
+    }
+    
+    // Check username before submitting
+    if (formData.username && usernameStatus === 'taken') {
+      setError('Username is already taken')
+      return
+    }
+    
+    if (formData.username && usernameStatus === 'invalid') {
+      setError('Username format is invalid')
+      return
+    }
+    
+    // Validate name - only letters and spaces allowed
+    if (!formData.name || formData.name.trim().length < 2) {
+      setError('Full name is required (minimum 2 characters)')
+      return
+    }
+    
+    const nameRegex = /^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s'-]+$/
+    if (!nameRegex.test(formData.name)) {
+      setError('Name can only contain letters, spaces, hyphens and apostrophes')
+      return
+    }
+    
+    // Validate username is required
+    if (!formData.username || formData.username.length < 3) {
+      setError('Username is required (minimum 3 characters)')
+      return
+    }
 
     if (formData.password !== formData.confirmPassword) {
       setError('Passwords do not match')
       return
     }
 
-    if (formData.password.length < 8) {
-      setError('Password must be at least 8 characters')
+    if (formData.password.length < 12) {
+      setError('Password must be at least 12 characters')
+      return
+    }
+    
+    // Password strength validation
+    const hasUpperCase = /[A-Z]/.test(formData.password)
+    const hasLowerCase = /[a-z]/.test(formData.password)
+    const hasNumbers = /\d/.test(formData.password)
+    const hasSpecialChar = /[!@#$%^&*(),.?":{}|<>]/.test(formData.password)
+    
+    if (!hasUpperCase || !hasLowerCase || !hasNumbers || !hasSpecialChar) {
+      setError('Password must contain uppercase, lowercase, numbers and special characters')
       return
     }
 
@@ -145,9 +278,9 @@ export default function RegisterPage() {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          name: formData.name,
-          username: formData.username || undefined,
-          email: formData.email,
+          name: formData.name.trim(),
+          username: formData.username,
+          email: formData.email.toLowerCase().trim(),
           password: formData.password,
         }),
       })
@@ -158,7 +291,8 @@ export default function RegisterPage() {
         throw new Error(data.error || 'Registration failed')
       }
 
-      router.push('/auth/login?registered=true')
+      // Show success message and redirect
+      router.push('/auth/login?registered=true&pending=true')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'An error occurred')
     } finally {
@@ -227,62 +361,156 @@ export default function RegisterPage() {
                 onChange={handleChange}
                 required
                 disabled={isLoading}
-                className="bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500"
+                className={`bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 ${
+                  formData.name && !/^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s'-]+$/.test(formData.name) ? 'border-red-500' : 
+                  formData.name && formData.name.length >= 2 ? 'border-green-500' : ''
+                }`}
               />
+              {formData.name && !/^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s'-]+$/.test(formData.name) && (
+                <p className="text-xs text-red-400">Name can only contain letters, spaces, hyphens and apostrophes</p>
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="username" className="text-gray-300">
-                Username <span className="text-gray-500 text-sm">(optional)</span>
+                Username
               </Label>
-              <Input
-                id="username"
-                type="text"
-                placeholder="johndoe"
-                value={formData.username}
-                onChange={handleChange}
-                disabled={isLoading}
-                className="bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500"
-              />
-              <p className="text-xs text-gray-500">Min 3 characters. Letters, numbers, _ and - only</p>
+              <div className="relative">
+                <Input
+                  id="username"
+                  type="text"
+                  placeholder="johndoe"
+                  value={formData.username}
+                  onChange={handleChange}
+                  disabled={isLoading}
+                  className={`bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 pr-10 ${
+                    usernameStatus === 'taken' || usernameStatus === 'invalid' ? 'border-red-500' : 
+                    usernameStatus === 'available' ? 'border-green-500' : ''
+                  }`}
+                />
+                {formData.username && formData.username.length >= 3 && (
+                  <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                    {usernameStatus === 'checking' && (
+                      <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
+                    )}
+                    {usernameStatus === 'available' && (
+                      <Check className="h-4 w-4 text-green-500" />
+                    )}
+                    {(usernameStatus === 'taken' || usernameStatus === 'invalid') && (
+                      <X className="h-4 w-4 text-red-500" />
+                    )}
+                  </div>
+                )}
+              </div>
+              {usernameStatus === 'taken' && (
+                <p className="text-xs text-red-400">Username is already taken</p>
+              )}
+              {usernameStatus === 'invalid' && (
+                <p className="text-xs text-red-400">Invalid format: 3-20 chars, letters, numbers, _ or -</p>
+              )}
+              {usernameStatus === 'available' && (
+                <p className="text-xs text-green-400">Username is available!</p>
+              )}
+              {usernameStatus === 'idle' && (
+                <p className="text-xs text-gray-500">Min 3 characters. Letters, numbers, _ and - only</p>
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="email" className="text-gray-300">Email</Label>
-              <Input
-                id="email"
-                type="email"
-                placeholder="you@example.com"
-                value={formData.email}
-                onChange={handleChange}
-                required
-                disabled={isLoading}
-                className="bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500"
-              />
+              <div className="relative">
+                <Input
+                  id="email"
+                  type="email"
+                  placeholder="you@example.com"
+                  value={formData.email}
+                  onChange={handleChange}
+                  required
+                  disabled={isLoading}
+                  className={`bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 pr-10 ${
+                    emailStatus === 'taken' || emailStatus === 'invalid' ? 'border-red-500' : 
+                    emailStatus === 'available' ? 'border-green-500' : ''
+                  }`}
+                />
+                {formData.email && formData.email.includes('@') && (
+                  <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                    {emailStatus === 'checking' && (
+                      <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
+                    )}
+                    {emailStatus === 'available' && (
+                      <Check className="h-4 w-4 text-green-500" />
+                    )}
+                    {(emailStatus === 'taken' || emailStatus === 'invalid') && (
+                      <X className="h-4 w-4 text-red-500" />
+                    )}
+                  </div>
+                )}
+              </div>
+              {emailStatus === 'taken' && (
+                <p className="text-xs text-red-400">Email is already registered</p>
+              )}
+              {emailStatus === 'invalid' && (
+                <p className="text-xs text-red-400">Please enter a valid email address</p>
+              )}
+              {emailStatus === 'available' && (
+                <p className="text-xs text-green-400">Email is available!</p>
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="password" className="text-gray-300">Password</Label>
               <Input
                 id="password"
                 type="password"
-                placeholder="••••••••"
+                placeholder="••••••••••••"
                 value={formData.password}
                 onChange={handleChange}
                 required
                 disabled={isLoading}
-                className="bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500"
+                className={`bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 ${
+                  formData.password && formData.password.length < 12 ? 'border-red-500' : 
+                  formData.password && formData.password.length >= 12 ? 'border-green-500' : ''
+                }`}
               />
+              <div className="text-xs space-y-1">
+                <p className={formData.password.length >= 12 ? 'text-green-400' : 'text-gray-500'}>
+                  • Minimum 12 characters {formData.password.length > 0 && `(${formData.password.length}/12)`}
+                </p>
+                <p className={/[A-Z]/.test(formData.password) ? 'text-green-400' : 'text-gray-500'}>
+                  • At least one uppercase letter
+                </p>
+                <p className={/[a-z]/.test(formData.password) ? 'text-green-400' : 'text-gray-500'}>
+                  • At least one lowercase letter
+                </p>
+                <p className={/\d/.test(formData.password) ? 'text-green-400' : 'text-gray-500'}>
+                  • At least one number
+                </p>
+                <p className={/[!@#$%^&*(),.?":{}|<>]/.test(formData.password) ? 'text-green-400' : 'text-gray-500'}>
+                  • At least one special character (!@#$%^&*...)
+                </p>
+              </div>
             </div>
             <div className="space-y-2">
               <Label htmlFor="confirmPassword" className="text-gray-300">Confirm Password</Label>
               <Input
                 id="confirmPassword"
                 type="password"
-                placeholder="••••••••"
+                placeholder="••••••••••••"
                 value={formData.confirmPassword}
                 onChange={handleChange}
                 required
                 disabled={isLoading}
-                className="bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500"
+                className={`bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 ${
+                  formData.confirmPassword && formData.password && formData.confirmPassword !== formData.password
+                    ? 'border-red-500'
+                    : formData.confirmPassword && formData.password && formData.confirmPassword === formData.password
+                    ? 'border-green-500'
+                    : ''
+                }`}
               />
+              {formData.confirmPassword && formData.password && formData.confirmPassword !== formData.password && (
+                <p className="text-xs text-red-400">❌ Passwords do not match</p>
+              )}
+              {formData.confirmPassword && formData.password && formData.confirmPassword === formData.password && (
+                <p className="text-xs text-green-400">✅ Passwords match</p>
+              )}
             </div>
           </CardContent>
           <CardFooter className="flex flex-col space-y-4">

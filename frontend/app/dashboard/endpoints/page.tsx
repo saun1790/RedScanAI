@@ -379,8 +379,8 @@ export default function EndpointsPage() {
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">
             <Globe className="h-12 w-12 text-slate-400 mb-4" />
-            <h3 className="text-lg font-medium text-slate-900">No endpoints yet</h3>
-            <p className="text-slate-600 mb-4">Add your first endpoint to start scanning</p>
+            <h3 className="text-lg font-medium text-slate-900 dark:text-white">No endpoints yet</h3>
+            <p className="text-slate-600 dark:text-slate-300 mb-4">Add your first endpoint to start scanning</p>
             <Button onClick={() => setIsDialogOpen(true)} className="bg-purple-600 hover:bg-purple-700">
               <Plus className="h-4 w-4 mr-2" />
               Add Endpoint

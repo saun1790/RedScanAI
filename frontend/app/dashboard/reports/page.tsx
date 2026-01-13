@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useSession } from 'next-auth/react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { ArrowLeft, FileText, Download, TrendingUp, AlertTriangle, BarChart3, PieChart as PieChartIcon, Calendar, Eye, FileDown, ArrowRight } from 'lucide-react'
@@ -32,9 +33,12 @@ const SEVERITY_COLORS = {
 }
 
 export default function ReportsPage() {
+  const { data: session } = useSession()
   const [scans, setScans] = useState<Scan[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [timeRange, setTimeRange] = useState<'7d' | '30d' | '90d' | 'all'>('30d')
+  const [currentPage, setCurrentPage] = useState(1)
+  const scansPerPage = 10
 
   useEffect(() => {
     fetchScans()
@@ -186,6 +190,7 @@ export default function ReportsPage() {
           low_count: lowTotal,
           info_count: infoTotal,
           trend_data: trendData,
+          requested_by: session?.user?.email || 'Unknown',
           top_targets: topTargets.map(([domain, stats]) => ({
             domain,
             count: stats.count,
@@ -280,7 +285,7 @@ export default function ReportsPage() {
               ].map((option) => (
                 <button
                   key={option.value}
-                  onClick={() => setTimeRange(option.value as any)}
+                  onClick={() => { setTimeRange(option.value as any); setCurrentPage(1); }}
                   className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                     timeRange === option.value
                       ? 'bg-purple-600 dark:bg-green-600 text-white'
@@ -454,83 +459,153 @@ export default function ReportsPage() {
       {filteredScans.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle>Individual Scan Reports</CardTitle>
-            <CardDescription>
-              View and export detailed reports for each security scan
-            </CardDescription>
+            <div className="flex items-center justify-between">
+              <div>
+                <CardTitle>Individual Scan Reports</CardTitle>
+                <CardDescription>
+                  View and export detailed reports for each security scan
+                </CardDescription>
+              </div>
+              <div className="text-sm text-slate-500 dark:text-slate-400">
+                {filteredScans.length} report{filteredScans.length !== 1 ? 's' : ''} found
+              </div>
+            </div>
           </CardHeader>
           <CardContent>
             <div className="space-y-3">
-              {filteredScans
-                .sort((a, b) => new Date(b.completedAt || b.createdAt).getTime() - new Date(a.completedAt || a.createdAt).getTime())
-                .map((scan) => {
-                  const scanDate = new Date(scan.completedAt || scan.createdAt)
-                  const riskScore = scan.totalVulnerabilities
-                    ? Math.min(100, ((scan.criticalCount || 0) * 10 + (scan.highCount || 0) * 7 + (scan.mediumCount || 0) * 4 + (scan.lowCount || 0) * 1))
-                    : 0
+              {(() => {
+                const sortedScans = filteredScans.sort((a, b) => 
+                  new Date(b.completedAt || b.createdAt).getTime() - new Date(a.completedAt || a.createdAt).getTime()
+                )
+                const totalPages = Math.ceil(sortedScans.length / scansPerPage)
+                const startIndex = (currentPage - 1) * scansPerPage
+                const paginatedScans = sortedScans.slice(startIndex, startIndex + scansPerPage)
+                
+                return (
+                  <>
+                    {paginatedScans.map((scan) => {
+                      const scanDate = new Date(scan.completedAt || scan.createdAt)
+                      const riskScore = scan.totalVulnerabilities
+                        ? Math.min(100, ((scan.criticalCount || 0) * 10 + (scan.highCount || 0) * 7 + (scan.mediumCount || 0) * 4 + (scan.lowCount || 0) * 1))
+                        : 0
 
-                  const getRiskLevel = (score: number) => {
-                    if (score >= 70) return { label: 'Critical', color: 'text-red-600', bg: 'bg-red-100' }
-                    if (score >= 40) return { label: 'High', color: 'text-orange-600', bg: 'bg-orange-100' }
-                    if (score >= 20) return { label: 'Medium', color: 'text-amber-600', bg: 'bg-amber-100' }
-                    if (score > 0) return { label: 'Low', color: 'text-lime-600', bg: 'bg-lime-100' }
-                    return { label: 'Safe', color: 'text-green-600', bg: 'bg-green-100' }
-                  }
+                      const getRiskLevel = (score: number) => {
+                        if (score >= 70) return { label: 'Critical', color: 'text-red-600', bg: 'bg-red-100' }
+                        if (score >= 40) return { label: 'High', color: 'text-orange-600', bg: 'bg-orange-100' }
+                        if (score >= 20) return { label: 'Medium', color: 'text-amber-600', bg: 'bg-amber-100' }
+                        if (score > 0) return { label: 'Low', color: 'text-lime-600', bg: 'bg-lime-100' }
+                        return { label: 'Safe', color: 'text-green-600', bg: 'bg-green-100' }
+                      }
 
-                  const risk = getRiskLevel(riskScore)
+                      const risk = getRiskLevel(riskScore)
 
-                  return (
-                    <Link
-                      key={scan.id}
-                      href={`/dashboard/scans/${scan.id}`}
-                      className="block"
-                    >
-                      <div className="flex items-center justify-between p-4 border border-slate-200 dark:border-slate-700 rounded-lg hover:border-purple-300 dark:hover:border-green-500 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">
-                        <div className="flex items-center gap-4 flex-1">
-                          <div className={`flex items-center justify-center w-12 h-12 rounded-lg ${risk.bg} dark:${risk.bg.replace('bg-', 'bg-').replace('100', '900')}`}>
-                            <FileText className={`h-6 w-6 ${risk.color} dark:${risk.color.replace('600', '300')}`} />
-                          </div>
-                          <div className="flex-1">
-                            <div className="flex items-center gap-3 mb-1">
-                              <p className="font-semibold text-slate-900 dark:text-white">{scan.target}</p>
-                              <span className={`px-2 py-1 rounded-md text-xs font-medium ${risk.bg} dark:${risk.bg.replace('bg-', 'bg-').replace('100', '900')} ${risk.color} dark:${risk.color.replace('600', '300')}`}>
-                                {risk.label} Risk
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-4 text-sm text-slate-600 dark:text-slate-400">
-                              <span>{scanDate.toLocaleDateString()} {scanDate.toLocaleTimeString()}</span>
-                              <span>•</span>
-                              <span>{scan.totalVulnerabilities || 0} vulnerabilities</span>
-                              {(scan.criticalCount || 0) > 0 && (
-                                <>
-                                  <span>•</span>
-                                  <span className="text-red-600 dark:text-red-400 font-medium">
-                                    {scan.criticalCount} critical
+                      return (
+                        <Link
+                          key={scan.id}
+                          href={`/dashboard/scans/${scan.id}`}
+                          className="block"
+                        >
+                          <div className="flex items-center justify-between p-4 border border-slate-200 dark:border-slate-700 rounded-lg hover:border-purple-300 dark:hover:border-green-500 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">
+                            <div className="flex items-center gap-4 flex-1">
+                              <div className={`flex items-center justify-center w-12 h-12 rounded-lg ${risk.bg} dark:${risk.bg.replace('bg-', 'bg-').replace('100', '900')}`}>
+                                <FileText className={`h-6 w-6 ${risk.color} dark:${risk.color.replace('600', '300')}`} />
+                              </div>
+                              <div className="flex-1">
+                                <div className="flex items-center gap-3 mb-1">
+                                  <p className="font-semibold text-slate-900 dark:text-white">{scan.target}</p>
+                                  <span className={`px-2 py-1 rounded-md text-xs font-medium ${risk.bg} dark:${risk.bg.replace('bg-', 'bg-').replace('100', '900')} ${risk.color} dark:${risk.color.replace('600', '300')}`}>
+                                    {risk.label} Risk
                                   </span>
-                                </>
-                              )}
+                                </div>
+                                <div className="flex items-center gap-4 text-sm text-slate-600 dark:text-slate-400">
+                                  <span>{scanDate.toLocaleDateString()} {scanDate.toLocaleTimeString()}</span>
+                                  <span>•</span>
+                                  <span>{scan.totalVulnerabilities || 0} vulnerabilities</span>
+                                  {(scan.criticalCount || 0) > 0 && (
+                                    <>
+                                      <span>•</span>
+                                      <span className="text-red-600 dark:text-red-400 font-medium">
+                                        {scan.criticalCount} critical
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="gap-2"
+                                onClick={(e) => {
+                                  e.preventDefault()
+                                  handleExportPDF(scan.id)
+                                }}
+                              >
+                                <FileDown className="h-4 w-4" />
+                                Export PDF
+                              </Button>
+                              <ArrowRight className="h-5 w-5 text-slate-400 dark:text-slate-500" />
                             </div>
                           </div>
+                        </Link>
+                      )
+                    })}
+                    
+                    {/* Pagination */}
+                    {totalPages > 1 && (
+                      <div className="flex items-center justify-between pt-4 border-t border-slate-200 dark:border-slate-700">
+                        <div className="text-sm text-slate-500 dark:text-slate-400">
+                          Showing {startIndex + 1}-{Math.min(startIndex + scansPerPage, sortedScans.length)} of {sortedScans.length}
                         </div>
                         <div className="flex items-center gap-2">
                           <Button
                             variant="outline"
                             size="sm"
-                            className="gap-2"
-                            onClick={(e) => {
-                              e.preventDefault()
-                              handleExportPDF(scan.id)
-                            }}
+                            onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                            disabled={currentPage === 1}
                           >
-                            <FileDown className="h-4 w-4" />
-                          Export PDF
-                        </Button>
-                        <ArrowRight className="h-5 w-5 text-slate-400 dark:text-slate-500" />
+                            Previous
+                          </Button>
+                          <div className="flex items-center gap-1">
+                            {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                              let pageNum: number
+                              if (totalPages <= 5) {
+                                pageNum = i + 1
+                              } else if (currentPage <= 3) {
+                                pageNum = i + 1
+                              } else if (currentPage >= totalPages - 2) {
+                                pageNum = totalPages - 4 + i
+                              } else {
+                                pageNum = currentPage - 2 + i
+                              }
+                              return (
+                                <Button
+                                  key={pageNum}
+                                  variant={currentPage === pageNum ? "default" : "outline"}
+                                  size="sm"
+                                  className={`w-8 h-8 p-0 ${currentPage === pageNum ? 'bg-purple-600 dark:bg-green-600' : ''}`}
+                                  onClick={() => setCurrentPage(pageNum)}
+                                >
+                                  {pageNum}
+                                </Button>
+                              )
+                            })}
+                          </div>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                            disabled={currentPage === totalPages}
+                          >
+                            Next
+                          </Button>
+                        </div>
                       </div>
-                    </div>
-                    </Link>
-                  )
-                })}
+                    )}
+                  </>
+                )
+              })()}
             </div>
           </CardContent>
         </Card>

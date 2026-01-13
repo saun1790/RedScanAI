@@ -394,7 +394,7 @@ export default function ToolsPage() {
           <div className="grid grid-cols-4 gap-4">
             <div className="text-center">
               <p className="text-3xl font-bold text-purple-600">
-                {loadingAI ? <Loader2 className="h-8 w-8 animate-spin mx-auto" /> : aiProviders.filter(p => p.status === 'active').length}
+                {loadingAI ? <Loader2 className="h-8 w-8 animate-spin mx-auto" /> : aiProviders.filter(p => p.installed).length}
               </p>
               <p className="text-sm text-slate-600 dark:text-slate-400">AI Providers</p>
             </div>
@@ -564,12 +564,12 @@ export default function ToolsPage() {
                                   {model}
                                 </Badge>
                               ))}
-                              {updateInfo.new_count > 5 && (
+                              {(updateInfo.new_count ?? 0) > 5 && (
                                 <Badge 
                                   variant="outline"
                                   className="text-xs border-orange-400 text-orange-600 dark:text-orange-400"
                                 >
-                                  +{updateInfo.new_count - 5} more
+                                  +{(updateInfo.new_count ?? 0) - 5} more
                                 </Badge>
                               )}
                             </div>
@@ -583,7 +583,7 @@ export default function ToolsPage() {
                               <Plus className="h-3 w-3 mr-1" />
                               Add in AI Settings
                             </a>
-                            {updateInfo.url && updateInfo.new_count > 5 && (
+                            {updateInfo.url && (updateInfo.new_count ?? 0) > 5 && (
                               <a 
                                 href={updateInfo.url}
                                 target="_blank"

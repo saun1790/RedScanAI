@@ -460,249 +460,360 @@ def generate_pdf_report(scan_data: Dict[str, Any], output_path: Optional[Path] =
 
 def generate_consolidated_pdf_report(report_data: Dict[str, Any]) -> BytesIO:
     """
-    Generate a consolidated PDF report with summary statistics from multiple scans
-
-    Args:
-        report_data: Dictionary containing:
-            - total_scans: Number of completed scans
-            - total_vulnerabilities: Total vulnerabilities across all scans
-            - critical_count: Total critical vulnerabilities
-            - high_count: Total high vulnerabilities
-            - medium_count: Total medium vulnerabilities
-            - low_count: Total low vulnerabilities
-            - info_count: Total info vulnerabilities
-            - top_targets: List of top scanned targets with stats
-            - time_range: Time range filter (7d, 30d, 90d, all)
-
-    Returns:
-        BytesIO object containing the PDF
+    Generate a clean, professional consolidated PDF report
     """
     buffer = BytesIO()
-    doc = SimpleDocTemplate(buffer, pagesize=letter)
+    doc = SimpleDocTemplate(
+        buffer, 
+        pagesize=letter,
+        leftMargin=0.75*inch,
+        rightMargin=0.75*inch,
+        topMargin=0.75*inch,
+        bottomMargin=0.75*inch
+    )
     story = []
-
-    # Setup styles
     styles = getSampleStyleSheet()
+    
+    # Colors
+    PRIMARY = colors.HexColor('#6366f1')
+    DARK = colors.HexColor('#1e293b')
+    GRAY = colors.HexColor('#64748b')
+    LIGHT_GRAY = colors.HexColor('#f1f5f9')
+    BORDER = colors.HexColor('#e2e8f0')
+    
+    SEVERITY = {
+        'critical': colors.HexColor('#dc2626'),
+        'high': colors.HexColor('#ea580c'),
+        'medium': colors.HexColor('#f59e0b'),
+        'low': colors.HexColor('#22c55e'),
+        'info': colors.HexColor('#3b82f6'),
+    }
+
+    # =========================================================================
+    # PAGE 1: COVER & SUMMARY
+    # =========================================================================
+    
+    # Title
     title_style = ParagraphStyle(
         name='Title',
-        fontSize=24,
-        textColor=colors.HexColor('#6366f1'),
-        spaceAfter=30,
+        fontSize=26,
+        textColor=PRIMARY,
         alignment=TA_CENTER,
-        fontName='Helvetica-Bold'
+        fontName='Helvetica-Bold',
+        spaceAfter=15
     )
-    heading_style = ParagraphStyle(
-        name='Heading',
-        fontSize=16,
-        textColor=colors.HexColor('#1e293b'),
-        spaceAfter=12,
-        spaceBefore=20,
-        fontName='Helvetica-Bold'
+    
+    subtitle_style = ParagraphStyle(
+        name='Subtitle',
+        fontSize=13,
+        textColor=GRAY,
+        alignment=TA_CENTER,
+        fontName='Helvetica',
+        spaceAfter=25
     )
-
-    # Title
+    
+    story.append(Spacer(1, 0.4*inch))
     story.append(Paragraph("OPT - OpenPenTest", title_style))
-    story.append(Paragraph("Consolidated Security Report", styles['Heading2']))
+    story.append(Spacer(1, 0.1*inch))
+    story.append(Paragraph("Consolidated Security Report", subtitle_style))
+    
+    # Divider
+    divider = Table([['']], colWidths=[6.5*inch], rowHeights=[2])
+    divider.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), PRIMARY)]))
+    story.append(divider)
     story.append(Spacer(1, 0.3*inch))
-
-    # Report metadata
+    
+    # Report Info
     time_range_text = {
         '7d': 'Last 7 Days',
-        '30d': 'Last 30 Days',
+        '30d': 'Last 30 Days', 
         '90d': 'Last 90 Days',
         'all': 'All Time'
     }.get(report_data.get('time_range', 'all'), 'All Time')
-
-    metadata = [
-        ['Report Period:', time_range_text],
-        ['Generated:', datetime.now().strftime('%Y-%m-%d %H:%M:%S')],
-        ['Total Scans:', str(report_data.get('total_scans', 0))],
+    
+    info_style = ParagraphStyle(name='Info', fontSize=11, textColor=DARK, fontName='Helvetica')
+    info_bold = ParagraphStyle(name='InfoBold', fontSize=11, textColor=DARK, fontName='Helvetica-Bold')
+    
+    info_data = [
+        [Paragraph("Report Period:", info_bold), Paragraph(time_range_text, info_style)],
+        [Paragraph("Generated:", info_bold), Paragraph(datetime.now().strftime('%B %d, %Y at %H:%M'), info_style)],
+        [Paragraph("Requested By:", info_bold), Paragraph(report_data.get('requested_by', 'System'), info_style)],
     ]
-    t = Table(metadata, colWidths=[2*inch, 4*inch])
-    t.setStyle(TableStyle([
-        ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
-        ('FONTSIZE', (0, 0), (-1, -1), 10),
-        ('TEXTCOLOR', (0, 0), (0, -1), colors.HexColor('#64748b')),
-        ('TEXTCOLOR', (1, 0), (1, -1), colors.HexColor('#1e293b')),
-        ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+    
+    info_table = Table(info_data, colWidths=[1.5*inch, 5*inch])
+    info_table.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
     ]))
-    story.append(t)
-    story.append(Spacer(1, 0.4*inch))
-
-    # Executive Summary
-    total_vulns = report_data.get('total_vulnerabilities', 0)
+    story.append(info_table)
+    story.append(Spacer(1, 0.35*inch))
+    
+    # =========================================================================
+    # SUMMARY METRICS
+    # =========================================================================
+    
+    section_style = ParagraphStyle(
+        name='Section',
+        fontSize=14,
+        textColor=DARK,
+        fontName='Helvetica-Bold',
+        spaceBefore=10,
+        spaceAfter=10
+    )
+    
+    story.append(Paragraph("Summary", section_style))
+    
     total_scans = report_data.get('total_scans', 0)
-    avg_per_scan = (total_vulns / total_scans) if total_scans > 0 else 0
-
+    total_vulns = report_data.get('total_vulnerabilities', 0)
+    critical = report_data.get('critical_count', 0)
+    high = report_data.get('high_count', 0)
+    medium = report_data.get('medium_count', 0)
+    low = report_data.get('low_count', 0)
+    info = report_data.get('info_count', 0)
+    
     summary_data = [
         ['Metric', 'Value'],
-        ['Total Scans Analyzed', str(total_scans)],
+        ['Total Scans Completed', str(total_scans)],
         ['Total Vulnerabilities Found', str(total_vulns)],
-        ['Average per Scan', f'{avg_per_scan:.1f}'],
-        ['Critical Issues', str(report_data.get('critical_count', 0))],
-        ['High Severity Issues', str(report_data.get('high_count', 0))],
+        ['Critical Severity', str(critical)],
+        ['High Severity', str(high)],
+        ['Medium Severity', str(medium)],
+        ['Low Severity', str(low)],
+        ['Informational', str(info)],
     ]
-
-    t = Table(summary_data, colWidths=[3*inch, 3*inch])
-    t.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#6366f1')),
-        ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+    
+    summary_table = Table(summary_data, colWidths=[4*inch, 2.5*inch])
+    summary_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), PRIMARY),
+        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
         ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-        ('FONTSIZE', (0, 0), (-1, 0), 12),
-        ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
-        ('BACKGROUND', (0, 1), (-1, -1), colors.white),
-        ('GRID', (0, 0), (-1, -1), 1, colors.HexColor('#e2e8f0')),
+        ('FONTSIZE', (0, 0), (-1, 0), 10),
         ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-        ('FONTSIZE', (0, 1), (-1, -1), 10),
-        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')]),
+        ('FONTSIZE', (0, 1), (-1, -1), 9),
+        ('ALIGN', (1, 0), (1, -1), 'CENTER'),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('GRID', (0, 0), (-1, -1), 1, BORDER),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, LIGHT_GRAY]),
+        ('TOPPADDING', (0, 0), (-1, -1), 6),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+        # Color severity rows
+        ('TEXTCOLOR', (1, 3), (1, 3), SEVERITY['critical']),
+        ('FONTNAME', (1, 3), (1, 3), 'Helvetica-Bold'),
+        ('TEXTCOLOR', (1, 4), (1, 4), SEVERITY['high']),
+        ('FONTNAME', (1, 4), (1, 4), 'Helvetica-Bold'),
+        ('TEXTCOLOR', (1, 5), (1, 5), SEVERITY['medium']),
+        ('TEXTCOLOR', (1, 6), (1, 6), SEVERITY['low']),
+        ('TEXTCOLOR', (1, 7), (1, 7), SEVERITY['info']),
     ]))
-
-    # Keep title and table together
-    story.append(KeepTogether([
-        Paragraph("Executive Summary", heading_style),
-        t
-    ]))
-    story.append(Spacer(1, 0.4*inch))
-
-    # Severity Distribution
-    severity_data = [
-        ['Severity', 'Count', 'Percentage'],
-        ['Critical', str(report_data.get('critical_count', 0)),
-         f"{(report_data.get('critical_count', 0)/max(total_vulns, 1)*100):.1f}%"],
-        ['High', str(report_data.get('high_count', 0)),
-         f"{(report_data.get('high_count', 0)/max(total_vulns, 1)*100):.1f}%"],
-        ['Medium', str(report_data.get('medium_count', 0)),
-         f"{(report_data.get('medium_count', 0)/max(total_vulns, 1)*100):.1f}%"],
-        ['Low', str(report_data.get('low_count', 0)),
-         f"{(report_data.get('low_count', 0)/max(total_vulns, 1)*100):.1f}%"],
-        ['Info', str(report_data.get('info_count', 0)),
-         f"{(report_data.get('info_count', 0)/max(total_vulns, 1)*100):.1f}%"],
-    ]
-
-    t = Table(severity_data, colWidths=[2*inch, 2*inch, 2*inch])
-    t.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#6366f1')),
-        ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+    story.append(summary_table)
+    story.append(Spacer(1, 0.3*inch))
+    
+    # =========================================================================
+    # SEVERITY DISTRIBUTION
+    # =========================================================================
+    
+    story.append(Paragraph("Severity Distribution", section_style))
+    
+    if total_vulns > 0:
+        dist_data = [
+            ['Severity', 'Count', 'Percentage'],
+            ['Critical', str(critical), f"{(critical/total_vulns*100):.1f}%"],
+            ['High', str(high), f"{(high/total_vulns*100):.1f}%"],
+            ['Medium', str(medium), f"{(medium/total_vulns*100):.1f}%"],
+            ['Low', str(low), f"{(low/total_vulns*100):.1f}%"],
+            ['Info', str(info), f"{(info/total_vulns*100):.1f}%"],
+        ]
+    else:
+        dist_data = [
+            ['Severity', 'Count', 'Percentage'],
+            ['Critical', '0', '0%'],
+            ['High', '0', '0%'],
+            ['Medium', '0', '0%'],
+            ['Low', '0', '0%'],
+            ['Info', '0', '0%'],
+        ]
+    
+    dist_table = Table(dist_data, colWidths=[2.5*inch, 2*inch, 2*inch])
+    dist_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), PRIMARY),
+        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
         ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-        ('FONTSIZE', (0, 0), (-1, 0), 12),
-        ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
-        ('BACKGROUND', (0, 1), (-1, -1), colors.white),
-        ('GRID', (0, 0), (-1, -1), 1, colors.HexColor('#e2e8f0')),
+        ('FONTSIZE', (0, 0), (-1, 0), 10),
         ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-        ('FONTSIZE', (0, 1), (-1, -1), 10),
-        # Color code rows by severity
-        ('BACKGROUND', (0, 1), (-1, 1), colors.HexColor('#fee2e2')),  # Critical
-        ('BACKGROUND', (0, 2), (-1, 2), colors.HexColor('#fed7aa')),  # High
-        ('BACKGROUND', (0, 3), (-1, 3), colors.HexColor('#fef3c7')),  # Medium
-        ('BACKGROUND', (0, 4), (-1, 4), colors.HexColor('#d9f99d')),  # Low
-        ('BACKGROUND', (0, 5), (-1, 5), colors.HexColor('#dbeafe')),  # Info
+        ('FONTSIZE', (0, 1), (-1, -1), 9),
+        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('GRID', (0, 0), (-1, -1), 1, BORDER),
+        ('TOPPADDING', (0, 0), (-1, -1), 6),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+        # Color code severity names
+        ('TEXTCOLOR', (0, 1), (0, 1), SEVERITY['critical']),
+        ('FONTNAME', (0, 1), (0, 1), 'Helvetica-Bold'),
+        ('BACKGROUND', (0, 1), (-1, 1), colors.HexColor('#fef2f2')),
+        ('TEXTCOLOR', (0, 2), (0, 2), SEVERITY['high']),
+        ('FONTNAME', (0, 2), (0, 2), 'Helvetica-Bold'),
+        ('BACKGROUND', (0, 2), (-1, 2), colors.HexColor('#fff7ed')),
+        ('TEXTCOLOR', (0, 3), (0, 3), SEVERITY['medium']),
+        ('FONTNAME', (0, 3), (0, 3), 'Helvetica-Bold'),
+        ('BACKGROUND', (0, 3), (-1, 3), colors.HexColor('#fefce8')),
+        ('TEXTCOLOR', (0, 4), (0, 4), SEVERITY['low']),
+        ('FONTNAME', (0, 4), (0, 4), 'Helvetica-Bold'),
+        ('BACKGROUND', (0, 4), (-1, 4), colors.HexColor('#f0fdf4')),
+        ('TEXTCOLOR', (0, 5), (0, 5), SEVERITY['info']),
+        ('FONTNAME', (0, 5), (0, 5), 'Helvetica-Bold'),
+        ('BACKGROUND', (0, 5), (-1, 5), colors.HexColor('#eff6ff')),
     ]))
-
-    # Keep title and table together
-    story.append(KeepTogether([
-        Paragraph("Severity Distribution", heading_style),
-        t
-    ]))
-    story.append(Spacer(1, 0.4*inch))
-
-    # Vulnerability Trends
-    if report_data.get('trend_data') and len(report_data.get('trend_data', [])) > 0:
-        trend_data_list = report_data.get('trend_data', [])
-        trend_table_data = [['Scan', 'Critical', 'High', 'Medium', 'Low', 'Total']]
-        for trend in trend_data_list:
-            trend_table_data.append([
-                trend.get('name', 'N/A'),
-                str(trend.get('critical', 0)),
-                str(trend.get('high', 0)),
-                str(trend.get('medium', 0)),
-                str(trend.get('low', 0)),
-                str(trend.get('total', 0))
-            ])
-
-        t = Table(trend_table_data, colWidths=[1.2*inch, 0.9*inch, 0.9*inch, 0.9*inch, 0.9*inch, 1*inch])
-        t.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#6366f1')),
-            ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 10),
-            ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
-            ('BACKGROUND', (0, 1), (-1, -1), colors.white),
-            ('GRID', (0, 0), (-1, -1), 1, colors.HexColor('#e2e8f0')),
-            ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 1), (-1, -1), 9),
-            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')]),
-        ]))
-
-        story.append(KeepTogether([
-            Paragraph("Vulnerability Trends (Last 10 Scans)", heading_style),
-            t
-        ]))
-        story.append(Spacer(1, 0.4*inch))
-
-    # Top Targets
-    if report_data.get('top_targets'):
-        target_data = [['Rank', 'Target', 'Scans', 'Total', 'C', 'H', 'M', 'L', 'I']]
-        for idx, target in enumerate(report_data.get('top_targets', [])[:5], 1):
+    story.append(dist_table)
+    
+    # Page break
+    story.append(PageBreak())
+    
+    # =========================================================================
+    # TOP TARGETS
+    # =========================================================================
+    
+    if report_data.get('top_targets') and len(report_data.get('top_targets', [])) > 0:
+        story.append(Paragraph("Top Scanned Targets", section_style))
+        
+        target_data = [['#', 'Domain', 'Scans', 'Critical', 'High', 'Medium', 'Low', 'Total']]
+        
+        for idx, target in enumerate(report_data.get('top_targets', [])[:10], 1):
+            domain = target.get('domain', 'Unknown')
+            if len(domain) > 35:
+                domain = domain[:32] + '...'
+            
             target_data.append([
                 str(idx),
-                target['domain'],
-                str(target['count']),
-                str(target['vulnerabilities']),
+                domain,
+                str(target.get('count', 0)),
                 str(target.get('critical', 0)),
                 str(target.get('high', 0)),
                 str(target.get('medium', 0)),
                 str(target.get('low', 0)),
-                str(target.get('info', 0))
+                str(target.get('vulnerabilities', 0))
             ])
 
-        t = Table(target_data, colWidths=[0.4*inch, 2*inch, 0.7*inch, 0.7*inch, 0.5*inch, 0.5*inch, 0.5*inch, 0.5*inch, 0.5*inch])
-        t.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#6366f1')),
-            ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+        target_table = Table(target_data, colWidths=[0.4*inch, 2.4*inch, 0.6*inch, 0.7*inch, 0.7*inch, 0.7*inch, 0.6*inch, 0.7*inch])
+        target_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), PRIMARY),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 9),
-            ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
-            ('BACKGROUND', (0, 1), (-1, -1), colors.white),
-            ('GRID', (0, 0), (-1, -1), 1, colors.HexColor('#e2e8f0')),
             ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 1), (-1, -1), 8),
-            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')]),
+            ('FONTSIZE', (0, 1), (-1, -1), 9),
+            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+            ('ALIGN', (1, 1), (1, -1), 'LEFT'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('GRID', (0, 0), (-1, -1), 1, BORDER),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, LIGHT_GRAY]),
+            ('TOPPADDING', (0, 0), (-1, -1), 8),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+            # Color severity columns
+            ('TEXTCOLOR', (3, 1), (3, -1), SEVERITY['critical']),
+            ('TEXTCOLOR', (4, 1), (4, -1), SEVERITY['high']),
+            ('TEXTCOLOR', (5, 1), (5, -1), SEVERITY['medium']),
+            ('TEXTCOLOR', (6, 1), (6, -1), SEVERITY['low']),
         ]))
-
-        story.append(KeepTogether([
-            Paragraph("Top Scanned Targets", heading_style),
-            t,
-            Spacer(1, 0.1*inch),
-            Paragraph("Legend: C=Critical, H=High, M=Medium, L=Low, I=Info", styles['Normal'])
-        ]))
+        story.append(target_table)
         story.append(Spacer(1, 0.4*inch))
-
-    # Recommendations
-    story.append(Paragraph("Key Recommendations", heading_style))
+    
+    # =========================================================================
+    # KEY STATISTICS BOX
+    # =========================================================================
+    
+    story.append(Paragraph("Key Statistics", section_style))
+    
+    # Calculate additional stats
+    avg_vulns = round(total_vulns / max(total_scans, 1), 1)
+    high_risk_scans = len([t for t in report_data.get('top_targets', []) if t.get('critical', 0) > 0 or t.get('high', 0) > 0])
+    
+    stats_data = [
+        ['Statistic', 'Value', 'Statistic', 'Value'],
+        ['Average Vulnerabilities/Scan', str(avg_vulns), 'Targets with High/Critical', str(high_risk_scans)],
+        ['Most Common Severity', 
+         'Critical' if critical >= max(high, medium, low, info, 1) else 
+         'High' if high >= max(medium, low, info, 1) else
+         'Medium' if medium >= max(low, info, 1) else
+         'Low' if low >= max(info, 1) else 'Info',
+         'Total Unique Targets', str(len(report_data.get('top_targets', [])))],
+    ]
+    
+    stats_table = Table(stats_data, colWidths=[2.2*inch, 1.1*inch, 2.2*inch, 1.1*inch])
+    stats_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), PRIMARY),
+        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ('FONTSIZE', (0, 0), (-1, 0), 9),
+        ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+        ('FONTSIZE', (0, 1), (-1, -1), 9),
+        ('ALIGN', (1, 0), (1, -1), 'CENTER'),
+        ('ALIGN', (3, 0), (3, -1), 'CENTER'),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('GRID', (0, 0), (-1, -1), 1, BORDER),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, LIGHT_GRAY]),
+        ('TOPPADDING', (0, 0), (-1, -1), 8),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+        ('FONTNAME', (1, 1), (1, -1), 'Helvetica-Bold'),
+        ('FONTNAME', (3, 1), (3, -1), 'Helvetica-Bold'),
+    ]))
+    story.append(stats_table)
+    story.append(Spacer(1, 0.4*inch))
+    
+    # =========================================================================
+    # RECOMMENDATIONS
+    # =========================================================================
+    
+    story.append(Paragraph("Recommendations", section_style))
+    
+    rec_style = ParagraphStyle(
+        name='Recommendation',
+        fontSize=10,
+        textColor=DARK,
+        fontName='Helvetica',
+        leftIndent=20,
+        spaceAfter=8,
+        leading=14
+    )
+    
     recommendations = []
-
-    critical_count = report_data.get('critical_count', 0)
-    high_count = report_data.get('high_count', 0)
-
-    if critical_count > 0:
-        recommendations.append(f"• URGENT: Address {critical_count} critical vulnerabilities immediately")
-    if high_count > 0:
-        recommendations.append(f"• HIGH PRIORITY: Remediate {high_count} high-severity issues within 7 days")
-
-    if total_scans > 0 and avg_per_scan > 10:
-        recommendations.append("• Consider implementing automated security controls to reduce vulnerability count")
-
-    recommendations.append("• Establish a regular scanning schedule (weekly recommended)")
-    recommendations.append("• Implement a vulnerability management program")
-    recommendations.append("• Conduct security awareness training for development teams")
-
-    for rec in recommendations:
-        story.append(Paragraph(rec, styles['Normal']))
-        story.append(Spacer(1, 0.1*inch))
+    
+    if critical > 0:
+        recommendations.append(f"<b>URGENT:</b> Address {critical} critical vulnerabilities immediately. These represent the highest security risk.")
+    
+    if high > 0:
+        recommendations.append(f"<b>HIGH PRIORITY:</b> Remediate {high} high-severity vulnerabilities within 7 days.")
+    
+    if medium > 0:
+        recommendations.append(f"<b>MEDIUM PRIORITY:</b> Plan remediation for {medium} medium-severity issues within 30 days.")
+    
+    recommendations.append("<b>BEST PRACTICE:</b> Establish a regular vulnerability scanning schedule (weekly recommended).")
+    recommendations.append("<b>BEST PRACTICE:</b> Implement a vulnerability management program with defined SLAs.")
+    recommendations.append("<b>BEST PRACTICE:</b> Conduct security awareness training for development teams.")
+    
+    for i, rec in enumerate(recommendations, 1):
+        story.append(Paragraph(f"{i}. {rec}", rec_style))
+    
+    story.append(Spacer(1, 0.5*inch))
+    
+    # =========================================================================
+    # FOOTER
+    # =========================================================================
+    
+    footer_divider = Table([['']], colWidths=[6.5*inch], rowHeights=[1])
+    footer_divider.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), BORDER)]))
+    story.append(footer_divider)
+    story.append(Spacer(1, 0.2*inch))
+    
+    footer_style = ParagraphStyle(
+        name='Footer',
+        fontSize=8,
+        textColor=GRAY,
+        alignment=TA_CENTER
+    )
+    story.append(Paragraph(
+        f"Generated by OPT - OpenPenTest | {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | Confidential",
+        footer_style
+    ))
 
     # Build PDF
     doc.build(story)

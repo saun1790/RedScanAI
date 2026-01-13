@@ -90,6 +90,7 @@ class User(Base):
     emailVerified = Column(DateTime, nullable=True)
     password = Column(String(191), nullable=True)
     image = Column(String(191), nullable=True)
+    googleId = Column(String(191), unique=True, nullable=True)  # Google OAuth ID
 
     # Role & Permissions
     role = Column(String(20), nullable=False, default=UserRole.USER.value)
@@ -114,6 +115,7 @@ class User(Base):
     # Timestamps
     createdAt = Column(DateTime, nullable=False, default=datetime.utcnow)
     updatedAt = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    approvedAt = Column(DateTime, nullable=True)  # Set when admin approves user for first time
 
     # Relationships
     scans = relationship("Scan", back_populates="user", cascade="all, delete-orphan")

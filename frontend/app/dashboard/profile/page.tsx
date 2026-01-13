@@ -19,6 +19,15 @@ import {
 export default function ProfilePage() {
   const { data: session, update: updateSession } = useSession()
   
+  // Profile edit state
+  const [username, setUsername] = useState('')
+  const [displayName, setDisplayName] = useState('')
+  const [originalUsername, setOriginalUsername] = useState('')
+  const [originalDisplayName, setOriginalDisplayName] = useState('')
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [loadingProfile, setLoadingProfile] = useState(true)
+  const [usernameError, setUsernameError] = useState('')
+  
   // 2FA State
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false)
   const [loading2FA, setLoading2FA] = useState(false)
@@ -53,6 +62,27 @@ export default function ProfilePage() {
     current_month: string
   } | null>(null)
   const [loadingScanUsage, setLoadingScanUsage] = useState(true)
+
+  // Load profile data
+  useEffect(() => {
+    const loadProfile = async () => {
+      try {
+        const response = await fetch('/api/users/me/profile')
+        if (response.ok) {
+          const data = await response.json()
+          setUsername(data.username || '')
+          setDisplayName(data.name || '')
+          setOriginalUsername(data.username || '')
+          setOriginalDisplayName(data.name || '')
+        }
+      } catch (error) {
+        console.error('Failed to load profile:', error)
+      } finally {
+        setLoadingProfile(false)
+      }
+    }
+    loadProfile()
+  }, [])
 
   // Load 2FA status and scan usage
   useEffect(() => {
@@ -179,6 +209,50 @@ export default function ProfilePage() {
     }
   }
 
+  const handleSaveProfile = async () => {
+    // Validate username format
+    if (username && !/^[a-zA-Z0-9_-]{3,20}$/.test(username)) {
+      setUsernameError('Username must be 3-20 characters, letters, numbers, _ or -')
+      return
+    }
+    setUsernameError('')
+    
+    setSavingProfile(true)
+    try {
+      const response = await fetch('/api/users/me/profile', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: username || null,
+          name: displayName || null,
+        }),
+      })
+      
+      if (!response.ok) {
+        const error = await response.json()
+        if (error.error?.includes('already taken')) {
+          setUsernameError('Username is already taken')
+          throw new Error('Username is already taken')
+        }
+        throw new Error(error.error || 'Failed to update profile')
+      }
+      
+      const data = await response.json()
+      setOriginalUsername(data.username || '')
+      setOriginalDisplayName(data.name || '')
+      toast.success('Profile updated successfully!')
+      
+      // Update session
+      await updateSession()
+    } catch (error: any) {
+      toast.error(error.message || 'Failed to update profile')
+    } finally {
+      setSavingProfile(false)
+    }
+  }
+
+  const hasProfileChanges = username !== originalUsername || displayName !== originalDisplayName
+
   const handleChangePassword = async () => {
     if (passwordData.newPassword !== passwordData.confirmPassword) {
       toast.error('New passwords do not match')
@@ -262,46 +336,104 @@ export default function ProfilePage() {
           {/* Avatar and Name */}
           <div className="flex items-center gap-4">
             <div className="w-20 h-20 rounded-full bg-purple-600 flex items-center justify-center text-white text-2xl font-bold">
-              {(session?.user?.name?.[0] || session?.user?.email?.[0] || 'U').toUpperCase()}
+              {(displayName?.[0] || session?.user?.email?.[0] || 'U').toUpperCase()}
             </div>
             <div>
               <h2 className="text-xl font-semibold text-slate-900 dark:text-white">
-                {session?.user?.name || 'User'}
+                {displayName || session?.user?.name || 'User'}
               </h2>
+              {username && (
+                <p className="text-sm text-purple-600 dark:text-purple-400 font-mono">@{username}</p>
+              )}
               <span className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-medium mt-1 ${getRoleBadgeColor(session?.user?.role || 'USER')}`}>
                 {formatRole(session?.user?.role || 'USER')}
               </span>
             </div>
           </div>
 
-          <div className="grid gap-4 pt-4 border-t">
-            {/* Email */}
-            <div className="flex items-center gap-3">
-              <Mail className="h-5 w-5 text-slate-400" />
-              <div>
-                <p className="text-sm text-slate-500">Email</p>
-                <p className="font-medium">{session?.user?.email}</p>
-              </div>
+          {/* Editable Profile Fields */}
+          {loadingProfile ? (
+            <div className="flex items-center justify-center py-6">
+              <Loader2 className="h-6 w-6 animate-spin text-purple-600" />
             </div>
+          ) : (
+            <div className="grid gap-4 pt-4 border-t">
+              {/* Username */}
+              <div className="space-y-2">
+                <Label htmlFor="username">Username</Label>
+                <Input
+                  id="username"
+                  value={username}
+                  onChange={(e) => {
+                    setUsername(e.target.value)
+                    setUsernameError('')
+                  }}
+                  placeholder="Enter username (e.g., johndoe)"
+                  className={usernameError ? 'border-red-500' : ''}
+                />
+                {usernameError && (
+                  <p className="text-sm text-red-500">{usernameError}</p>
+                )}
+                <p className="text-xs text-slate-500">3-20 characters, letters, numbers, _ or -</p>
+              </div>
 
-            {/* Role */}
-            <div className="flex items-center gap-3">
-              <Shield className="h-5 w-5 text-slate-400" />
-              <div>
-                <p className="text-sm text-slate-500">Role</p>
-                <p className="font-medium">{formatRole(session?.user?.role || 'USER')}</p>
+              {/* Display Name */}
+              <div className="space-y-2">
+                <Label htmlFor="displayName">Display Name</Label>
+                <Input
+                  id="displayName"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder="Enter your full name"
+                />
               </div>
-            </div>
 
-            {/* Member Since - placeholder */}
-            <div className="flex items-center gap-3">
-              <Calendar className="h-5 w-5 text-slate-400" />
-              <div>
-                <p className="text-sm text-slate-500">Member Since</p>
-                <p className="font-medium">December 2025</p>
+              {/* Save Button */}
+              {hasProfileChanges && (
+                <Button 
+                  onClick={handleSaveProfile} 
+                  disabled={savingProfile}
+                  className="w-full"
+                >
+                  {savingProfile ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Saving...
+                    </>
+                  ) : (
+                    'Save Changes'
+                  )}
+                </Button>
+              )}
+
+              {/* Email - Read Only */}
+              <div className="flex items-center gap-3 pt-4 border-t">
+                <Mail className="h-5 w-5 text-slate-400" />
+                <div>
+                  <p className="text-sm text-slate-500">Email</p>
+                  <p className="font-medium">{session?.user?.email}</p>
+                </div>
+              </div>
+
+              {/* Role */}
+              <div className="flex items-center gap-3">
+                <Shield className="h-5 w-5 text-slate-400" />
+                <div>
+                  <p className="text-sm text-slate-500">Role</p>
+                  <p className="font-medium">{formatRole(session?.user?.role || 'USER')}</p>
+                </div>
+              </div>
+
+              {/* Member Since - placeholder */}
+              <div className="flex items-center gap-3">
+                <Calendar className="h-5 w-5 text-slate-400" />
+                <div>
+                  <p className="text-sm text-slate-500">Member Since</p>
+                  <p className="font-medium">December 2025</p>
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </CardContent>
       </Card>
 

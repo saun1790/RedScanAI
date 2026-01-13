@@ -449,10 +449,10 @@ export default function AuditPage() {
                           {log.entity_type && log.entity_id && (
                             <div 
                               className="text-xs text-slate-500 dark:text-slate-500 cursor-pointer hover:text-blue-600 dark:hover:text-blue-400 select-text"
-                              onClick={() => toggleExpanded(log.id)}
+                              onClick={() => toggleExpanded(String(log.id))}
                             >
                               {log.entity_type}: <span className="font-mono">
-                                {expandedIds.has(log.id) ? log.entity_id : `${log.entity_id.substring(0, 8)}...`}
+                                {expandedIds.has(String(log.id)) ? log.entity_id : `${log.entity_id.substring(0, 8)}...`}
                               </span>
                             </div>
                           )}

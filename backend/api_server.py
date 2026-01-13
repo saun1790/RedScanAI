@@ -3703,6 +3703,161 @@ async def get_current_user(user_email: str, db: Session = Depends(get_db)):
         "twoFactorEnabled": hasattr(user, 'twoFactorEnabled') and user.twoFactorEnabled
     }
 
+# Google OAuth Login
+class GoogleLoginRequest(BaseModel):
+    email: str
+    name: Optional[str] = None
+    image: Optional[str] = None
+    googleId: str
+
+@app.post("/auth/google-login")
+async def google_login(
+    google_request: GoogleLoginRequest,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    """
+    Handle Google OAuth login - create user if doesn't exist, or login existing user
+    """
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
+    try:
+        # Check if user exists
+        user = db.query(DBUser).filter(DBUser.email == google_request.email).first()
+        
+        if user:
+            # Existing user - update Google ID if not set
+            if not user.googleId:
+                user.googleId = google_request.googleId
+                db.commit()
+            
+            # Check if user is active
+            if not user.isActive:
+                raise HTTPException(status_code=403, detail="Account has been deactivated")
+            
+            # Log successful login
+            try:
+                conn = get_db_connection()
+                cursor = conn.cursor()
+                
+                # Check for recent login to avoid duplicates
+                cursor.execute("""
+                    SELECT COUNT(*) as count FROM audit_logs 
+                    WHERE user_id = %s 
+                    AND action_type = 'login' 
+                    AND ip_address = %s
+                    AND created_at > DATE_SUB(NOW(), INTERVAL 10 SECOND)
+                """, (user.id, client_ip))
+                result = cursor.fetchone()
+                
+                if result['count'] == 0:
+                    cursor.execute("""
+                        INSERT INTO audit_logs 
+                        (user_id, action_type, action_details, success, ip_address, user_agent, created_at)
+                        VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                    """, (
+                        user.id,
+                        'login',
+                        json.dumps({'email': user.email, 'method': 'google_oauth'}),
+                        True,
+                        client_ip,
+                        user_agent
+                    ))
+                    conn.commit()
+                
+                cursor.close()
+                conn.close()
+            except Exception as audit_error:
+                print(f"[WARNING] Failed to log Google login: {audit_error}")
+            
+            return {
+                "user": {
+                    "id": user.id,
+                    "email": user.email,
+                    "name": user.name,
+                    "role": user.role,
+                    "organization": user.organization,
+                    "isActive": user.isActive,
+                    "canUseAI": user.canUseAI,
+                    "aiAnalysisEnabled": user.aiAnalysisEnabled,
+                    "maxScansPerDay": user.maxScansPerDay
+                }
+            }
+        else:
+            # New user - create account
+            import uuid
+            new_user_id = str(uuid.uuid4())
+            
+            # Create username from email
+            username = google_request.email.split('@')[0]
+            base_username = username
+            counter = 1
+            while db.query(DBUser).filter(DBUser.username == username).first():
+                username = f"{base_username}{counter}"
+                counter += 1
+            
+            new_user = DBUser(
+                id=new_user_id,
+                email=google_request.email,
+                username=username,
+                name=google_request.name or google_request.email.split('@')[0],
+                password=None,  # No password for OAuth users
+                googleId=google_request.googleId,
+                role="USER",
+                organization=None,
+                isActive=True,
+                canUseAI=False,  # Default: AI disabled for new users
+                aiAnalysisEnabled=False,
+                maxScansPerDay=0,  # Admin must assign scan quota
+                createdAt=datetime.utcnow()
+            )
+            
+            db.add(new_user)
+            db.commit()
+            db.refresh(new_user)
+            
+            # Log account creation
+            try:
+                conn = get_db_connection()
+                cursor = conn.cursor()
+                cursor.execute("""
+                    INSERT INTO audit_logs 
+                    (user_id, action_type, action_details, success, ip_address, user_agent, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                """, (
+                    new_user_id,
+                    'account_created',
+                    json.dumps({'email': google_request.email, 'method': 'google_oauth'}),
+                    True,
+                    client_ip,
+                    user_agent
+                ))
+                conn.commit()
+                cursor.close()
+                conn.close()
+            except Exception as audit_error:
+                print(f"[WARNING] Failed to log account creation: {audit_error}")
+            
+            return {
+                "user": {
+                    "id": new_user.id,
+                    "email": new_user.email,
+                    "name": new_user.name,
+                    "role": new_user.role,
+                    "organization": new_user.organization,
+                    "isActive": new_user.isActive,
+                    "canUseAI": new_user.canUseAI,
+                    "aiAnalysisEnabled": new_user.aiAnalysisEnabled,
+                    "maxScansPerDay": new_user.maxScansPerDay
+                }
+            }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Google login error: {str(e)}")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
 # ============================================================================
 # USERS MANAGEMENT ENDPOINTS
 # ============================================================================
@@ -3714,9 +3869,9 @@ class UserCreateRequest(BaseModel):
     password: str
     role: str = "USER"
     organization: Optional[str] = None
-    canUseAI: bool = True
-    aiAnalysisEnabled: bool = True
-    maxScansPerDay: int = 10
+    canUseAI: bool = False
+    aiAnalysisEnabled: bool = False
+    maxScansPerDay: int = 0  # Admin must explicitly set scan quota
     aiKeySource: str = "organization"  # 'organization' or 'own'
 
 class UserUpdateRequest(BaseModel):
@@ -3733,6 +3888,46 @@ class UserUpdateRequest(BaseModel):
 class ChangePasswordRequest(BaseModel):
     currentPassword: str
     newPassword: str
+
+@app.get("/users/check-username")
+@limiter.limit("10/minute")  # Rate limit: 10 requests per minute per IP
+async def check_username(
+    request: Request,
+    username: str,
+    exclude_user_id: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    """Check if a username is already taken (rate limited to prevent enumeration)"""
+    # Add small delay to prevent rapid enumeration
+    import asyncio
+    await asyncio.sleep(0.2)
+    
+    query = db.query(DBUser).filter(DBUser.username == username)
+    if exclude_user_id:
+        query = query.filter(DBUser.id != exclude_user_id)
+    
+    existing_user = query.first()
+    return {"exists": existing_user is not None, "username": username}
+
+@app.get("/users/check-email")
+@limiter.limit("10/minute")  # Rate limit: 10 requests per minute per IP
+async def check_email(
+    request: Request,
+    email: str,
+    exclude_user_id: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    """Check if an email is already registered (rate limited to prevent enumeration)"""
+    # Add small delay to prevent rapid enumeration
+    import asyncio
+    await asyncio.sleep(0.2)
+    
+    query = db.query(DBUser).filter(DBUser.email == email.lower())
+    if exclude_user_id:
+        query = query.filter(DBUser.id != exclude_user_id)
+    
+    existing_user = query.first()
+    return {"exists": existing_user is not None, "email": email}
 
 @app.get("/users")
 async def get_users(
@@ -3996,6 +4191,127 @@ async def delete_user(
     
     return {"message": "User deleted successfully"}
 
+@app.get("/users/pending/list")
+async def get_pending_users(
+    current_user: Dict[str, Any] = Depends(require_super_admin),
+    db: Session = Depends(get_db)
+):
+    """Get list of users pending approval (SUPER_ADMIN only) - JWT authenticated
+    
+    Pending = isActive=False AND approvedAt=NULL (never approved)
+    Inactive = isActive=False AND approvedAt!=NULL (was approved, now deactivated)
+    """
+    
+    # Only show users who have NEVER been approved (pending first approval)
+    pending_users = db.query(DBUser).filter(
+        DBUser.isActive == False,
+        DBUser.approvedAt == None  # Never approved before
+    ).all()
+    
+    return [{
+        "id": user.id,
+        "name": user.name,
+        "username": user.username,
+        "email": user.email,
+        "role": user.role,
+        "createdAt": iso_utc(user.createdAt),
+        "organization": user.organization,
+        "googleId": user.googleId if hasattr(user, 'googleId') else None
+    } for user in pending_users]
+
+class ApproveUserRequest(BaseModel):
+    approve: bool  # True to approve, False to reject
+    maxScansPerDay: Optional[int] = 10
+    canUseAI: Optional[bool] = False
+    rejectionReason: Optional[str] = None  # Reason for rejection (for email)
+
+@app.post("/users/{user_id}/approve")
+async def approve_or_reject_user(
+    user_id: str,
+    approval_request: ApproveUserRequest,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(require_super_admin),
+    db: Session = Depends(get_db)
+):
+    """Approve or reject a pending user (SUPER_ADMIN only) - JWT authenticated"""
+    
+    # Capture IP and user-agent
+    client_ip = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent", None)
+    
+    user = db.query(DBUser).filter(DBUser.id == user_id).first()
+    
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    if approval_request.approve:
+        # Approve user
+        user.isActive = True
+        user.maxScansPerDay = approval_request.maxScansPerDay or 10
+        user.canUseAI = approval_request.canUseAI or False
+        user.updatedAt = datetime.utcnow()
+        user.approvedAt = datetime.utcnow()  # Mark as approved (first time)
+        
+        db.commit()
+        
+        # TODO: Send approval email
+        # send_email(
+        #     to=user.email,
+        #     subject="Account Approved - OPT OpenPenTest",
+        #     body=f"Hi {user.name}, your account has been approved! You can now log in."
+        # )
+        
+        # AUDIT LOG: User approved
+        log_audit(
+            user_id=current_user["id"],
+            action_type='user_approved',
+            entity_type='user',
+            entity_id=user.id,
+            action_details={'email': user.email, 'maxScansPerDay': user.maxScansPerDay},
+            success=True,
+            ip_address=client_ip,
+            user_agent=user_agent
+        )
+        
+        return {
+            "message": "User approved successfully",
+            "user": {
+                "id": user.id,
+                "email": user.email,
+                "name": user.name,
+                "isActive": user.isActive,
+                "maxScansPerDay": user.maxScansPerDay
+            }
+        }
+    else:
+        # Reject user - delete account
+        user_email = user.email
+        user_name = user.name
+        
+        db.delete(user)
+        db.commit()
+        
+        # TODO: Send rejection email
+        # send_email(
+        #     to=user_email,
+        #     subject="Account Registration Rejected - OPT OpenPenTest",
+        #     body=f"Hi {user_name}, unfortunately your account registration was not approved.\n\nReason: {approval_request.rejectionReason or 'No reason provided'}"
+        # )
+        
+        # AUDIT LOG: User rejected
+        log_audit(
+            user_id=current_user["id"],
+            action_type='user_rejected',
+            entity_type='user',
+            entity_id=user_id,
+            action_details={'email': user_email, 'reason': approval_request.rejectionReason},
+            success=True,
+            ip_address=client_ip,
+            user_agent=user_agent
+        )
+        
+        return {"message": "User rejected and account deleted"}
+
 @app.post("/auth/change-password")
 async def change_password(
     request: ChangePasswordRequest,
@@ -4115,7 +4431,7 @@ async def register_user(
     # Hash password
     hashed_password = bcrypt.hashpw(user_request.password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
     
-    # Create user with default role USER
+    # Create user with default role USER - INACTIVE until approved by admin
     new_user = DBUser(
         id=str(uuid.uuid4()),
         name=user_request.name,
@@ -4123,9 +4439,9 @@ async def register_user(
         email=user_request.email,
         password=hashed_password,
         role="USER",
-        isActive=True,
+        isActive=False,  # Require admin approval
         canUseAI=False,
-        maxScansPerDay=10,
+        maxScansPerDay=0,  # New users start with 0 scans - admin must assign
         createdAt=datetime.utcnow(),
         updatedAt=datetime.utcnow()
     )
@@ -4134,13 +4450,23 @@ async def register_user(
     db.commit()
     db.refresh(new_user)
     
+    # TODO: Send email notification to user about pending approval
+    # TODO: Send email notification to admins about new user registration
+    # Example:
+    # send_email(
+    #     to=new_user.email,
+    #     subject="Account Pending Approval - OPT OpenPenTest",
+    #     body=f"Hi {new_user.name}, your account has been created but requires admin approval."
+    # )
+    
     return {
         "user": {
             "id": new_user.id,
             "name": new_user.name,
             "email": new_user.email,
             "role": new_user.role
-        }
+        },
+        "message": "Account created successfully. Please wait for admin approval to access the platform."
     }
 
 
