@@ -247,16 +247,16 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="relative min-h-screen flex items-center justify-center overflow-hidden bg-black p-4">
+    <div className="relative min-h-screen flex flex-col items-center justify-center overflow-hidden bg-black p-4">
       {/* Animated Network Canvas */}
       <canvas
         ref={canvasRef}
-        className="absolute inset-0 opacity-30"
+        className="absolute inset-0 opacity-60"
       />
 
       {/* Interactive Mouse-Tracking Background */}
       <div 
-        className="absolute inset-0 opacity-30 transition-all duration-300 ease-out pointer-events-none"
+        className="absolute inset-0 opacity-40 transition-all duration-300 ease-out pointer-events-none"
         style={{
           background: `radial-gradient(circle at ${mousePosition.x}% ${mousePosition.y}%, rgba(0, 255, 0, 0.15) 0%, transparent 50%)`,
         }}
@@ -284,7 +284,7 @@ export default function LoginPage() {
             </div>
           </div>
           <CardTitle className="text-2xl text-center bg-clip-text text-transparent bg-gradient-to-r from-green-400 to-cyan-400">
-            OPT - OpenPenTest
+            OpenPenTest
           </CardTitle>
           <CardDescription className="text-center text-gray-400">
             {requires2FA ? 'Enter your 2FA code' : 'Sign in to your account to continue'}
@@ -441,6 +441,11 @@ export default function LoginPage() {
           </form>
         )}
       </Card>
+
+      {/* Footer */}
+      <footer className="mt-8 text-center text-gray-500 text-sm font-mono z-10">
+        <p>© 2026 Saloaun. All rights reserved.</p>
+      </footer>
     </div>
   )
 }

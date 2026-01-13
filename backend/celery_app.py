@@ -1623,10 +1623,14 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
             ai_cost_usd = None
             ai_model_used = None
             if ai_analysis:
-                ai_tokens_used = ai_analysis.get('tokens_used')
                 ai_model_used = ai_analysis.get('model')
                 budget_info = ai_analysis.get('budget', {})
+                # Tokens are inside budget, not at root level
+                ai_tokens_used = budget_info.get('tokens_used') or ai_analysis.get('tokens_used')
                 ai_cost_usd = budget_info.get('cost_estimate_usd')
+                
+                # Debug log
+                print(f"[SCAN {scan_id}] AI Analysis - Model: {ai_model_used}, Tokens: {ai_tokens_used}, Cost: ${ai_cost_usd}")
 
             # Prepare update data
             # BUGFIX: Use the correct vulnerability count (same list used for severity_counts)

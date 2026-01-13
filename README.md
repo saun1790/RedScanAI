@@ -180,7 +180,7 @@ frontend/
 - **Role-Based Access**: 4 roles enforced at API level
   - `SUPER_ADMIN`: Full system access + user management
   - `ADMIN`: Unlimited scans + full scan access (no user management)
-  - `USER`: Personal scans only (10/day limit)
+  - `USER`: Personal scans only (0/scan limit)
   - `VIEWER`: Read-only access to shared scans
 - **No Forgeable Parameters**: All permissions extracted from signed JWT
 

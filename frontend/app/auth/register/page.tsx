@@ -49,7 +49,7 @@ export default function RegisterPage() {
     canvas.height = window.innerHeight
 
     const nodes: { x: number; y: number; vx: number; vy: number }[] = []
-    const nodeCount = 50
+    const nodeCount = 120
 
     // Create nodes
     for (let i = 0; i < nodeCount; i++) {
@@ -60,6 +60,8 @@ export default function RegisterPage() {
         vy: (Math.random() - 0.5) * 0.5,
       })
     }
+
+    let animationFrameId: number
 
     const animate = () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height)
@@ -72,11 +74,14 @@ export default function RegisterPage() {
         if (node.x < 0 || node.x > canvas.width) node.vx *= -1
         if (node.y < 0 || node.y > canvas.height) node.vy *= -1
 
-        // Draw node
+        // Draw node with glow
         ctx.beginPath()
-        ctx.arc(node.x, node.y, 2, 0, Math.PI * 2)
-        ctx.fillStyle = 'rgba(0, 255, 0, 0.5)'
+        ctx.arc(node.x, node.y, 3, 0, Math.PI * 2)
+        ctx.fillStyle = 'rgba(0, 255, 0, 0.8)'
+        ctx.shadowBlur = 10
+        ctx.shadowColor = 'rgba(0, 255, 0, 0.6)'
         ctx.fill()
+        ctx.shadowBlur = 0
       })
 
       // Draw connections
@@ -86,21 +91,21 @@ export default function RegisterPage() {
           const dy = nodes[i].y - nodes[j].y
           const distance = Math.sqrt(dx * dx + dy * dy)
 
-          if (distance < 150) {
+          if (distance < 200) {
             ctx.beginPath()
             ctx.moveTo(nodes[i].x, nodes[i].y)
             ctx.lineTo(nodes[j].x, nodes[j].y)
-            ctx.strokeStyle = `rgba(0, 255, 0, ${0.2 * (1 - distance / 150)})`
-            ctx.lineWidth = 1
+            ctx.strokeStyle = `rgba(0, 255, 0, ${0.4 * (1 - distance / 200)})`
+            ctx.lineWidth = 1.5
             ctx.stroke()
           }
         }
       }
 
-      requestAnimationFrame(animate)
+      animationFrameId = requestAnimationFrame(animate)
     }
 
-    animate()
+    animationFrameId = requestAnimationFrame(animate)
 
     const handleMouseMove = (e: MouseEvent) => {
       setMousePosition({
@@ -118,6 +123,7 @@ export default function RegisterPage() {
     window.addEventListener('resize', handleResize)
 
     return () => {
+      cancelAnimationFrame(animationFrameId)
       window.removeEventListener('mousemove', handleMouseMove)
       window.removeEventListener('resize', handleResize)
     }
@@ -301,18 +307,18 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="relative min-h-screen flex items-center justify-center overflow-hidden bg-black p-4">
+    <div className="relative min-h-screen flex flex-col items-center justify-center overflow-hidden bg-black p-4">
       {/* Animated Network Canvas */}
       <canvas
         ref={canvasRef}
-        className="absolute inset-0 opacity-30"
+        className="absolute inset-0 opacity-60"
       />
 
       {/* Interactive Mouse-Tracking Background */}
       <div 
-        className="absolute inset-0 opacity-30 transition-all duration-300 ease-out pointer-events-none"
+        className="absolute inset-0 opacity-40 transition-all duration-300 ease-out pointer-events-none"
         style={{
-          background: `radial-gradient(circle at ${mousePosition.x}% ${mousePosition.y}%, rgba(0, 255, 255, 0.15) 0%, transparent 50%)`,
+          background: `radial-gradient(circle at ${mousePosition.x}% ${mousePosition.y}%, rgba(0, 255, 0, 0.15) 0%, transparent 50%)`,
         }}
       />
 
@@ -534,6 +540,11 @@ export default function RegisterPage() {
           </CardFooter>
         </form>
       </Card>
+
+      {/* Footer */}
+      <footer className="mt-8 text-center text-gray-500 text-sm font-mono z-10">
+        <p>© 2026 Saloaun. All rights reserved.</p>
+      </footer>
     </div>
   )
 }

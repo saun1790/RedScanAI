@@ -26,11 +26,12 @@ export default function Home() {
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
+    // Set initial size
     canvas.width = window.innerWidth
     canvas.height = window.innerHeight
 
     const nodes: { x: number; y: number; vx: number; vy: number }[] = []
-    const nodeCount = 60
+    const nodeCount = 120
 
     // Create nodes
     for (let i = 0; i < nodeCount; i++) {
@@ -41,6 +42,8 @@ export default function Home() {
         vy: (Math.random() - 0.5) * 0.5,
       })
     }
+
+    let animationFrameId: number
 
     const animate = () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height)
@@ -53,11 +56,14 @@ export default function Home() {
         if (node.x < 0 || node.x > canvas.width) node.vx *= -1
         if (node.y < 0 || node.y > canvas.height) node.vy *= -1
 
-        // Draw node
+        // Draw node with glow
         ctx.beginPath()
-        ctx.arc(node.x, node.y, 2, 0, Math.PI * 2)
-        ctx.fillStyle = 'rgba(0, 255, 0, 0.5)'
+        ctx.arc(node.x, node.y, 3, 0, Math.PI * 2)
+        ctx.fillStyle = 'rgba(0, 255, 0, 0.8)'
+        ctx.shadowBlur = 10
+        ctx.shadowColor = 'rgba(0, 255, 0, 0.6)'
         ctx.fill()
+        ctx.shadowBlur = 0
       })
 
       // Draw connections
@@ -67,21 +73,22 @@ export default function Home() {
           const dy = nodes[i].y - nodes[j].y
           const distance = Math.sqrt(dx * dx + dy * dy)
 
-          if (distance < 150) {
+          if (distance < 200) {
             ctx.beginPath()
             ctx.moveTo(nodes[i].x, nodes[i].y)
             ctx.lineTo(nodes[j].x, nodes[j].y)
-            ctx.strokeStyle = `rgba(0, 255, 0, ${0.2 * (1 - distance / 150)})`
-            ctx.lineWidth = 1
+            ctx.strokeStyle = `rgba(0, 255, 0, ${0.4 * (1 - distance / 200)})`
+            ctx.lineWidth = 1.5
             ctx.stroke()
           }
         }
       }
 
-      requestAnimationFrame(animate)
+      animationFrameId = requestAnimationFrame(animate)
     }
 
-    animate()
+    // Start animation
+    animationFrameId = requestAnimationFrame(animate)
     
     const handleMouseMove = (e: MouseEvent) => {
       setMousePosition({
@@ -97,48 +104,32 @@ export default function Home() {
 
     window.addEventListener('mousemove', handleMouseMove)
     window.addEventListener('resize', handleResize)
+    
     return () => {
+      cancelAnimationFrame(animationFrameId)
       window.removeEventListener('mousemove', handleMouseMove)
       window.removeEventListener('resize', handleResize)
     }
   }, [])
 
-  // Show loading state while checking authentication
-  if (status === 'loading') {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-black">
-        <div className="text-center">
-          <div className="inline-block h-12 w-12 animate-spin rounded-full border-4 border-solid border-green-500 border-r-transparent"></div>
-          <p className="mt-4 text-green-500">Loading...</p>
-        </div>
-      </main>
-    )
-  }
-
   return (
-    <main className="relative flex min-h-screen flex-col items-center justify-center p-6 md:p-24 overflow-hidden bg-black">
-      {/* Animated Network Canvas */}
+    <main className="relative flex min-h-screen flex-col items-center justify-center p-6 md:p-12 overflow-hidden bg-black">
+      {/* Animated Network Canvas - Always mounted */}
       <canvas
         ref={canvasRef}
-        className="absolute inset-0 opacity-30"
+        className="absolute inset-0 opacity-60"
       />
 
       {/* Interactive Mouse-Tracking Background */}
       <div 
-        className="absolute inset-0 opacity-30 transition-all duration-300 ease-out pointer-events-none"
+        className="absolute inset-0 opacity-40 transition-all duration-300 ease-out pointer-events-none"
         style={{
           background: `radial-gradient(circle at ${mousePosition.x}% ${mousePosition.y}%, rgba(0, 255, 0, 0.15) 0%, transparent 50%)`,
         }}
       />
-      <div 
-        className="absolute inset-0 opacity-20 transition-all duration-500 ease-out pointer-events-none"
-        style={{
-          background: `radial-gradient(circle at ${100 - mousePosition.x}% ${100 - mousePosition.y}%, rgba(0, 200, 255, 0.1) 0%, transparent 60%)`,
-        }}
-      />
 
       {/* Floating Security Icons */}
-      <div className="absolute inset-0 pointer-events-none">
+      <div className="absolute inset-0 pointer-events-none z-[1]">
         <Shield className="absolute top-20 left-[10%] w-8 h-8 text-green-500/20 animate-pulse" />
         <Lock className="absolute top-40 right-[15%] w-6 h-6 text-cyan-500/20 animate-pulse delay-100" />
         <Terminal className="absolute bottom-40 left-[20%] w-7 h-7 text-green-400/20 animate-pulse delay-200" />
@@ -147,8 +138,18 @@ export default function Home() {
         <Zap className="absolute top-[30%] left-[85%] w-6 h-6 text-yellow-500/20 animate-pulse delay-250" />
       </div>
 
+      {/* Loading Overlay */}
+      {status === 'loading' && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
+          <div className="text-center">
+            <div className="inline-block h-12 w-12 animate-spin rounded-full border-4 border-solid border-green-500 border-r-transparent"></div>
+            <p className="mt-4 text-green-500">Loading...</p>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
-      <div className="relative z-10 text-center space-y-8 max-w-5xl">
+      <div className={`relative z-10 text-center space-y-6 max-w-5xl transition-opacity duration-300 ${status === 'loading' ? 'opacity-0' : 'opacity-100'}`}>
         {/* Logo/Badge */}
         <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-green-500/30 bg-green-500/5 backdrop-blur-sm">
           <Shield className="w-4 h-4 text-green-400" />
@@ -158,12 +159,12 @@ export default function Home() {
         {/* Title with Glowing Effect */}
         <h1 className="text-5xl md:text-7xl font-bold tracking-tight">
           <span className="bg-clip-text text-transparent bg-gradient-to-r from-green-400 via-cyan-400 to-green-400 animate-gradient-x">
-            OPT - OpenPenTest
+            OpenPenTest
           </span>
         </h1>
 
         {/* Subtitle */}
-        <p className="text-xl md:text-2xl text-gray-300 max-w-3xl mx-auto leading-relaxed">
+        <p className="text-xl md:text-2xl text-gray-300 max-w-3xl mx-auto">
           Comprehensive <span className="text-green-400 font-semibold">web security testing</span> with{' '}
           <span className="text-cyan-400 font-semibold">AI-powered analysis</span>
         </p>
@@ -175,17 +176,13 @@ export default function Home() {
             11 scanning phases
           </div>
           <div className="px-3 py-1 rounded border border-gray-700 bg-gray-900/50 backdrop-blur-sm">
-            <Zap className="inline w-3 h-3 mr-1" />
-            Nuclei integration
-          </div>
-          <div className="px-3 py-1 rounded border border-gray-700 bg-gray-900/50 backdrop-blur-sm">
             <Eye className="inline w-3 h-3 mr-1" />
             Multi-AI support
           </div>
         </div>
 
         {/* CTA Buttons */}
-        <div className="flex flex-col sm:flex-row gap-4 justify-center pt-8">
+        <div className="flex flex-col sm:flex-row gap-4 justify-center pt-6">
           <Link
             href="/auth/login"
             className="group px-8 py-4 bg-gradient-to-r from-green-600 to-green-500 text-white font-semibold rounded-lg hover:shadow-lg hover:shadow-green-500/50 transition-all duration-300 hover:scale-105"
@@ -197,55 +194,47 @@ export default function Home() {
           </Link>
           <Link
             href="/auth/register"
-            className="group px-8 py-4 border-2 border-green-500/50 text-green-400 font-semibold rounded-lg hover:bg-green-500/10 hover:border-green-400 transition-all duration-300 hover:scale-105"
+            className="group px-6 py-3 border-2 border-green-500/50 text-green-400 font-semibold rounded-lg hover:bg-green-500/10 hover:border-green-400 transition-all duration-300 hover:scale-105"
           >
             <span className="flex items-center gap-2">
-              <Shield className="w-5 h-5 group-hover:scale-110 transition-transform" />
+              <Shield className="w-4 h-4 group-hover:scale-110 transition-transform" />
               Get Started
             </span>
           </Link>
         </div>
 
         {/* AI Providers Grid */}
-        <div className="pt-16 grid grid-cols-1 md:grid-cols-3 gap-6 text-sm">
-          <div className="group p-6 rounded-xl border border-gray-800 bg-gradient-to-br from-gray-900/50 to-gray-900/30 backdrop-blur-sm hover:border-green-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-green-500/10">
-            <div className="flex items-center gap-3 mb-3">
+        <div className="pt-12 grid grid-cols-3 gap-4 text-sm">
+          <div className="group p-4 rounded-xl border border-gray-800 bg-gradient-to-br from-gray-900/50 to-gray-900/30 backdrop-blur-sm hover:border-green-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-green-500/10">
+            <div className="flex items-center gap-2 justify-center">
               <div className="w-10 h-10 rounded-full bg-gradient-to-br from-green-400 to-emerald-600 flex items-center justify-center text-white font-bold text-lg">
                 O
               </div>
               <div className="font-bold text-xl text-green-400">OpenAI</div>
             </div>
-            <div className="text-gray-400 font-mono text-sm">GPT-4.5 • o1-preview</div>
           </div>
 
-          <div className="group p-6 rounded-xl border border-gray-800 bg-gradient-to-br from-gray-900/50 to-gray-900/30 backdrop-blur-sm hover:border-purple-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-purple-500/10">
-            <div className="flex items-center gap-3 mb-3">
+          <div className="group p-4 rounded-xl border border-gray-800 bg-gradient-to-br from-gray-900/50 to-gray-900/30 backdrop-blur-sm hover:border-purple-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-purple-500/10">
+            <div className="flex items-center gap-2 justify-center">
               <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-400 to-pink-600 flex items-center justify-center text-white font-bold text-lg">
                 C
               </div>
               <div className="font-bold text-xl text-purple-400">Claude</div>
             </div>
-            <div className="text-gray-400 font-mono text-sm">Opus 4.5 • Sonnet 4.5</div>
           </div>
 
-          <div className="group p-6 rounded-xl border border-gray-800 bg-gradient-to-br from-gray-900/50 to-gray-900/30 backdrop-blur-sm hover:border-blue-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-blue-500/10">
-            <div className="flex items-center gap-3 mb-3">
+          <div className="group p-4 rounded-xl border border-gray-800 bg-gradient-to-br from-gray-900/50 to-gray-900/30 backdrop-blur-sm hover:border-blue-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-blue-500/10">
+            <div className="flex items-center gap-2 justify-center">
               <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-400 to-cyan-600 flex items-center justify-center text-white font-bold text-lg">
                 G
               </div>
               <div className="font-bold text-xl text-blue-400">Gemini</div>
             </div>
-            <div className="text-gray-400 font-mono text-sm">
-              2.5 Preview{' '}
-              <span className="px-2 py-0.5 rounded bg-green-500/20 text-green-400 text-xs font-bold">
-                FREE
-              </span>
-            </div>
           </div>
         </div>
 
         {/* Security Notice */}
-        <div className="pt-8 text-xs text-gray-600 font-mono">
+        <div className="pt-4 text-xs text-gray-600 font-mono">
           <Lock className="inline w-3 h-3 mr-1" />
           Enterprise-grade security • Encrypted API keys • OWASP compliant
         </div>
@@ -264,6 +253,11 @@ export default function Home() {
       <div className="absolute top-0 right-0 w-20 h-20 border-r-2 border-t-2 border-cyan-500/30 pointer-events-none" />
       <div className="absolute bottom-0 left-0 w-20 h-20 border-l-2 border-b-2 border-cyan-500/30 pointer-events-none" />
       <div className="absolute bottom-0 right-0 w-20 h-20 border-r-2 border-b-2 border-green-500/30 pointer-events-none" />
+      
+      {/* Footer */}
+      <footer className="absolute bottom-4 left-0 right-0 text-center text-gray-500 text-sm font-mono z-10">
+        <p>© 2026 Saloaun. All rights reserved.</p>
+      </footer>
       
       <style jsx>{`
         @keyframes gradient-x {

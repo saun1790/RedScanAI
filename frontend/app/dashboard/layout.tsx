@@ -475,6 +475,11 @@ export default function DashboardLayout({
             {children}
           </div>
         </main>
+
+        {/* Footer */}
+        <footer className="py-4 px-6 text-center text-slate-500 dark:text-slate-400 text-sm border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+          <p>© 2026 Saloaun. All rights reserved.</p>
+        </footer>
       </div>
 
       {/* Toast Notifications */}
