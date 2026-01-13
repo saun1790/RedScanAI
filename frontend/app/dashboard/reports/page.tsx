@@ -37,18 +37,21 @@ export default function ReportsPage() {
   const [scans, setScans] = useState<Scan[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [timeRange, setTimeRange] = useState<'7d' | '30d' | '90d' | 'all'>('30d')
+  const [includeArchived, setIncludeArchived] = useState(false)
   const [currentPage, setCurrentPage] = useState(1)
   const scansPerPage = 10
 
   useEffect(() => {
     fetchScans()
-  }, [])
+  }, [includeArchived])
 
   // Recalculate stats when timeRange changes (filteredScans updates automatically)
 
   const fetchScans = async () => {
     try {
-      const response = await fetch('/api/scans')
+      setIsLoading(true)
+      const url = includeArchived ? '/api/scans?include_archived=true' : '/api/scans'
+      const response = await fetch(url)
       if (response.ok) {
         const data = await response.json()
         setScans(data.filter((s: Scan) => s.status.toLowerCase() === 'completed'))
@@ -273,29 +276,44 @@ export default function ReportsPage() {
       {/* Time Range Filter */}
       <Card>
         <CardContent className="pt-6">
-          <div className="flex items-center gap-3">
-            <Calendar className="h-5 w-5 text-slate-600 dark:text-slate-400" />
-            <span className="text-sm font-medium text-slate-700 dark:text-slate-300">Time Range:</span>
-            <div className="flex gap-2">
-              {[
-                { value: '7d', label: 'Last 7 days' },
-                { value: '30d', label: 'Last 30 days' },
-                { value: '90d', label: 'Last 90 days' },
-                { value: 'all', label: 'All time' },
-              ].map((option) => (
-                <button
-                  key={option.value}
-                  onClick={() => { setTimeRange(option.value as any); setCurrentPage(1); }}
-                  className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                    timeRange === option.value
-                      ? 'bg-purple-600 dark:bg-green-600 text-white'
-                      : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'
-                  }`}
-                >
-                  {option.label}
-                </button>
-              ))}
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <Calendar className="h-5 w-5 text-slate-600 dark:text-slate-400" />
+              <span className="text-sm font-medium text-slate-700 dark:text-slate-300">Time Range:</span>
+              <div className="flex gap-2">
+                {[
+                  { value: '7d', label: 'Last 7 days' },
+                  { value: '30d', label: 'Last 30 days' },
+                  { value: '90d', label: 'Last 90 days' },
+                  { value: 'all', label: 'All time' },
+                ].map((option) => (
+                  <button
+                    key={option.value}
+                    onClick={() => { setTimeRange(option.value as any); setCurrentPage(1); }}
+                    className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                      timeRange === option.value
+                        ? 'bg-purple-600 dark:bg-green-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
             </div>
+            
+            {/* Show Archived Toggle */}
+            <button
+              onClick={() => setIncludeArchived(!includeArchived)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                includeArchived
+                  ? 'bg-amber-500 dark:bg-amber-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'
+              }`}
+            >
+              <Eye className="h-4 w-4" />
+              {includeArchived ? 'Hiding Archived' : 'Show Archived'}
+            </button>
           </div>
         </CardContent>
       </Card>
