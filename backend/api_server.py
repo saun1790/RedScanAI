@@ -4247,7 +4247,7 @@ async def approve_or_reject_user(
     if approval_request.approve:
         # Approve user
         user.isActive = True
-        user.maxScansPerDay = approval_request.maxScansPerDay or 10
+        user.maxScansPerDay = approval_request.maxScansPerDay if approval_request.maxScansPerDay is not None else 0
         user.canUseAI = approval_request.canUseAI or False
         user.updatedAt = datetime.utcnow()
         user.approvedAt = datetime.utcnow()  # Mark as approved (first time)

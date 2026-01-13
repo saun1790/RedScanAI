@@ -337,28 +337,23 @@ export default function RegisterPage() {
       <div className="absolute bottom-0 right-0 w-20 h-20 border-r-2 border-b-2 border-cyan-500/30 pointer-events-none" />
 
       <Card className="w-full max-w-md bg-gray-900/90 border-gray-800 backdrop-blur-sm relative z-10">
-        <CardHeader className="space-y-1">
-          <div className="flex items-center justify-center mb-4">
-            <div className="w-16 h-16 rounded-full bg-gradient-to-br from-cyan-400 to-green-600 flex items-center justify-center">
-              <Shield className="h-8 w-8 text-white" />
-            </div>
-          </div>
-          <CardTitle className="text-2xl text-center bg-clip-text text-transparent bg-gradient-to-r from-cyan-400 to-green-400">
+        <CardHeader className="space-y-0 pb-4">
+          <CardTitle className="text-xl text-center bg-clip-text text-transparent bg-gradient-to-r from-cyan-400 to-green-400">
             Create an account
           </CardTitle>
-          <CardDescription className="text-center text-gray-400">
+          <CardDescription className="text-center text-gray-400 text-sm">
             Enter your information to get started
           </CardDescription>
         </CardHeader>
         <form onSubmit={handleSubmit}>
-          <CardContent className="space-y-4">
+          <CardContent className="space-y-3 pt-0">
             {error && (
-              <div className="bg-red-900/50 border border-red-500/50 text-red-200 px-4 py-3 rounded backdrop-blur-sm">
+              <div className="bg-red-900/50 border border-red-500/50 text-red-200 px-3 py-2 rounded backdrop-blur-sm text-sm">
                 {error}
               </div>
             )}
-            <div className="space-y-2">
-              <Label htmlFor="name" className="text-gray-300">Full Name</Label>
+            <div className="space-y-1">
+              <Label htmlFor="name" className="text-gray-300 text-sm">Full Name <span className="text-red-400">*</span></Label>
               <Input
                 id="name"
                 type="text"
@@ -367,7 +362,7 @@ export default function RegisterPage() {
                 onChange={handleChange}
                 required
                 disabled={isLoading}
-                className={`bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 ${
+                className={`bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 h-9 ${
                   formData.name && !/^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s'-]+$/.test(formData.name) ? 'border-red-500' : 
                   formData.name && formData.name.length >= 2 ? 'border-green-500' : ''
                 }`}
@@ -376,9 +371,9 @@ export default function RegisterPage() {
                 <p className="text-xs text-red-400">Name can only contain letters, spaces, hyphens and apostrophes</p>
               )}
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="username" className="text-gray-300">
-                Username
+            <div className="space-y-1">
+              <Label htmlFor="username" className="text-gray-300 text-sm">
+                Username <span className="text-red-400">*</span>
               </Label>
               <div className="relative">
                 <Input
@@ -388,7 +383,7 @@ export default function RegisterPage() {
                   value={formData.username}
                   onChange={handleChange}
                   disabled={isLoading}
-                  className={`bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 pr-10 ${
+                  className={`bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 pr-10 h-9 ${
                     usernameStatus === 'taken' || usernameStatus === 'invalid' ? 'border-red-500' : 
                     usernameStatus === 'available' ? 'border-green-500' : ''
                   }`}
@@ -420,8 +415,8 @@ export default function RegisterPage() {
                 <p className="text-xs text-gray-500">Min 3 characters. Letters, numbers, _ and - only</p>
               )}
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="email" className="text-gray-300">Email</Label>
+            <div className="space-y-1">
+              <Label htmlFor="email" className="text-gray-300 text-sm">Email <span className="text-red-400">*</span></Label>
               <div className="relative">
                 <Input
                   id="email"
@@ -431,7 +426,7 @@ export default function RegisterPage() {
                   onChange={handleChange}
                   required
                   disabled={isLoading}
-                  className={`bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 pr-10 ${
+                  className={`bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 pr-10 h-9 ${
                     emailStatus === 'taken' || emailStatus === 'invalid' ? 'border-red-500' : 
                     emailStatus === 'available' ? 'border-green-500' : ''
                   }`}
@@ -460,8 +455,8 @@ export default function RegisterPage() {
                 <p className="text-xs text-green-400">Email is available!</p>
               )}
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="password" className="text-gray-300">Password</Label>
+            <div className="space-y-1">
+              <Label htmlFor="password" className="text-gray-300 text-sm">Password <span className="text-red-400">*</span></Label>
               <Input
                 id="password"
                 type="password"
@@ -470,31 +465,31 @@ export default function RegisterPage() {
                 onChange={handleChange}
                 required
                 disabled={isLoading}
-                className={`bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 ${
+                className={`bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 h-9 ${
                   formData.password && formData.password.length < 12 ? 'border-red-500' : 
                   formData.password && formData.password.length >= 12 ? 'border-green-500' : ''
                 }`}
               />
-              <div className="text-xs space-y-1">
+              <div className="text-xs grid grid-cols-2 gap-x-2 gap-y-0.5">
                 <p className={formData.password.length >= 12 ? 'text-green-400' : 'text-gray-500'}>
-                  • Minimum 12 characters {formData.password.length > 0 && `(${formData.password.length}/12)`}
+                  • Min 12 chars
                 </p>
                 <p className={/[A-Z]/.test(formData.password) ? 'text-green-400' : 'text-gray-500'}>
-                  • At least one uppercase letter
+                  • Uppercase
                 </p>
                 <p className={/[a-z]/.test(formData.password) ? 'text-green-400' : 'text-gray-500'}>
-                  • At least one lowercase letter
+                  • Lowercase
                 </p>
                 <p className={/\d/.test(formData.password) ? 'text-green-400' : 'text-gray-500'}>
-                  • At least one number
+                  • Number
                 </p>
-                <p className={/[!@#$%^&*(),.?":{}|<>]/.test(formData.password) ? 'text-green-400' : 'text-gray-500'}>
-                  • At least one special character (!@#$%^&*...)
+                <p className={/[!@#$%^&*(),.?":{}|<>]/.test(formData.password) ? 'text-green-400' : 'text-gray-500'} col-span-2>
+                  • Special char (!@#$%^&*...)
                 </p>
               </div>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="confirmPassword" className="text-gray-300">Confirm Password</Label>
+            <div className="space-y-1">
+              <Label htmlFor="confirmPassword" className="text-gray-300 text-sm">Confirm Password <span className="text-red-400">*</span></Label>
               <Input
                 id="confirmPassword"
                 type="password"
@@ -503,7 +498,7 @@ export default function RegisterPage() {
                 onChange={handleChange}
                 required
                 disabled={isLoading}
-                className={`bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 ${
+                className={`bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 h-9 ${
                   formData.confirmPassword && formData.password && formData.confirmPassword !== formData.password
                     ? 'border-red-500'
                     : formData.confirmPassword && formData.password && formData.confirmPassword === formData.password
@@ -519,16 +514,16 @@ export default function RegisterPage() {
               )}
             </div>
           </CardContent>
-          <CardFooter className="flex flex-col space-y-4">
+          <CardFooter className="flex flex-col space-y-2 pt-2">
             <Button
               type="submit"
-              className="w-full bg-gradient-to-r from-cyan-600 to-cyan-500 hover:from-cyan-700 hover:to-cyan-600 text-white font-semibold"
+              className="w-full bg-gradient-to-r from-cyan-600 to-cyan-500 hover:from-cyan-700 hover:to-cyan-600 text-white font-semibold h-9"
               disabled={isLoading}
             >
               <UserPlus className="w-4 h-4 mr-2" />
               {isLoading ? 'Creating account...' : 'Create account'}
             </Button>
-            <p className="text-sm text-center text-gray-400">
+            <p className="text-xs text-center text-gray-400">
               Already have an account?{' '}
               <Link
                 href="/auth/login"

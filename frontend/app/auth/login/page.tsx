@@ -278,11 +278,6 @@ export default function LoginPage() {
 
       <Card className="w-full max-w-md bg-gray-900/90 border-gray-800 backdrop-blur-sm relative z-10">
         <CardHeader className="space-y-1">
-          <div className="flex items-center justify-center mb-4">
-            <div className="w-16 h-16 rounded-full bg-gradient-to-br from-green-400 to-cyan-600 flex items-center justify-center">
-              {requires2FA ? <ShieldCheck className="h-8 w-8 text-white" /> : <Shield className="h-8 w-8 text-white" />}
-            </div>
-          </div>
           <CardTitle className="text-2xl text-center bg-clip-text text-transparent bg-gradient-to-r from-green-400 to-cyan-400">
             OpenPenTest
           </CardTitle>

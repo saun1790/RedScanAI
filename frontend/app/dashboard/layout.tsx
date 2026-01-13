@@ -27,7 +27,7 @@ import {
   Settings
 } from 'lucide-react'
 import Link from 'next/link'
-import { Button } from '@/components/ui/button'
+  import { Button } from '@/components/ui/button'
 import { Toaster } from 'sonner'
 import { useTheme } from '@/contexts/ThemeContext'
 import AnimatedBackground from '@/components/AnimatedBackground'
@@ -132,7 +132,11 @@ export default function DashboardLayout({
       `}>
         {/* Logo */}
         <div className="h-14 flex items-center px-5 border-b border-slate-800 dark:border-slate-700">
-          <Shield className={`h-7 w-7 ${theme === 'dark' ? 'text-green-500' : 'text-purple-500'} ${sidebarCollapsed ? 'mx-auto' : ''}`} />
+          <img 
+            src="/opt-logo.svg" 
+            alt="OPT Logo" 
+            className={`${sidebarCollapsed ? 'h-10 w-10 mx-auto' : 'h-8 w-8'}`} 
+          />
           {!sidebarCollapsed && (
             <span className="ml-2.5 text-lg font-bold">OpenPenTest</span>
           )}

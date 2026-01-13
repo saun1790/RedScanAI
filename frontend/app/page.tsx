@@ -149,15 +149,14 @@ export default function Home() {
       )}
 
       {/* Main Content */}
-      <div className={`relative z-10 text-center space-y-6 max-w-5xl transition-opacity duration-300 ${status === 'loading' ? 'opacity-0' : 'opacity-100'}`}>
-        {/* Logo/Badge */}
-        <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-green-500/30 bg-green-500/5 backdrop-blur-sm">
-          <Shield className="w-4 h-4 text-green-400" />
-          <span className="text-sm font-mono text-green-400">ENTERPRISE SECURITY PLATFORM</span>
+      <div className={`relative z-10 text-center space-y-3 max-w-5xl transition-opacity duration-300 ${status === 'loading' ? 'opacity-0' : 'opacity-100'}`}>
+        {/* Logo */}
+        <div className="flex justify-center">
+          <img src="/opt-logo.svg" alt="OpenPenTest Logo" className="w-52 h-52 md:w-72 md:h-72" />
         </div>
 
         {/* Title with Glowing Effect */}
-        <h1 className="text-5xl md:text-7xl font-bold tracking-tight">
+        <h1 className="text-4xl md:text-6xl font-bold tracking-tight">
           <span className="bg-clip-text text-transparent bg-gradient-to-r from-green-400 via-cyan-400 to-green-400 animate-gradient-x">
             OpenPenTest
           </span>
@@ -169,32 +168,20 @@ export default function Home() {
           <span className="text-cyan-400 font-semibold">AI-powered analysis</span>
         </p>
 
-        {/* Features */}
-        <div className="flex flex-wrap justify-center gap-3 text-sm text-gray-400 font-mono">
-          <div className="px-3 py-1 rounded border border-gray-700 bg-gray-900/50 backdrop-blur-sm">
-            <Terminal className="inline w-3 h-3 mr-1" />
-            11 scanning phases
-          </div>
-          <div className="px-3 py-1 rounded border border-gray-700 bg-gray-900/50 backdrop-blur-sm">
-            <Eye className="inline w-3 h-3 mr-1" />
-            Multi-AI support
-          </div>
-        </div>
-
         {/* CTA Buttons */}
-        <div className="flex flex-col sm:flex-row gap-4 justify-center pt-6">
+        <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
           <Link
             href="/auth/login"
-            className="group px-8 py-4 bg-gradient-to-r from-green-600 to-green-500 text-white font-semibold rounded-lg hover:shadow-lg hover:shadow-green-500/50 transition-all duration-300 hover:scale-105"
+            className="group px-6 py-3 bg-gradient-to-r from-green-600 to-green-500 text-white font-semibold rounded-lg hover:shadow-lg hover:shadow-green-500/50 transition-all duration-300 hover:scale-105"
           >
             <span className="flex items-center gap-2">
-              <Lock className="w-5 h-5 group-hover:rotate-12 transition-transform" />
+              <Lock className="w-4 h-4 group-hover:rotate-12 transition-transform" />
               Sign In
             </span>
           </Link>
           <Link
             href="/auth/register"
-            className="group px-6 py-3 border-2 border-green-500/50 text-green-400 font-semibold rounded-lg hover:bg-green-500/10 hover:border-green-400 transition-all duration-300 hover:scale-105"
+            className="group px-5 py-2.5 border-2 border-green-500/50 text-green-400 font-semibold rounded-lg hover:bg-green-500/10 hover:border-green-400 transition-all duration-300 hover:scale-105"
           >
             <span className="flex items-center gap-2">
               <Shield className="w-4 h-4 group-hover:scale-110 transition-transform" />
@@ -204,39 +191,39 @@ export default function Home() {
         </div>
 
         {/* AI Providers Grid */}
-        <div className="pt-12 grid grid-cols-3 gap-4 text-sm">
-          <div className="group p-4 rounded-xl border border-gray-800 bg-gradient-to-br from-gray-900/50 to-gray-900/30 backdrop-blur-sm hover:border-green-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-green-500/10">
+        <div className="pt-4 grid grid-cols-3 gap-3 text-sm">
+          <div className="group p-3 rounded-xl border border-gray-800 bg-gradient-to-br from-gray-900/50 to-gray-900/30 backdrop-blur-sm hover:border-green-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-green-500/10">
             <div className="flex items-center gap-2 justify-center">
-              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-green-400 to-emerald-600 flex items-center justify-center text-white font-bold text-lg">
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-green-400 to-emerald-600 flex items-center justify-center text-white font-bold text-sm">
                 O
               </div>
-              <div className="font-bold text-xl text-green-400">OpenAI</div>
+              <div className="font-bold text-lg text-green-400">OpenAI</div>
             </div>
           </div>
 
-          <div className="group p-4 rounded-xl border border-gray-800 bg-gradient-to-br from-gray-900/50 to-gray-900/30 backdrop-blur-sm hover:border-purple-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-purple-500/10">
+          <div className="group p-3 rounded-xl border border-gray-800 bg-gradient-to-br from-gray-900/50 to-gray-900/30 backdrop-blur-sm hover:border-purple-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-purple-500/10">
             <div className="flex items-center gap-2 justify-center">
-              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-400 to-pink-600 flex items-center justify-center text-white font-bold text-lg">
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-purple-400 to-pink-600 flex items-center justify-center text-white font-bold text-sm">
                 C
               </div>
-              <div className="font-bold text-xl text-purple-400">Claude</div>
+              <div className="font-bold text-lg text-purple-400">Claude</div>
             </div>
           </div>
 
-          <div className="group p-4 rounded-xl border border-gray-800 bg-gradient-to-br from-gray-900/50 to-gray-900/30 backdrop-blur-sm hover:border-blue-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-blue-500/10">
+          <div className="group p-3 rounded-xl border border-gray-800 bg-gradient-to-br from-gray-900/50 to-gray-900/30 backdrop-blur-sm hover:border-blue-500/50 transition-all duration-300 hover:shadow-lg hover:shadow-blue-500/10">
             <div className="flex items-center gap-2 justify-center">
-              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-400 to-cyan-600 flex items-center justify-center text-white font-bold text-lg">
+              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-400 to-cyan-600 flex items-center justify-center text-white font-bold text-sm">
                 G
               </div>
-              <div className="font-bold text-xl text-blue-400">Gemini</div>
+              <div className="font-bold text-lg text-blue-400">Gemini</div>
             </div>
           </div>
         </div>
 
-        {/* Security Notice */}
-        <div className="pt-4 text-xs text-gray-600 font-mono">
-          <Lock className="inline w-3 h-3 mr-1" />
-          Enterprise-grade security • Encrypted API keys • OWASP compliant
+        {/* Features */}
+        <div className="pt-4 text-xs text-gray-500 font-mono">
+          <Terminal className="inline w-3 h-3 mr-1" />
+          Multi-phase scanning • Multi-AI analysis • Automated exploitation
         </div>
       </div>
 

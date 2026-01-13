@@ -42,7 +42,7 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
   const [role, setRole] = useState('USER')
   const [organization, setOrganization] = useState('')
   const [canUseAI, setCanUseAI] = useState(true)
-  const [maxScansPerDay, setMaxScansPerDay] = useState(10)
+  const [maxScansPerDay, setMaxScansPerDay] = useState(0)
   const [aiKeySource, setAiKeySource] = useState('organization')
 
   const resetForm = () => {
@@ -53,7 +53,7 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
     setRole('USER')
     setOrganization('')
     setCanUseAI(true)
-    setMaxScansPerDay(10)
+    setMaxScansPerDay(0)
     setAiKeySource('organization')
     setError('')
     setSuccess(false)
@@ -77,7 +77,7 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
           role,
           organization: organization || null,
           canUseAI,
-          maxScansPerDay: parseInt(maxScansPerDay.toString()) || 10,
+          maxScansPerDay: parseInt(maxScansPerDay.toString()) || 0,
           aiKeySource,
         })
       })
@@ -228,7 +228,7 @@ export function CreateUserDialog({ onUserCreated }: CreateUserDialogProps) {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="maxScans" className="dark:text-slate-200">Max Scans Per Day</Label>
+            <Label htmlFor="maxScans" className="dark:text-slate-200">Max Scans Per Month</Label>
             <Input
               id="maxScans"
               type="number"

@@ -57,7 +57,7 @@ export default function EditUserPage() {
   const [isActive, setIsActive] = useState(true)
   const [canUseAI, setCanUseAI] = useState(true)
   const [aiKeySource, setAiKeySource] = useState('organization')
-  const [maxScansPerDay, setMaxScansPerDay] = useState(10)
+  const [maxScansPerDay, setMaxScansPerDay] = useState(0)
 
   // Check authorization
   useEffect(() => {
@@ -94,7 +94,7 @@ export default function EditUserPage() {
         setIsActive(data.isActive)
         setCanUseAI(data.canUseAI)
         setAiKeySource(data.aiKeySource || 'organization')
-        setMaxScansPerDay(data.maxScansPerDay || 10)
+        setMaxScansPerDay(data.maxScansPerDay ?? 0)
       } else {
         setError('Failed to load user')
       }
@@ -124,7 +124,7 @@ export default function EditUserPage() {
           isActive,
           canUseAI,
           aiKeySource,
-          maxScansPerDay: parseInt(maxScansPerDay.toString()) || 10,
+          maxScansPerDay: parseInt(maxScansPerDay.toString()) || 0,
         })
       })
 
@@ -340,9 +340,9 @@ export default function EditUserPage() {
               />
             </div>
 
-            {/* Max Scans Per Day */}
+            {/* Max Scans Per Month */}
             <div className="space-y-2">
-              <Label htmlFor="maxScans">Max Scans Per Day</Label>
+              <Label htmlFor="maxScans">Max Scans Per Month</Label>
               <Input
                 id="maxScans"
                 type="number"

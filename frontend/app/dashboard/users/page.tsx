@@ -113,7 +113,7 @@ export default function UsersAdminPage() {
     }
   }
 
-  const approveUser = async (userId: string, maxScans: number = 10) => {
+  const approveUser = async (userId: string, maxScans: number = 0) => {
     setApprovingUserId(userId)
     try {
       const response = await fetch(`/api/admin/users/${userId}/approve`, {

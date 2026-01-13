@@ -8,6 +8,9 @@ const inter = Inter({ subsets: ['latin'] })
 export const metadata: Metadata = {
   title: 'OpenPenTest',
   description: 'Comprehensive security auditing platform with AI analysis',
+  icons: {
+    icon: '/favicon.svg',
+  },
 }
 
 export default function RootLayout({
