@@ -37,56 +37,28 @@ class VulnerabilityValidation:
     ai_notes: Optional[str] = None
 
 
-# AI Model Pricing per 1K tokens (USD) - Combined input+output average
-AI_MODEL_PRICING_PER_1K = {
-    # OpenAI GPT-5 Models (January 2026)
-    "gpt-5.2": 0.00975,
-    "gpt-5.2-pro": 0.025,
-    "gpt-5.1": 0.007,
-    "gpt-5.1-codex": 0.008,
-    "gpt-5": 0.008,
-    "gpt-5-pro": 0.02,
-    "gpt-5-mini": 0.0005,
-    "gpt-5-nano": 0.0002,
-    # OpenAI O-series
-    "o3": 0.025,
-    "o3-mini": 0.0075,
-    "o1": 0.0375,
-    "o1-pro": 0.15,
-    "o1-mini": 0.0045,
-    # OpenAI GPT-4 Models
-    "gpt-4.1": 0.009,
-    "gpt-4.1-mini": 0.004,
-    "gpt-4.1-nano": 0.002,
-    "gpt-4o": 0.0075,
-    "gpt-4o-mini": 0.0003,
-    "gpt-4-turbo": 0.02,
-    "gpt-4": 0.045,
-    "gpt-3.5-turbo": 0.001,
-    # Anthropic Claude Models
-    "claude-3-opus-20240229": 0.0525,
-    "claude-3-sonnet-20240229": 0.0105,
-    "claude-3-haiku-20240307": 0.00088,
-    "claude-3-5-sonnet-20240620": 0.0105,
-    "claude-3-5-sonnet-20241022": 0.0105,
-    "claude-sonnet-4-20250514": 0.0105,
-    "claude-sonnet-4-5-20250929": 0.012,
-    "claude-3-5-haiku-20241022": 0.00275,
-    # Google Gemini Models
-    "gemini-1.5-pro": 0.00438,
-    "gemini-1.5-flash": 0.000188,
-    "gemini-1.0-pro": 0.00025,
-    "gemini-2.0-flash": 0.0004,
-    "gemini-3-pro-preview": 0.007,
-    # Defaults
-    "_openai_default": 0.00975,  # GPT-5.2
-    "_anthropic_default": 0.0105,
-    "_gemini_default": 0.00438,
-}
+# Load AI pricing from config file for easy administration
+try:
+    from config.ai_pricing_loader import AI_MODEL_PRICING_PER_1K, get_model_price as _get_price
+    _USE_CONFIG_PRICING = True
+except ImportError:
+    _USE_CONFIG_PRICING = False
+    # Fallback pricing if config not available
+    AI_MODEL_PRICING_PER_1K = {
+        "gpt-4o": 0.0075,
+        "claude-3-5-sonnet-20241022": 0.0105,
+        "gemini-1.5-pro": 0.00438,
+        "_openai_default": 0.01,
+        "_anthropic_default": 0.012,
+        "_gemini_default": 0.005,
+    }
 
 
 def get_model_cost_per_1k(model: str, provider: str = None) -> float:
     """Get cost per 1K tokens for a model."""
+    if _USE_CONFIG_PRICING:
+        return _get_price(model, provider)
+    
     if not model:
         return 0.0
     model_lower = model.lower()

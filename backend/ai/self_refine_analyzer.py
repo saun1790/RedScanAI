@@ -17,66 +17,41 @@ from enhanced_ai_analyzer import OpenAIProvider, AnthropicProvider, GeminiProvid
 
 logger = logging.getLogger(__name__)
 
-# AI Model Pricing per 1K tokens (USD) - Combined input+output average
-# Updated as of 2024. Prices may vary; check provider websites for latest rates.
-AI_MODEL_PRICING_PER_1K = {
-    # OpenAI Models
-    "gpt-4o": 0.0075,          # ($2.50 input + $10 output) / 2 / 1000 * 1K
-    "gpt-4o-mini": 0.0003,     # Very cheap
-    "gpt-4-turbo": 0.02,       # $10 input + $30 output avg
-    "gpt-4": 0.045,            # $30 input + $60 output avg
-    "gpt-3.5-turbo": 0.001,    # Very cheap
-    "o1": 0.0225,              # $15 input + $60 output avg
-    "o1-mini": 0.0045,         # $3 input + $12 output avg
-    "o1-preview": 0.0225,
-    # Anthropic Claude Models
-    "claude-3-opus-20240229": 0.0525,    # $15 input + $75 output avg
-    "claude-3-sonnet-20240229": 0.0105,  # $3 input + $15 output avg
-    "claude-3-haiku-20240307": 0.00088,  # Very cheap
-    "claude-3-5-sonnet-20240620": 0.0105,
-    "claude-3-5-sonnet-20241022": 0.0105,
-    "claude-sonnet-4-20250514": 0.0105,  # Latest Sonnet
-    "claude-3-5-haiku-20241022": 0.00275, # $0.80 input + $4 output avg
-    # Google Gemini Models
-    "gemini-1.5-pro": 0.00438,     # $1.25 input + $5 output avg
-    "gemini-1.5-flash": 0.000188,  # Very cheap
-    "gemini-1.0-pro": 0.00025,     # Very cheap
-    "gemini-2.0-flash": 0.0004,    # New model
-    "gemini-2.0-flash-lite": 0.0002,
-    # Fallbacks by provider
-    "_openai_default": 0.0075,
-    "_anthropic_default": 0.0105,
-    "_gemini_default": 0.00438,
-}
+# Load AI pricing from centralized config file
+try:
+    from config.ai_pricing_loader import get_model_price as get_model_cost_per_1k, AI_MODEL_PRICING_PER_1K
+    _USE_CONFIG_PRICING = True
+except ImportError:
+    _USE_CONFIG_PRICING = False
+    # Fallback pricing if config not available
+    AI_MODEL_PRICING_PER_1K = {
+        "gpt-4o": 0.0075,
+        "claude-3-5-sonnet-20241022": 0.0105,
+        "gemini-1.5-pro": 0.00438,
+        "_openai_default": 0.01,
+        "_anthropic_default": 0.012,
+        "_gemini_default": 0.005,
+    }
 
-
-def get_model_cost_per_1k(model: str, provider: str = None) -> float:
-    """Get cost per 1K tokens for a model. Returns 0 if unknown."""
-    if not model:
+    def get_model_cost_per_1k(model: str, provider: str = None) -> float:
+        """Fallback: Get cost per 1K tokens for a model."""
+        if not model:
+            return 0.0
+        model_lower = model.lower()
+        if model_lower in AI_MODEL_PRICING_PER_1K:
+            return AI_MODEL_PRICING_PER_1K[model_lower]
+        for known_model, price in AI_MODEL_PRICING_PER_1K.items():
+            if known_model in model_lower or model_lower in known_model:
+                return price
+        if provider:
+            provider_lower = provider.lower()
+            if provider_lower in ("openai",):
+                return AI_MODEL_PRICING_PER_1K.get("_openai_default", 0)
+            elif provider_lower in ("anthropic", "claude"):
+                return AI_MODEL_PRICING_PER_1K.get("_anthropic_default", 0)
+            elif provider_lower in ("gemini", "google"):
+                return AI_MODEL_PRICING_PER_1K.get("_gemini_default", 0)
         return 0.0
-    
-    model_lower = model.lower()
-    
-    # Direct match
-    if model_lower in AI_MODEL_PRICING_PER_1K:
-        return AI_MODEL_PRICING_PER_1K[model_lower]
-    
-    # Partial match for versioned models
-    for known_model, price in AI_MODEL_PRICING_PER_1K.items():
-        if known_model in model_lower or model_lower in known_model:
-            return price
-    
-    # Provider default fallback
-    if provider:
-        provider_lower = provider.lower()
-        if provider_lower in ("openai", "openai_default"):
-            return AI_MODEL_PRICING_PER_1K.get("_openai_default", 0)
-        elif provider_lower in ("anthropic", "claude"):
-            return AI_MODEL_PRICING_PER_1K.get("_anthropic_default", 0)
-        elif provider_lower in ("gemini", "google"):
-            return AI_MODEL_PRICING_PER_1K.get("_gemini_default", 0)
-    
-    return 0.0
 
 
 @dataclass
