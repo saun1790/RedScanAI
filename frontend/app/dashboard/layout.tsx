@@ -471,13 +471,13 @@ export default function DashboardLayout({
 
         {/* Page Content */}
         <main className="flex-1 p-6 lg:p-8 overflow-auto">
-          <div className="max-w-7xl mx-auto">
+          <div className="max-w-7xl mx-auto pb-4">
             {children}
           </div>
         </main>
 
         {/* Footer */}
-        <footer className="py-4 px-6 text-center text-slate-500 dark:text-slate-400 text-sm border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+        <footer className="py-3 px-6 text-center text-slate-400 dark:text-slate-500 text-sm font-mono bg-transparent">
           <p>© 2026 Saloaun. All rights reserved.</p>
         </footer>
       </div>
