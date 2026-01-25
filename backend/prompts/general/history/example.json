@@ -1,12 +1,12 @@
 {
   "cwe": null,
-  "vuln_type": "Information: Open Port",
-  "finding_summary": "Port 80/tcp is open - http Cloudflare http proxy",
+  "vuln_type": "Web Security: Server Version Disclosure",
+  "finding_summary": "Server header exposes: nginx/1.29.2",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.64,
+    "confidence": 0.3,
     "explanation": "",
-    "poc": "Validation PoC (evidence-gathering) because the report includes no outputs. Collect and attach the following artifacts:\n\n1) DNS evidence that the hostname resolves to Cloudflare (typical: multiple A records in Cloudflare ranges; optional: compare with historical DNS if available).\n2) Port evidence that 80/tcp is open (scanner output with state=open and reason).\n3) HTTP evidence from plain http:// (status line + Location + Server + Set-Cookie). This determines whether it is a benign 301/302 to HTTPS or actual content/cookies over HTTP.\n\nConcrete payloads/requests to capture:\n- HEAD / over HTTP without following redirects.\n- GET / over HTTP without following redirects, capturing response headers.\n\nInterpretation:\n- If HTTP returns 301/302 to HTTPS and no Set-Cookie over HTTP => informational/expected.\n- If HTTP returns 200 with application content or sets session/auth cookies without Secure over HTTP => increase severity.\n- If 80 is closed/filtered => false positive."
+    "poc": "1) Send an HTTP request to http://localhost:3002/login and print only response headers. 2) Confirm the response contains a `Server` header with value `nginx/1.29.2`. 3) Save the header output as evidence."
   },
-  "timestamp": "2026-01-10T22:48:30.900317+00:00"
+  "timestamp": "2026-01-25T15:56:37.764867+00:00"
 }

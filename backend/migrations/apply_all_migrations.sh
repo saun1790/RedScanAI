@@ -2,7 +2,7 @@
 # =============================================================================
 # Apply All Migrations Script
 # =============================================================================
-# Purpose: Apply all migrations to OpenPenTest database in correct order
+# Purpose: Apply all migrations to RedScanAI database in correct order
 # Usage: ./backend/migrations/apply_all_migrations.sh
 # =============================================================================
 
@@ -25,7 +25,7 @@ DB_NAME=${DB_NAME:-openpentest}
 MYSQL_CMD="mysql -h $DB_HOST -P $DB_PORT -u $DB_USER -p'$DB_PASS' $DB_NAME"
 
 echo -e "${BLUE}========================================${NC}"
-echo -e "${BLUE}OpenPenTest Database Migration${NC}"
+echo -e "${BLUE}RedScanAI Database Migration${NC}"
 echo -e "${BLUE}========================================${NC}"
 echo ""
 

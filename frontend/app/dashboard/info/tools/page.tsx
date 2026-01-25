@@ -64,7 +64,7 @@ interface ToolInfo {
   installCmd: string
 }
 
-// Tool metadata - only tools that OPT actually uses
+// Tool metadata - only tools that RedScanAI actually uses
 // Install commands optimized for Ubuntu/Debian and Rocky Linux/RHEL production servers
 const toolMetadata: Record<string, ToolInfo> = {
   'Nmap': {
@@ -370,7 +370,7 @@ export default function ToolsPage() {
             Security Tools
           </h1>
           <p className="text-slate-600 dark:text-slate-400 mt-2">
-            Security tools used by OpenPenTest for vulnerability scanning.
+            Security tools used by RedScanAI for vulnerability scanning.
           </p>
         </div>
         <Button
@@ -822,7 +822,7 @@ export default function ToolsPage() {
         </CardHeader>
         <CardContent className="text-slate-600 dark:text-slate-300">
           <p className="mb-4">
-            OpenPenTest tools are selected to provide comprehensive coverage of the OWASP Top 10 Web Application Security Risks:
+            RedScanAI tools are selected to provide comprehensive coverage of the OWASP Top 10 Web Application Security Risks:
           </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm">
             {[

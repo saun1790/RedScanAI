@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Database models and connection for OPT - OpenPenTest
+Database models and connection for RedScanAI
 Uses SQLAlchemy to connect to shared MySQL database with frontend
 """
 
@@ -238,7 +238,7 @@ class AIModelConfig(Base):
 
 
 class SecurityTool(Base):
-    """Security tools used by OpenPenTest"""
+    """Security tools used by RedScanAI"""
     __tablename__ = "SecurityTool"
     
     id = Column(String(36), primary_key=True)

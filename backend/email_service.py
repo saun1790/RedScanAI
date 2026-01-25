@@ -1,5 +1,5 @@
 """
-Email Service for OPT - OpenPenTest
+Email Service for RedScanAI
 TODO: Configure SMTP settings and uncomment to enable email notifications
 """
 
@@ -14,8 +14,8 @@ TODO: Configure SMTP settings and uncomment to enable email notifications
 # SMTP_PORT = int(os.getenv('SMTP_PORT', '587'))
 # SMTP_USER = os.getenv('SMTP_USER', '')  # Your email
 # SMTP_PASSWORD = os.getenv('SMTP_PASSWORD', '')  # App password
-# FROM_EMAIL = os.getenv('FROM_EMAIL', 'noreply@openpentest.com')
-# FROM_NAME = os.getenv('FROM_NAME', 'OPT - OpenPenTest')
+# FROM_EMAIL = os.getenv('FROM_EMAIL', 'noreply@redscanai.com')
+# FROM_NAME = os.getenv('FROM_NAME', 'RedScanAI')
 
 # def send_email(to: str, subject: str, body: str, html: Optional[str] = None) -> bool:
 #     """
@@ -62,12 +62,12 @@ TODO: Configure SMTP settings and uncomment to enable email notifications
 
 # def send_account_pending_email(user_email: str, user_name: str) -> bool:
 #     """Send email to user notifying their account is pending approval"""
-#     subject = "Account Pending Approval - OPT OpenPenTest"
+#     subject = "Account Pending Approval - RedScanAI"
     
 #     body = f"""
 # Hi {user_name},
 
-# Thank you for registering with OPT - OpenPenTest!
+# Thank you for registering with RedScanAI!
 
 # Your account has been created successfully, but it requires administrator approval before you can access the platform.
 
@@ -76,7 +76,7 @@ TODO: Configure SMTP settings and uncomment to enable email notifications
 # If you have any questions, please contact your system administrator.
 
 # Best regards,
-# OPT - OpenPenTest Team
+# RedScanAI Team
 #     """
     
 #     html = f"""
@@ -85,14 +85,14 @@ TODO: Configure SMTP settings and uncomment to enable email notifications
 #     <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
 #       <h2 style="color: #7c3aed;">Account Pending Approval</h2>
 #       <p>Hi <strong>{user_name}</strong>,</p>
-#       <p>Thank you for registering with <strong>OPT - OpenPenTest</strong>!</p>
+#       <p>Thank you for registering with <strong>RedScanAI</strong>!</p>
 #       <p>Your account has been created successfully, but it requires administrator approval before you can access the platform.</p>
 #       <p>You will receive another email once your account has been approved.</p>
 #       <p>If you have any questions, please contact your system administrator.</p>
 #       <hr style="border: none; border-top: 1px solid #ddd; margin: 20px 0;">
 #       <p style="color: #666; font-size: 12px;">
 #         Best regards,<br>
-#         OPT - OpenPenTest Team
+#         RedScanAI Team
 #       </p>
 #     </div>
 #   </body>
@@ -104,14 +104,14 @@ TODO: Configure SMTP settings and uncomment to enable email notifications
 
 # def send_account_approved_email(user_email: str, user_name: str, max_scans: int) -> bool:
 #     """Send email to user notifying their account has been approved"""
-#     subject = "Account Approved - OPT OpenPenTest"
+#     subject = "Account Approved - RedScanAI"
     
 #     body = f"""
 # Hi {user_name},
 
 # Great news! Your account has been approved by an administrator.
 
-# You can now log in to OPT - OpenPenTest and start using the platform.
+# You can now log in to RedScanAI and start using the platform.
 
 # Your account details:
 # - Maximum scans per day: {max_scans}
@@ -119,7 +119,7 @@ TODO: Configure SMTP settings and uncomment to enable email notifications
 # Visit: http://localhost:3000/auth/login
 
 # Best regards,
-# OPT - OpenPenTest Team
+# RedScanAI Team
 #     """
     
 #     html = f"""
@@ -129,7 +129,7 @@ TODO: Configure SMTP settings and uncomment to enable email notifications
 #       <h2 style="color: #10b981;">Account Approved!</h2>
 #       <p>Hi <strong>{user_name}</strong>,</p>
 #       <p>Great news! Your account has been approved by an administrator.</p>
-#       <p>You can now log in to <strong>OPT - OpenPenTest</strong> and start using the platform.</p>
+#       <p>You can now log in to <strong>RedScanAI</strong> and start using the platform.</p>
 #       <div style="background: #f3f4f6; padding: 15px; border-radius: 5px; margin: 20px 0;">
 #         <p style="margin: 0;"><strong>Your account details:</strong></p>
 #         <ul style="margin: 10px 0;">
@@ -143,7 +143,7 @@ TODO: Configure SMTP settings and uncomment to enable email notifications
 #       <hr style="border: none; border-top: 1px solid #ddd; margin: 20px 0;">
 #       <p style="color: #666; font-size: 12px;">
 #         Best regards,<br>
-#         OPT - OpenPenTest Team
+#         RedScanAI Team
 #       </p>
 #     </div>
 #   </body>
@@ -155,7 +155,7 @@ TODO: Configure SMTP settings and uncomment to enable email notifications
 
 # def send_account_rejected_email(user_email: str, user_name: str, reason: Optional[str] = None) -> bool:
 #     """Send email to user notifying their account has been rejected"""
-#     subject = "Account Registration Not Approved - OPT OpenPenTest"
+#     subject = "Account Registration Not Approved - RedScanAI"
     
 #     reason_text = f"\n\nReason: {reason}" if reason else ""
     
@@ -167,7 +167,7 @@ TODO: Configure SMTP settings and uncomment to enable email notifications
 # If you believe this is a mistake or have questions, please contact your system administrator.
 
 # Best regards,
-# OPT - OpenPenTest Team
+# RedScanAI Team
 #     """
     
 #     html = f"""
@@ -182,7 +182,7 @@ TODO: Configure SMTP settings and uncomment to enable email notifications
 #       <hr style="border: none; border-top: 1px solid #ddd; margin: 20px 0;">
 #       <p style="color: #666; font-size: 12px;">
 #         Best regards,<br>
-#         OPT - OpenPenTest Team
+#         RedScanAI Team
 #       </p>
 #     </div>
 #   </body>
@@ -194,7 +194,7 @@ TODO: Configure SMTP settings and uncomment to enable email notifications
 
 # def send_admin_new_user_notification(admin_email: str, user_name: str, user_email: str) -> bool:
 #     """Send email to admin notifying about new user registration"""
-#     subject = "New User Registration Pending Approval - OPT OpenPenTest"
+#     subject = "New User Registration Pending Approval - RedScanAI"
     
 #     body = f"""
 # Hello Administrator,
@@ -209,7 +209,7 @@ TODO: Configure SMTP settings and uncomment to enable email notifications
 # Visit: http://localhost:3000/dashboard/admin/users
 
 # Best regards,
-# OPT - OpenPenTest System
+# RedScanAI System
 #     """
     
 #     html = f"""
@@ -231,7 +231,7 @@ TODO: Configure SMTP settings and uncomment to enable email notifications
 #       <hr style="border: none; border-top: 1px solid #ddd; margin: 20px 0;">
 #       <p style="color: #666; font-size: 12px;">
 #         Best regards,<br>
-#         OPT - OpenPenTest System
+#         RedScanAI System
 #       </p>
 #     </div>
 #   </body>

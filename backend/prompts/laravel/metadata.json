@@ -68,8 +68,9 @@
       "CVE: Rank Math SEO < 1.0.229 - Unauthenticated User and Term Metadata Insert/Update/Deletion",
       "WordPress: XML-RPC Enabled",
       "Web Security: Sensitive Paths in robots.txt",
-      "Missing Subresource Integrity"
+      "Missing Subresource Integrity",
+      "WAF/Firewall: WAF Detected"
     ]
   },
-  "total": 576
+  "total": 582
 }

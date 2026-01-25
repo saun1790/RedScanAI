@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# OPT - OpenPenTest - Tool Installation Script
+# RedScanAI - Tool Installation Script
 # Compatible with macOS, Ubuntu, Debian, Rocky Linux, and Kali Linux
 
 RED='\033[0;31m'
@@ -11,7 +11,7 @@ BOLD='\033[1m'
 NC='\033[0m' # No Color
 
 echo -e "${CYAN}${BOLD}╔═══════════════════════════════════════════════════════════════════╗${NC}"
-echo -e "${CYAN}${BOLD}║         OPT - OPENPENTEST - TOOL INSTALLATION SCRIPT             ║${NC}"
+echo -e "${CYAN}${BOLD}║         REDSCANAI - TOOL INSTALLATION SCRIPT             ║${NC}"
 echo -e "${CYAN}${BOLD}║       macOS | Ubuntu | Debian | Rocky Linux | Kali Linux          ║${NC}"
 echo -e "${CYAN}${BOLD}╚═══════════════════════════════════════════════════════════════════╝${NC}"
 echo ""

@@ -1,12 +1,12 @@
 {
   "cwe": null,
-  "vuln_type": "Security Misconfiguration: Missing HSTS Header",
-  "finding_summary": "Forces HTTPS connections",
+  "vuln_type": "XSS: XSS-Protection Header - Cross-Site Scripting",
+  "finding_summary": "Setting the XSS-Protection header is deprecated. Setting the header to anything other than `0` can actually introduce an XSS vulnerability.",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.3,
+    "confidence": 0.66,
     "explanation": "",
-    "poc": "Objective: Verify whether the Strict-Transport-Security header is actually missing on the live target.\n\nStep 1 \u2013 Check HSTS on the main HTTPS endpoint\n\nRequest:\n  GET / HTTP/1.1\n  Host: pentest-ground.com:5013\n  Connection: close\n  User-Agent: HSTS-Check\n\nUsing curl:\n  curl -i -k https://pentest-ground.com:5013/ -H \"User-Agent: HSTS-Check\"\n\nIn the response headers, look for:\n  Strict-Transport-Security: max-age=... [; includeSubDomains][; preload]\n\nThe finding is confirmed if **no** Strict-Transport-Security header is present in the response headers.\n\nStep 2 \u2013 Check HSTS on the GraphQL endpoint (sometimes headers differ by location)\n\nRequest:\n  GET /graphql HTTP/1.1\n  Host: pentest-ground.com:5013\n  Connection: close\n  User-Agent: HSTS-Check\n\nUsing curl:\n  curl -i -k https://pentest-ground.com:5013/graphql -H \"User-Agent: HSTS-Check\"\n\nAgain, confirm that there is no Strict-Transport-Security header in the response.\n\nStep 3 \u2013 Check redirect responses (if any)\n\nIf the site redirects from HTTP to HTTPS or from one path to another, also test:\n\n  curl -i -k http://pentest-ground.com:5013/ -H \"User-Agent: HSTS-Check\"\n\nFollow redirects manually (or with -L) and inspect the final HTTPS response. HSTS must be present on the final HTTPS response from the canonical host to be effective.\n\nIf all relevant 200/3xx responses from the primary HTTPS host lack the Strict-Transport-Security header, the misconfiguration is confirmed."
+    "poc": "Verification (not exploit): capture the raw response headers from a concrete endpoint and record the exact `X-XSS-Protection` value.\n\nSteps:\n1) Choose a likely affected endpoint (since scanner URL is `None`), such as `/Ui/Login` and `/`.\n2) Fetch the page and save the response headers.\n3) Confirm whether `X-XSS-Protection` is present and its exact value.\n\nEvidence to collect:\n- Full response status line and headers for the tested endpoint.\n- The exact `X-XSS-Protection` header line if present (or confirmation it is absent).\n\nWithout that captured evidence, the scanner\u2019s claim cannot be tied to the target, and no XSS PoC is applicable."
   },
-  "timestamp": "2026-01-04T05:06:47.220448+00:00"
+  "timestamp": "2026-01-25T03:30:53.414356+00:00"
 }

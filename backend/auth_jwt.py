@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-JWT Authentication utilities for OPT - OpenPenTest
+JWT Authentication utilities for RedScanAI
 Validates NextAuth JWT tokens from frontend
 """
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# OpenPenTest Docker Stop Script
+# RedScanAI Docker Stop Script
 
 set -e
 
@@ -11,7 +11,7 @@ YELLOW='\033[1;33m'
 NC='\033[0m'
 
 print_msg() {
-    echo -e "${GREEN}[OpenPenTest]${NC} $1"
+    echo -e "${GREEN}[RedScanAI]${NC} $1"
 }
 
 print_warn() {
@@ -21,7 +21,7 @@ print_warn() {
 # Change to docker directory
 cd "$(dirname "$0")"
 
-echo -e "${YELLOW}Stopping OpenPenTest services...${NC}"
+echo -e "${YELLOW}Stopping RedScanAI services...${NC}"
 echo ""
 
 # Stop services

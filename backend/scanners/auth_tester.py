@@ -161,12 +161,137 @@ class AuthTester:
     
     # ==================== INDIVIDUAL TESTS ====================
     
+    # Application-level lockout patterns (for detecting rate limiting in response body)
+    LOCKOUT_PATTERNS = [
+        r'(\d+)\s*(attempts?|tries?)\s*remaining',
+        r'account.*(locked|blocked|suspended|disabled)',
+        r'too many.*(requests?|attempts?|tries?|logins?)',
+        r'try again.*(in|after)\s*\d+',
+        r'(temporarily|temp)\s*(locked|blocked|disabled)',
+        r'lockout',
+        r'rate.?limit',
+        r'exceeded.*(limit|maximum|max)',
+        r'please wait',
+        r'slow down',
+        r'blocked.*(temporarily|for\s*\d+)',
+    ]
+    
+    # Common API login endpoints for SPAs
+    COMMON_API_LOGIN_ENDPOINTS = [
+        '/api/auth/login',
+        '/api/login',
+        '/api/v1/auth/login',
+        '/api/v1/login',
+        '/api/v2/auth/login',
+        '/api/users/login',
+        '/api/session',
+        '/api/sessions',
+        '/auth/login',
+        '/auth/signin',
+        '/login/api',
+        '/graphql',  # GraphQL often handles auth
+    ]
+    
+    async def _detect_spa(self, url: str) -> bool:
+        """
+        Detect if the URL serves a Single Page Application.
+        SPAs typically return the same HTML shell for all routes.
+        """
+        try:
+            async with self.session.get(url, ssl=False) as response:
+                if response.status != 200:
+                    return False
+                    
+                body = await response.text()
+                content_type = response.headers.get('Content-Type', '')
+                
+                # SPA indicators
+                spa_indicators = [
+                    'id="root"' in body or 'id="app"' in body,  # React/Vue mount points
+                    '<script src=' in body and '.js' in body,   # JS bundles
+                    'window.__INITIAL' in body,                  # SSR hydration
+                    'data-reactroot' in body,                    # React
+                    'ng-app' in body or 'ng-version' in body,   # Angular
+                    '__NEXT_DATA__' in body,                     # Next.js
+                    '<div id="__nuxt">' in body,                 # Nuxt.js
+                ]
+                
+                # If HTML response with SPA indicators, it's likely a SPA
+                if 'text/html' in content_type and sum(spa_indicators) >= 2:
+                    return True
+                    
+        except Exception as e:
+            logger.debug(f"SPA detection failed: {e}")
+        
+        return False
+    
+    async def _find_api_login_endpoint(self, frontend_url: str) -> Optional[str]:
+        """
+        Try to find the actual API login endpoint for a SPA.
+        Tests common API paths and returns the first one that accepts POST.
+        """
+        from urllib.parse import urlparse, urljoin
+        
+        parsed = urlparse(frontend_url)
+        base_url = f"{parsed.scheme}://{parsed.netloc}"
+        
+        for endpoint in self.COMMON_API_LOGIN_ENDPOINTS:
+            test_url = urljoin(base_url, endpoint)
+            try:
+                # Try OPTIONS or POST to see if endpoint exists
+                async with self.session.post(
+                    test_url,
+                    json={'email': 'test@test.com', 'password': 'test'},
+                    ssl=False,
+                    headers={'Content-Type': 'application/json'}
+                ) as response:
+                    # If we get anything other than 404/405, the endpoint exists
+                    if response.status not in (404, 405, 502, 503):
+                        logger.info(f"[+] Found API login endpoint: {test_url} (status {response.status})")
+                        return test_url
+            except Exception as e:
+                logger.debug(f"API endpoint check failed for {test_url}: {e}")
+                continue
+        
+        return None
+    
     async def _test_rate_limit(self, form: FormConfig, context: str):
         """
         Test if rate limiting is implemented
         Makes rapid requests and checks if any are blocked
+        
+        IMPROVED: Now checks both HTTP 429 AND response body for lockout messages
+        Also detects SPAs and tries common API endpoints
         """
         logger.info(f"Testing rate limit on {form.action}")
+        
+        # Detect if this is a SPA (Single Page Application)
+        # SPAs return HTML for all routes and the real login is via API
+        is_spa = await self._detect_spa(form.action)
+        
+        # If SPA, try to find the real API login endpoint
+        test_url = form.action
+        if is_spa:
+            api_endpoint = await self._find_api_login_endpoint(form.action)
+            if api_endpoint:
+                logger.info(f"[*] SPA detected, testing API endpoint: {api_endpoint}")
+                test_url = api_endpoint
+            else:
+                # SPA but couldn't find API - mark as inconclusive, not vulnerable
+                self.results.append(TestResult(
+                    test_name='rate_limit',
+                    vulnerable=False,
+                    severity='info',
+                    title=f'Rate Limiting Test Inconclusive (SPA Detected)',
+                    description=f'Target appears to be a Single Page Application. The login page ({form.action}) is just HTML/JS. Rate limiting should be tested on the actual API endpoint (e.g., /api/auth/login). Unable to auto-detect API endpoint.',
+                    evidence={
+                        'spa_detected': True,
+                        'frontend_url': form.action,
+                        'suggestion': 'Manually test the API login endpoint for rate limiting'
+                    },
+                    recommendation='Identify the API login endpoint and test rate limiting there. Common endpoints: /api/auth/login, /api/login, /api/v1/auth/login'
+                ))
+                return
         
         num_requests = 15
         results = []
@@ -184,44 +309,78 @@ class AuthTester:
                 
                 async with self.session.request(
                     form.method,
-                    form.action,
+                    test_url,
                     data=test_data,
                     allow_redirects=False,
                     ssl=False
                 ) as response:
+                    body = await response.text()
+                    
                     results.append({
                         'request': i + 1,
                         'status': response.status,
                         'time': time.time() - start_time
                     })
                     
-                    # Check for rate limit indicators
-                    if response.status == 429:
-                        # Rate limiting detected
+                    # Skip 405 Method Not Allowed (SPA serving HTML, not API)
+                    if response.status == 405:
                         self.results.append(TestResult(
                             test_name='rate_limit',
                             vulnerable=False,
                             severity='info',
-                            title='Rate Limiting Implemented',
+                            title=f'Rate Limiting Test Inconclusive (405 Method Not Allowed)',
+                            description=f'POST to {test_url} returned 405. This URL is likely serving static content (SPA) and not a real login API.',
+                            evidence={'status': 405, 'url': test_url},
+                            recommendation='Identify and test the actual API login endpoint for rate limiting.'
+                        ))
+                        return
+                    
+                    # Check for HTTP 429 rate limit
+                    if response.status == 429:
+                        self.results.append(TestResult(
+                            test_name='rate_limit',
+                            vulnerable=False,
+                            severity='info',
+                            title='Rate Limiting Implemented (HTTP 429)',
                             description=f'Rate limiting triggered after {i + 1} requests',
-                            evidence={'requests_before_block': i + 1, 'status_code': 429},
+                            evidence={'requests_before_block': i + 1, 'status_code': 429, 'method': 'http_status'},
                             recommendation='Rate limiting is properly configured.'
                         ))
                         return
                     
                     # Check for CAPTCHA trigger
-                    if response.status == 200:
-                        body = await response.text()
-                        if 'captcha' in body.lower() or 'recaptcha' in body.lower():
+                    if 'captcha' in body.lower() or 'recaptcha' in body.lower():
+                        self.results.append(TestResult(
+                            test_name='rate_limit',
+                            vulnerable=False,
+                            severity='info',
+                            title='CAPTCHA Triggered on Multiple Attempts',
+                            description=f'CAPTCHA appeared after {i + 1} requests',
+                            evidence={'requests_before_captcha': i + 1, 'method': 'captcha'},
+                            recommendation='Consider adding IP-based rate limiting as well.'
+                        ))
+                        return
+                    
+                    # NEW: Check for application-level lockout messages in response body
+                    for pattern in self.LOCKOUT_PATTERNS:
+                        match = re.search(pattern, body, re.IGNORECASE)
+                        if match:
+                            matched_text = match.group(0)
                             self.results.append(TestResult(
                                 test_name='rate_limit',
                                 vulnerable=False,
                                 severity='info',
-                                title='CAPTCHA Triggered on Multiple Attempts',
-                                description=f'CAPTCHA appeared after {i + 1} requests',
-                                evidence={'requests_before_captcha': i + 1},
-                                recommendation='Consider adding IP-based rate limiting as well.'
+                                title='Application-Level Rate Limiting Detected',
+                                description=f'Lockout message detected after {i + 1} requests: "{matched_text}"',
+                                evidence={
+                                    'requests_before_lockout': i + 1,
+                                    'lockout_message': matched_text,
+                                    'method': 'application_level',
+                                    'pattern_matched': pattern
+                                },
+                                recommendation='Application has rate limiting/lockout protection. Consider also adding HTTP 429 responses for API clients.'
                             ))
+                            logger.info(f"[+] Application-level rate limiting detected: {matched_text}")
                             return
                 
                 # Small delay between requests
@@ -238,11 +397,12 @@ class AuthTester:
             vulnerable=True,
             severity='high',
             title=f'No Rate Limiting on {context.replace("_", " ").title()}',
-            description=f'Made {num_requests} requests in {elapsed:.2f}s without being blocked',
+            description=f'Made {num_requests} requests in {elapsed:.2f}s without being blocked. No HTTP 429 or lockout messages detected.',
             evidence={
                 'total_requests': num_requests,
                 'elapsed_seconds': round(elapsed, 2),
-                'all_responses': results[-5:]  # Last 5 for brevity
+                'all_responses': results[-5:],
+                'checks_performed': ['http_429', 'captcha', 'lockout_patterns']
             },
             recommendation='Implement rate limiting (e.g., max 5 attempts per minute per IP). Use exponential backoff for repeated failures.'
         ))

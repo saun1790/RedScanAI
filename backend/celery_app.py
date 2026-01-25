@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Celery Application for OPT - OpenPenTest
+Celery Application for RedScanAI
 Handles background tasks for security scanning with retry logic and monitoring
 """
 
@@ -1152,6 +1152,7 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
             print(f"[SCAN {scan_id}] Phase 0: Intelligent Detection")
             update_progress('phase_00_intelligent_detection', 5)
             auditor.phase_00_intelligent_detection()
+            update_progress('phase_00_intelligent_detection', 10)  # Mark phase 0 complete
 
             print(f"[SCAN {scan_id}] Phase 1: Reconnaissance")
             update_progress('phase_01_reconnaissance', 15)

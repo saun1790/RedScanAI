@@ -18,7 +18,7 @@ def generate_2fa_secret() -> str:
     return pyotp.random_base32()
 
 
-def generate_qr_code(secret: str, user_email: str, issuer_name: str = "OpenPenTest") -> str:
+def generate_qr_code(secret: str, user_email: str, issuer_name: str = "RedScanAI") -> str:
     """
     Generate QR code as base64 string for TOTP setup
     

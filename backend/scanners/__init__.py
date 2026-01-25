@@ -55,6 +55,8 @@ from .openvas_scanner import OpenVASScanner
 from .waf_evasion import WAFEvasion
 from .wordpress_scanner import WordPressScanner
 from .zap_scanner import ZAPScanner
+from .source_map_analyzer import SourceMapAnalyzer, analyze_source_maps_sync
+from .exposed_config_analyzer import ExposedConfigAnalyzer, analyze_exposed_configs_sync
 
 __all__ = [
     'AdvancedSQLMap',
@@ -67,6 +69,10 @@ __all__ = [
     'WAFEvasion',
     'WordPressScanner',
     'ZAPScanner',
+    'SourceMapAnalyzer',
+    'analyze_source_maps_sync',
+    'ExposedConfigAnalyzer',
+    'analyze_exposed_configs_sync',
     'safe_subprocess_run',
 ]
 

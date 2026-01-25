@@ -11,8 +11,12 @@
       "Security Misconfiguration: Missing X-Content-Type-Options",
       "Security Misconfiguration: Missing X-Frame-Options",
       "Web Security: Active Test Finding",
-      "Web Security: Server Version Disclosure"
+      "Web Security: Server Version Disclosure",
+      "Sensitive Path Exposure",
+      "Web Security: Insecure Connection",
+      "HTTP Missing Security Headers",
+      "XSS: XSS-Protection Header - Cross-Site Scripting"
     ]
   },
-  "total": 35
+  "total": 42
 }

@@ -152,13 +152,13 @@ export default function Home() {
       <div className={`relative z-10 text-center space-y-3 max-w-5xl transition-opacity duration-300 ${status === 'loading' ? 'opacity-0' : 'opacity-100'}`}>
         {/* Logo */}
         <div className="flex justify-center">
-          <img src="/opt-logo.svg" alt="OpenPenTest Logo" className="w-52 h-52 md:w-72 md:h-72" />
+          <img src="/redscanai-logo.svg" alt="RedScanAI Logo" className="w-52 h-52 md:w-72 md:h-72" />
         </div>
 
         {/* Title with Glowing Effect */}
         <h1 className="text-4xl md:text-6xl font-bold tracking-tight">
           <span className="bg-clip-text text-transparent bg-gradient-to-r from-green-400 via-cyan-400 to-green-400 animate-gradient-x">
-            OpenPenTest
+            RedScanAI
           </span>
         </h1>
 

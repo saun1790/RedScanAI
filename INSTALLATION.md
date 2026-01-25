@@ -1,4 +1,4 @@
-# OpenPenTest (OPT) - Quick Installation Guide
+# RedScanAI - Quick Installation Guide
 
 ## Requirements
 
@@ -210,17 +210,17 @@ VALUES (
     UUID(),
     'Administrator',
     'admin',
-    'admin@openpentest.com',
+    'admin@redscanai.com',
     '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewY5GyYIBwtK112u',
     'SUPER_ADMIN',
-    'OpenPenTest',
+    'RedScanAI',
     1, 1, 100, NOW(), NOW()
 );
 EXIT;
 ```
 
 > **Default credentials:** 
-> - Email: `admin@openpentest.com` / Password: `admin123`
+> - Email: `admin@redscanai.com` / Password: `admin123`
 > - Username: `admin` / Password: `admin123`
 >
 > ⚠️ **Security**: Change this password immediately after first login.
@@ -393,7 +393,7 @@ sudo chmod 644 /etc/ssl/opt/fullchain.pem
 
 ### 14. Configure Nginx
 
-Create `/etc/nginx/sites-available/openpentest`:
+Create `/etc/nginx/sites-available/redscanai`:
 
 ```nginx
 # Redirect HTTP to HTTPS
@@ -480,7 +480,7 @@ server {
 
 ```bash
 # Enable site
-sudo ln -sf /etc/nginx/sites-available/openpentest /etc/nginx/sites-enabled/
+sudo ln -sf /etc/nginx/sites-available/redscanai /etc/nginx/sites-enabled/
 
 # Remove default site (optional)
 sudo rm -f /etc/nginx/sites-enabled/default
@@ -498,8 +498,8 @@ sudo systemctl enable nginx
 Set correct ownership and permissions for production:
 
 ```bash
-# Assume installation at /opt/openpentest
-cd /opt/openpentest
+# Assume installation at /opt/redscanai
+cd /opt/redscanai
 
 # Set ownership (www-data for Ubuntu/Debian, nginx for RHEL/Rocky)
 sudo chown -R www-data:www-data .
@@ -556,19 +556,19 @@ npm run build
 
 ### 18. Systemd Services (Optional)
 
-Create `/etc/systemd/system/openpentest-backend.service`:
+Create `/etc/systemd/system/redscanai-backend.service`:
 
 ```ini
 [Unit]
-Description=OpenPenTest Backend API
+Description=RedScanAI Backend API
 After=network.target mysql.service redis.service
 
 [Service]
 Type=simple
 User=www-data
-WorkingDirectory=/opt/openpentest/backend
-Environment=PATH=/opt/openpentest/backend/venv/bin
-ExecStart=/opt/openpentest/backend/venv/bin/uvicorn api_server:app --host 127.0.0.1 --port 8000 --workers 4
+WorkingDirectory=/opt/redscanai/backend
+Environment=PATH=/opt/redscanai/backend/venv/bin
+ExecStart=/opt/redscanai/backend/venv/bin/uvicorn api_server:app --host 127.0.0.1 --port 8000 --workers 4
 Restart=always
 RestartSec=5
 
@@ -576,19 +576,19 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-Create `/etc/systemd/system/openpentest-celery.service`:
+Create `/etc/systemd/system/redscanai-celery.service`:
 
 ```ini
 [Unit]
-Description=OpenPenTest Celery Worker
+Description=RedScanAI Celery Worker
 After=network.target redis.service
 
 [Service]
 Type=simple
 User=www-data
-WorkingDirectory=/opt/openpentest/backend
-Environment=PATH=/opt/openpentest/backend/venv/bin
-ExecStart=/opt/openpentest/backend/venv/bin/celery -A celery_app worker --loglevel=info -B
+WorkingDirectory=/opt/redscanai/backend
+Environment=PATH=/opt/redscanai/backend/venv/bin
+ExecStart=/opt/redscanai/backend/venv/bin/celery -A celery_app worker --loglevel=info -B
 Restart=always
 RestartSec=5
 
@@ -596,17 +596,17 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-Create `/etc/systemd/system/openpentest-frontend.service`:
+Create `/etc/systemd/system/redscanai-frontend.service`:
 
 ```ini
 [Unit]
-Description=OpenPenTest Frontend (Next.js)
+Description=RedScanAI Frontend (Next.js)
 After=network.target
 
 [Service]
 Type=simple
 User=www-data
-WorkingDirectory=/opt/openpentest/frontend
+WorkingDirectory=/opt/redscanai/frontend
 Environment=PATH=/usr/bin:/usr/local/bin
 Environment=NODE_ENV=production
 ExecStart=/usr/bin/npm run start
@@ -623,8 +623,8 @@ Enable and start services:
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable openpentest-backend openpentest-celery openpentest-frontend
-sudo systemctl start openpentest-backend openpentest-celery openpentest-frontend
+sudo systemctl enable redscanai-backend redscanai-celery redscanai-frontend
+sudo systemctl start redscanai-backend redscanai-celery redscanai-frontend
 ```
 
 ### 19. Service Management Commands
@@ -634,61 +634,61 @@ Once services are installed, you can manage them with these commands:
 #### Ubuntu/Debian
 ```bash
 # Start all services
-sudo service openpentest-backend start
-sudo service openpentest-celery start
-sudo service openpentest-frontend start
+sudo service redscanai-backend start
+sudo service redscanai-celery start
+sudo service redscanai-frontend start
 
 # Stop all services
-sudo service openpentest-backend stop
-sudo service openpentest-celery stop
-sudo service openpentest-frontend stop
+sudo service redscanai-backend stop
+sudo service redscanai-celery stop
+sudo service redscanai-frontend stop
 
 # Restart all services
-sudo service openpentest-backend restart
-sudo service openpentest-celery restart
-sudo service openpentest-frontend restart
+sudo service redscanai-backend restart
+sudo service redscanai-celery restart
+sudo service redscanai-frontend restart
 
 # Check status
-sudo service openpentest-backend status
-sudo service openpentest-celery status
-sudo service openpentest-frontend status
+sudo service redscanai-backend status
+sudo service redscanai-celery status
+sudo service redscanai-frontend status
 ```
 
 #### Rocky Linux/RHEL
 ```bash
 # Start all services
-sudo systemctl start openpentest-backend
-sudo systemctl start openpentest-celery
-sudo systemctl start openpentest-frontend
+sudo systemctl start redscanai-backend
+sudo systemctl start redscanai-celery
+sudo systemctl start redscanai-frontend
 
 # Stop all services
-sudo systemctl stop openpentest-backend
-sudo systemctl stop openpentest-celery
-sudo systemctl stop openpentest-frontend
+sudo systemctl stop redscanai-backend
+sudo systemctl stop redscanai-celery
+sudo systemctl stop redscanai-frontend
 
 # Restart all services
-sudo systemctl restart openpentest-backend
-sudo systemctl restart openpentest-celery
-sudo systemctl restart openpentest-frontend
+sudo systemctl restart redscanai-backend
+sudo systemctl restart redscanai-celery
+sudo systemctl restart redscanai-frontend
 
 # Check status
-sudo systemctl status openpentest-backend
-sudo systemctl status openpentest-celery
-sudo systemctl status openpentest-frontend
+sudo systemctl status redscanai-backend
+sudo systemctl status redscanai-celery
+sudo systemctl status redscanai-frontend
 
 # View logs
-sudo journalctl -u openpentest-backend -f
-sudo journalctl -u openpentest-celery -f
-sudo journalctl -u openpentest-frontend -f
+sudo journalctl -u redscanai-backend -f
+sudo journalctl -u redscanai-celery -f
+sudo journalctl -u redscanai-frontend -f
 ```
 
 #### Quick Restart All (after code updates)
 ```bash
 # Ubuntu/Debian
-sudo service openpentest-backend restart && sudo service openpentest-celery restart && sudo service openpentest-frontend restart
+sudo service redscanai-backend restart && sudo service redscanai-celery restart && sudo service redscanai-frontend restart
 
 # Rocky Linux/RHEL
-sudo systemctl restart openpentest-backend openpentest-celery openpentest-frontend
+sudo systemctl restart redscanai-backend redscanai-celery redscanai-frontend
 ```
 
 ---
@@ -739,7 +739,7 @@ cd docker
 **Access:**
 - Frontend: http://localhost:3000
 - API Docs: http://localhost:8000/docs
-- Credentials: `admin@openpentest.com` / `admin123`
+- Credentials: `admin@redscanai.com` / `admin123`
 
 ---
 
@@ -932,7 +932,7 @@ docker-compose up -d
 
 #### 3. Add Nginx Reverse Proxy
 
-Create `/etc/nginx/sites-available/openpentest`:
+Create `/etc/nginx/sites-available/redscanai`:
 
 ```nginx
 server {
@@ -961,7 +961,7 @@ server {
 Enable and restart:
 
 ```bash
-sudo ln -s /etc/nginx/sites-available/openpentest /etc/nginx/sites-enabled/
+sudo ln -s /etc/nginx/sites-available/redscanai /etc/nginx/sites-enabled/
 sudo nginx -t
 sudo systemctl restart nginx
 ```

@@ -1,10 +1,10 @@
-# OPT - OpenPenTest
+# RedScanAI - RedScanAI
 
 **Enterprise-grade AI-powered vulnerability scanner with automated penetration testing, intelligent analysis, and comprehensive security reporting.**
 
-## 🎯 What is OpenPenTest?
+## 🎯 What is RedScanAI?
 
-OpenPenTest is a complete security testing platform that combines **15+ industry-standard security tools** with **Multi-AI analysis** to automatically discover, analyze, and report vulnerabilities in web applications. Built for security professionals, DevOps teams, and organizations requiring continuous security testing.
+RedScanAI is a complete security testing platform that combines **15+ industry-standard security tools** with **Multi-AI analysis** to automatically discover, analyze, and report vulnerabilities in web applications. Built for security professionals, DevOps teams, and organizations requiring continuous security testing.
 
 ### Key Capabilities
 
@@ -200,7 +200,7 @@ frontend/
 
 **GNU Affero General Public License v3.0 (AGPL-3.0)**
 
-OpenPenTest is free and open-source software licensed under AGPL-3.0. This means:
+RedScanAI is free and open-source software licensed under AGPL-3.0. This means:
 
 ✅ **You CAN:**
 - Use it for personal or commercial purposes

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-OPT - OpenPenTest - FastAPI Backend Server
+RedScanAI - FastAPI Backend Server
 Provides REST API for frontend to interact with security scanners
 """
 
@@ -60,7 +60,7 @@ import bcrypt
 # ============================================================================
 
 API_VERSION = "4.0"
-API_TITLE = "OPT - OpenPenTest API"
+API_TITLE = "RedScanAI API"
 API_DESCRIPTION = "REST API for comprehensive web security auditing with AI analysis"
 
 # Get configuration from environment
@@ -199,10 +199,11 @@ class ScanRequest(BaseModel):
                 parsed = urlparse(v)
                 if not parsed.netloc:
                     raise ValueError('Invalid URL format')
-                # Prevent SSRF to localhost/internal IPs
-                netloc = parsed.netloc.split(':')[0]  # Remove port
-                if netloc in ['localhost', '127.0.0.1', '0.0.0.0'] or netloc.startswith('192.168.') or netloc.startswith('10.') or netloc.startswith('172.'):
-                    raise ValueError('Scanning localhost or private IPs is not allowed for security reasons')
+                # Note: localhost/private IP check disabled for local development
+                # In production, uncomment this to prevent SSRF attacks
+                # netloc = parsed.netloc.split(':')[0]
+                # if netloc in ['localhost', '127.0.0.1', '0.0.0.0'] or netloc.startswith('192.168.') or netloc.startswith('10.') or netloc.startswith('172.'):
+                #     raise ValueError('Scanning localhost or private IPs is not allowed for security reasons')
             except Exception as e:
                 raise ValueError(f'Invalid URL format: {str(e)}')
         else:
@@ -211,9 +212,9 @@ class ScanRequest(BaseModel):
             # IP: numbers and dots
             if not re.match(r'^[a-zA-Z0-9]([a-zA-Z0-9\-\.]+)?[a-zA-Z0-9]$', v):
                 raise ValueError('Invalid domain or IP format')
-            # Prevent localhost/internal
-            if v in ['localhost', '127.0.0.1', '0.0.0.0'] or v.startswith('192.168.') or v.startswith('10.') or v.startswith('172.'):
-                raise ValueError('Scanning localhost or private IPs is not allowed for security reasons')
+            # Note: localhost/private IP check disabled for local development
+            # if v in ['localhost', '127.0.0.1', '0.0.0.0'] or v.startswith('192.168.') or v.startswith('10.') or v.startswith('172.'):
+            #     raise ValueError('Scanning localhost or private IPs is not allowed for security reasons')
         
         # Max length check
         if len(v) > 255:
@@ -4257,7 +4258,7 @@ async def approve_or_reject_user(
         # TODO: Send approval email
         # send_email(
         #     to=user.email,
-        #     subject="Account Approved - OPT OpenPenTest",
+        #     subject="Account Approved - RedScanAI",
         #     body=f"Hi {user.name}, your account has been approved! You can now log in."
         # )
         
@@ -4294,7 +4295,7 @@ async def approve_or_reject_user(
         # TODO: Send rejection email
         # send_email(
         #     to=user_email,
-        #     subject="Account Registration Rejected - OPT OpenPenTest",
+        #     subject="Account Registration Rejected - RedScanAI",
         #     body=f"Hi {user_name}, unfortunately your account registration was not approved.\n\nReason: {approval_request.rejectionReason or 'No reason provided'}"
         # )
         
@@ -4455,7 +4456,7 @@ async def register_user(
     # Example:
     # send_email(
     #     to=new_user.email,
-    #     subject="Account Pending Approval - OPT OpenPenTest",
+    #     subject="Account Pending Approval - RedScanAI",
     #     body=f"Hi {new_user.name}, your account has been created but requires admin approval."
     # )
     
@@ -5163,7 +5164,7 @@ async def execute_console_command(
     
     config = ALLOWED_COMMANDS[command]
     
-    # SECURITY: Block localhost targets to prevent scanning the OpenPenTest server itself
+    # SECURITY: Block localhost targets to prevent scanning the RedScanAI server itself
     BLOCKED_LOCALHOST = [
         'localhost',
         '127.0.0.1',
@@ -5726,7 +5727,7 @@ if __name__ == "__main__":
 
     print(f"""
 ╔═══════════════════════════════════════════════════════════════════╗
-║           OPT - OPENPENTEST API SERVER v{API_VERSION}                ║
+║           REDSCANAI API SERVER v{API_VERSION}                ║
 ║                    FastAPI Backend Service                        ║
 ╚═══════════════════════════════════════════════════════════════════╝
 

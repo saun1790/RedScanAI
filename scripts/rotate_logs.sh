@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Log rotation script for OpenPenTest
+# Log rotation script for RedScanAI
 # Rotates logs when they exceed 10MB and keeps last 5 rotations
 
 LOG_DIR="/Users/saloaun/vulnerabilidades/logs"
@@ -41,7 +41,7 @@ rotate_log() {
     fi
 }
 
-echo "OpenPenTest Log Rotation"
+echo "RedScanAI Log Rotation"
 echo "========================"
 echo ""
 

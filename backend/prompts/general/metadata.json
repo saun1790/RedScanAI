@@ -33,8 +33,9 @@
       "Local File Inclusion (LFI)",
       "Cross-Site Scripting (XSS)",
       "Certificate Name Mismatch",
-      "Web Security: Exposed Admin Panel"
+      "Web Security: Exposed Admin Panel",
+      "HTTP Missing Security Headers"
     ]
   },
-  "total": 149
+  "total": 176
 }

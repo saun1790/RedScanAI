@@ -1,10 +1,10 @@
 #!/bin/bash
-# Generate secure keys for OpenPenTest
+# Generate secure keys for RedScanAI
 # Run this before starting Docker if you want to manually review keys
 
 set -e
 
-echo "🔐 Generating secure keys for OpenPenTest..."
+echo "🔐 Generating secure keys for RedScanAI..."
 echo ""
 
 # Generate SECRET_KEY (64 character hex string)

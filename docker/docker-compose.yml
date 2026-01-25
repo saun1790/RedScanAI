@@ -5,7 +5,7 @@ services:
   # To disable: comment out this service or use: docker-compose up -d --scale mysql=0
   mysql:
     image: mysql:8.0
-    container_name: openpentest-mysql
+    container_name: redscanai-mysql
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root123}
@@ -20,7 +20,7 @@ services:
     ports:
       - "${DB_PORT:-3306}:3306"
     networks:
-      - openpentest-network
+      - redscanai-network
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-root123}"]
       interval: 10s
@@ -32,7 +32,7 @@ services:
   # Redis Cache (for Celery and session management)
   redis:
     image: redis:7-alpine
-    container_name: openpentest-redis
+    container_name: redscanai-redis
     restart: unless-stopped
     command: redis-server --appendonly yes
     ports:
@@ -40,7 +40,7 @@ services:
     volumes:
       - redis_data:/data
     networks:
-      - openpentest-network
+      - redscanai-network
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -52,7 +52,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.backend
-    container_name: openpentest-backend
+    container_name: redscanai-backend
     restart: unless-stopped
     environment:
       # Database Configuration (use external DB by setting DB_HOST in .env)
@@ -102,7 +102,7 @@ services:
       # Mount backend code for development (comment out for production)
       # - ../backend:/app
     networks:
-      - openpentest-network
+      - redscanai-network
     depends_on:
       redis:
         condition: service_healthy
@@ -123,7 +123,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.backend
-    container_name: openpentest-celery
+    container_name: redscanai-celery
     restart: unless-stopped
     command: ["/app/venv/bin/celery", "-A", "celery_app", "worker", "--loglevel=info", "-B"]
     environment:
@@ -159,7 +159,7 @@ services:
       # Mount backend code for development (comment out for production)
       # - ../backend:/app
     networks:
-      - openpentest-network
+      - redscanai-network
     depends_on:
       redis:
         condition: service_healthy
@@ -174,7 +174,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.frontend
-    container_name: openpentest-frontend
+    container_name: redscanai-frontend
     restart: unless-stopped
     environment:
       # Database URL for Prisma/NextAuth (use external DB by setting DB_HOST in .env)
@@ -194,7 +194,7 @@ services:
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
     networks:
-      - openpentest-network
+      - redscanai-network
     depends_on:
       - backend
       # Note: If using local MySQL (profile: local-db), it will auto-wait for it
@@ -206,16 +206,16 @@ services:
       start_period: 60s
 
 networks:
-  openpentest-network:
+  redscanai-network:
     driver: bridge
-    name: openpentest-network
+    name: redscanai-network
 
 volumes:
   mysql_data:
-    name: openpentest-mysql-data
+    name: redscanai-mysql-data
   redis_data:
-    name: openpentest-redis-data
+    name: redscanai-redis-data
   scan_results:
-    name: openpentest-scan-results
+    name: redscanai-scan-results
   scan_logs:
-    name: openpentest-scan-logs
+    name: redscanai-scan-logs

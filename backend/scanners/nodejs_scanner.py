@@ -231,8 +231,190 @@ class NodeJSScanner:
                 pass
 
     def check_npm_vulnerabilities(self, dependencies):
-        """Check for known vulnerable npm packages"""
+        """Check for known vulnerable npm packages using npm audit API"""
         print("[*] Checking for vulnerable npm packages...")
+        
+        # First try the npm audit API for real-time vulnerability data
+        api_results = self._query_npm_audit_api(dependencies)
+        
+        if api_results:
+            print(f"[+] npm audit API returned {len(api_results)} vulnerabilities")
+            for vuln in api_results:
+                self._add_vuln(**vuln)
+            return
+        
+        # Fallback to hardcoded list if API fails
+        print("[!] npm audit API unavailable, using local vulnerability database")
+        self._check_npm_vulnerabilities_local(dependencies)
+    
+    def _query_npm_audit_api(self, dependencies):
+        """
+        Run npm audit using the npm CLI (more reliable than HTTP API).
+        
+        Requirements: Node.js 18+ must be installed (already a project dependency).
+        
+        This creates a temporary package.json, runs `npm audit --json`, and parses results.
+        Falls back to local database if npm is not available.
+        """
+        import tempfile
+        import subprocess
+        import os
+        
+        if not dependencies:
+            return None
+        
+        # Check if npm is available
+        try:
+            result = subprocess.run(['npm', '--version'], capture_output=True, text=True, timeout=5)
+            if result.returncode != 0:
+                print("[!] npm not found, using local vulnerability database")
+                return None
+            npm_version = result.stdout.strip()
+            print(f"[*] Using npm {npm_version} for vulnerability audit")
+        except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+            print(f"[!] npm not available: {e}, using local database")
+            return None
+        
+        # Create temporary directory with package.json
+        try:
+            with tempfile.TemporaryDirectory(prefix='npm_audit_') as tmpdir:
+                # Build package.json
+                package_json = {
+                    "name": "security-audit-target",
+                    "version": "1.0.0",
+                    "dependencies": {}
+                }
+                
+                # Format dependencies properly
+                for pkg, ver in dependencies.items():
+                    # Clean version string (remove ^, ~, >=, etc.)
+                    clean_ver = str(ver)
+                    for prefix in ['^', '~', '>=', '<=', '>', '<', '=']:
+                        clean_ver = clean_ver.replace(prefix, '')
+                    clean_ver = clean_ver.split(' ')[0]  # Handle ranges
+                    
+                    if clean_ver and clean_ver[0].isdigit():
+                        package_json["dependencies"][pkg] = clean_ver
+                
+                if not package_json["dependencies"]:
+                    print("[!] No valid dependencies to audit")
+                    return None
+                
+                # Write package.json
+                import json
+                package_path = os.path.join(tmpdir, 'package.json')
+                with open(package_path, 'w') as f:
+                    json.dump(package_json, f)
+                
+                # Also create empty package-lock.json to avoid npm install
+                lock_path = os.path.join(tmpdir, 'package-lock.json')
+                lock_content = {
+                    "name": "security-audit-target",
+                    "version": "1.0.0",
+                    "lockfileVersion": 3,
+                    "requires": True,
+                    "packages": {
+                        "": {
+                            "name": "security-audit-target",
+                            "version": "1.0.0",
+                            "dependencies": package_json["dependencies"]
+                        }
+                    }
+                }
+                # Add each dependency as a package
+                for pkg, ver in package_json["dependencies"].items():
+                    lock_content["packages"][f"node_modules/{pkg}"] = {
+                        "version": ver,
+                        "resolved": f"https://registry.npmjs.org/{pkg}/-/{pkg}-{ver}.tgz"
+                    }
+                
+                with open(lock_path, 'w') as f:
+                    json.dump(lock_content, f)
+                
+                # Run npm audit
+                print(f"[*] Running npm audit on {len(package_json['dependencies'])} dependencies...")
+                result = subprocess.run(
+                    ['npm', 'audit', '--json'],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    cwd=tmpdir
+                )
+                
+                # npm audit returns non-zero if vulnerabilities found, so don't check returncode
+                if not result.stdout:
+                    print("[!] npm audit returned no output")
+                    return None
+                
+                # Parse JSON output
+                try:
+                    audit_data = json.loads(result.stdout)
+                except json.JSONDecodeError as e:
+                    print(f"[!] Failed to parse npm audit output: {e}")
+                    return None
+                
+                vulnerabilities = []
+                
+                # npm audit v7+ format (npm 7+)
+                if 'vulnerabilities' in audit_data:
+                    for pkg_name, vuln_info in audit_data.get('vulnerabilities', {}).items():
+                        severity = vuln_info.get('severity', 'unknown').upper()
+                        if severity == 'MODERATE':
+                            severity = 'MEDIUM'
+                        
+                        # Get CVE from via array
+                        cves = []
+                        for via in vuln_info.get('via', []):
+                            if isinstance(via, dict):
+                                cves.extend(via.get('cve', []) if isinstance(via.get('cve'), list) else [via.get('cve', 'N/A')])
+                        
+                        vulnerabilities.append({
+                            'vuln_type': 'Vulnerable NPM Package',
+                            'severity': severity,
+                            'description': f"{pkg_name}@{vuln_info.get('range', 'unknown')}: {vuln_info.get('title', 'Vulnerability detected')}",
+                            'evidence': f"npm audit found {vuln_info.get('severity')} severity issue",
+                            'confidence': 'high',
+                            'source': 'npm audit (CLI)',
+                            'recommendation': vuln_info.get('fixAvailable', {}).get('name', f'Update {pkg_name}') if isinstance(vuln_info.get('fixAvailable'), dict) else f'Update {pkg_name}',
+                            'cve': ', '.join(filter(None, cves)) or 'N/A',
+                            'url': ''
+                        })
+                
+                # npm audit v6 format (older npm)
+                elif 'advisories' in audit_data:
+                    for advisory_id, advisory in audit_data.get('advisories', {}).items():
+                        severity = advisory.get('severity', 'unknown').upper()
+                        if severity == 'MODERATE':
+                            severity = 'MEDIUM'
+                        
+                        vulnerabilities.append({
+                            'vuln_type': 'Vulnerable NPM Package',
+                            'severity': severity,
+                            'description': f"{advisory.get('module_name', 'unknown')}@{advisory.get('vulnerable_versions', 'unknown')}: {advisory.get('title', 'Unknown vulnerability')}",
+                            'evidence': f"Advisory ID: {advisory_id}",
+                            'confidence': 'high',
+                            'source': 'npm audit (CLI)',
+                            'recommendation': advisory.get('recommendation', f"Update {advisory.get('module_name')}"),
+                            'cve': ', '.join(advisory.get('cves', ['N/A'])),
+                            'url': advisory.get('url', '')
+                        })
+                
+                if vulnerabilities:
+                    print(f"[+] npm audit found {len(vulnerabilities)} vulnerabilities")
+                else:
+                    print("[*] npm audit found no vulnerabilities")
+                
+                return vulnerabilities if vulnerabilities else None
+                
+        except subprocess.TimeoutExpired:
+            print("[!] npm audit timed out after 60s")
+            return None
+        except Exception as e:
+            print(f"[!] npm audit failed: {e}")
+            return None
+    
+    def _check_npm_vulnerabilities_local(self, dependencies):
+        """Fallback: Check against local known vulnerable packages database"""
 
         # Known vulnerable packages (examples - in production, query npm audit API)
         vulnerable_packages = {
@@ -270,6 +452,42 @@ class NodeJSScanner:
                 'versions': ['< 3.5.0'],
                 'cve': 'CVE-2020-11023 - XSS',
                 'severity': 'MEDIUM'
+            },
+            # Added more common vulnerable packages
+            'jsonwebtoken': {
+                'versions': ['< 9.0.0'],
+                'cve': 'CVE-2022-23529 - Insecure Default',
+                'severity': 'HIGH'
+            },
+            'qs': {
+                'versions': ['< 6.10.3'],
+                'cve': 'CVE-2022-24999 - Prototype Pollution',
+                'severity': 'HIGH'
+            },
+            'marked': {
+                'versions': ['< 4.0.10'],
+                'cve': 'CVE-2022-21680 - ReDoS',
+                'severity': 'HIGH'
+            },
+            'glob-parent': {
+                'versions': ['< 5.1.2'],
+                'cve': 'CVE-2020-28469 - ReDoS',
+                'severity': 'HIGH'
+            },
+            'semver': {
+                'versions': ['< 7.5.2'],
+                'cve': 'CVE-2022-25883 - ReDoS',
+                'severity': 'MEDIUM'
+            },
+            'word-wrap': {
+                'versions': ['< 1.2.4'],
+                'cve': 'CVE-2023-26115 - ReDoS',
+                'severity': 'MEDIUM'
+            },
+            'elliptic': {
+                'versions': ['< 6.5.4'],
+                'cve': 'CVE-2020-28498 - Cryptographic Issues',
+                'severity': 'HIGH'
             }
         }
 

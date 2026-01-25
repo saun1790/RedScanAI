@@ -1,6 +1,6 @@
-# OpenPenTest - Docker Deployment
+# RedScanAI - Docker Deployment
 
-Complete Docker setup for OpenPenTest with all dependencies, tools, and services.
+Complete Docker setup for RedScanAI with all dependencies, tools, and services.
 
 ## 📦 What's Included
 
@@ -169,7 +169,7 @@ curl http://localhost:8000/health
 
 | Service | URL | Credentials |
 |---------|-----|-------------|
-| **Frontend** | http://localhost:3000 | admin@openpentest.com / admin123 |
+| **Frontend** | http://localhost:3000 | admin@redscanai.com / admin123 |
 | **API Docs** | http://localhost:8000/docs | - |
 | **Health** | http://localhost:8000/health | - |
 
@@ -226,10 +226,10 @@ VALUES (
     UUID(),
     'Administrator',
     'admin',
-    'admin@openpentest.com',
+    'admin@redscanai.com',
     '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewY5GyYIBwtK112u',
     'SUPER_ADMIN',
-    'OpenPenTest',
+    'RedScanAI',
     1, 1, 100, NOW(), NOW()
 );
 EXIT;

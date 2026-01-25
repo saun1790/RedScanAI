@@ -1,6 +1,6 @@
 # 🔐 Security Keys Management
 
-OpenPenTest requires 3 secure keys for encryption and authentication:
+RedScanAI requires 3 secure keys for encryption and authentication:
 
 1. **SECRET_KEY**: Backend API authentication and session management
 2. **NEXTAUTH_SECRET**: NextAuth JWT token signing
@@ -38,7 +38,7 @@ cd docker
 
 **Output:**
 ```
-🔐 Generating secure keys for OpenPenTest...
+🔐 Generating secure keys for RedScanAI...
 
 1. SECRET_KEY (Backend API):
    a1b2c3d4e5f6...
@@ -245,7 +245,7 @@ cp docker/.env docker/.env.backup.$(date +%Y%m%d)
 gpg -c docker/.env.backup.20260106
 ```
 
-**Q: Can I use the same keys in multiple OpenPenTest instances?**
+**Q: Can I use the same keys in multiple RedScanAI instances?**
 A: Only if they share the same database and users. Otherwise, use different keys per instance.
 
 ---

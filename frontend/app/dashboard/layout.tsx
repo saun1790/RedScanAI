@@ -133,12 +133,12 @@ export default function DashboardLayout({
         {/* Logo */}
         <div className="h-14 flex items-center px-5 border-b border-slate-800 dark:border-slate-700">
           <img 
-            src="/opt-logo.svg" 
-            alt="OPT Logo" 
+            src="/redscanai-logo.svg" 
+            alt="RedScanAI Logo" 
             className={`${sidebarCollapsed ? 'h-10 w-10 mx-auto' : 'h-8 w-8'}`} 
           />
           {!sidebarCollapsed && (
-            <span className="ml-2.5 text-lg font-bold">OpenPenTest</span>
+            <span className="ml-2.5 text-lg font-bold">RedScanAI</span>
           )}
           <button 
             onClick={() => setSidebarOpen(false)}
@@ -469,7 +469,7 @@ export default function DashboardLayout({
           </button>
           <div className="flex items-center ml-4">
             <Shield className={`h-7 w-7 ${theme === 'dark' ? 'text-green-500' : 'text-purple-600'}`} />
-            <span className="ml-2 text-lg font-bold text-slate-900 dark:text-white">OPT</span>
+            <span className="ml-2 text-lg font-bold text-slate-900 dark:text-white">RedScanAI</span>
           </div>
         </header>
 

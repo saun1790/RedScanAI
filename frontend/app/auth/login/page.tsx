@@ -279,7 +279,7 @@ export default function LoginPage() {
       <Card className="w-full max-w-md bg-gray-900/90 border-gray-800 backdrop-blur-sm relative z-10">
         <CardHeader className="space-y-1">
           <CardTitle className="text-2xl text-center bg-clip-text text-transparent bg-gradient-to-r from-green-400 to-cyan-400">
-            OpenPenTest
+            RedScanAI
           </CardTitle>
           <CardDescription className="text-center text-gray-400">
             {requires2FA ? 'Enter your 2FA code' : 'Sign in to your account to continue'}

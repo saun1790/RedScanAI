@@ -44,11 +44,14 @@ try:
     from scanners.springboot_scanner import SpringBootScanner
     from scanners.django_scanner import DjangoScanner
     from scanners.flask_scanner import FlaskScanner
+    # New v7.0 scanners - Enhanced detection
+    from scanners.source_map_analyzer import SourceMapAnalyzer, analyze_source_maps_sync
+    from scanners.exposed_config_analyzer import ExposedConfigAnalyzer, analyze_exposed_configs_sync
     from ai_vulnerability_analyzer import AIVulnerabilityAnalyzer
     INTELLIGENT_SCANNERS_AVAILABLE = True
-except ImportError:
+except ImportError as e:
     INTELLIGENT_SCANNERS_AVAILABLE = False
-    print("[!] Warning: Intelligent scanners not found, some features will be limited")
+    print(f"[!] Warning: Intelligent scanners not found ({e}), some features will be limited")
 
 class Colors:
     RED = '\033[91m'
@@ -918,6 +921,75 @@ class OWASPAuditor:
             except Exception as e:
                 print(f"{Colors.RED}[!] sslyze failed: {e} - Continuing{Colors.RESET}")
                 phase_results['ssl_test'] = {'success': False, 'error': str(e)}
+
+        # 2.4 Source Map Analysis (v7.0) - Check for exposed .map files and analyze for secrets
+        print(f"\n{Colors.CYAN}[*] Checking for exposed source maps...{Colors.RESET}")
+        try:
+            source_map_results = analyze_source_maps_sync(self.target, timeout=30)
+            
+            if source_map_results.get('source_maps_found', 0) > 0:
+                print(f"{Colors.YELLOW}[!] Found {source_map_results['source_maps_found']} exposed source maps!{Colors.RESET}")
+                
+                # Convert findings to vulnerability format
+                for finding in source_map_results.get('findings', []):
+                    self.vulnerabilities.append({
+                        'type': finding['finding_type'],
+                        'severity': finding['severity'],
+                        'description': finding['description'],
+                        'evidence': finding['evidence'],
+                        'url': finding.get('file_path', self.target),
+                        'recommendation': finding['recommendation'],
+                        'source': 'SourceMapAnalyzer',
+                        'confidence': 'high'
+                    })
+                
+                phase_results['source_maps'] = {
+                    'success': True,
+                    'maps_found': source_map_results['source_maps_found'],
+                    'findings': len(source_map_results.get('findings', []))
+                }
+                print(f"{Colors.GREEN}[✓] Source map analysis: {len(source_map_results.get('findings', []))} security findings{Colors.RESET}")
+            else:
+                print(f"{Colors.GREEN}[✓] No exposed source maps found{Colors.RESET}")
+                phase_results['source_maps'] = {'success': True, 'maps_found': 0, 'findings': 0}
+        except Exception as e:
+            print(f"{Colors.RED}[!] Source map analysis failed: {e}{Colors.RESET}")
+            phase_results['source_maps'] = {'success': False, 'error': str(e)}
+
+        # 2.5 Exposed Config Analysis (v7.0) - Check for exposed .env, nginx.conf, docker-compose.yml
+        print(f"\n{Colors.CYAN}[*] Checking for exposed configuration files...{Colors.RESET}")
+        try:
+            config_results = analyze_exposed_configs_sync(self.target, timeout=30)
+            
+            if config_results.get('files_exposed', 0) > 0:
+                print(f"{Colors.YELLOW}[!] Found {config_results['files_exposed']} exposed config files!{Colors.RESET}")
+                
+                # Convert findings to vulnerability format
+                for finding in config_results.get('findings', []):
+                    self.vulnerabilities.append({
+                        'type': finding['finding_type'],
+                        'severity': finding['severity'],
+                        'description': finding['description'],
+                        'evidence': finding['evidence'],
+                        'url': finding.get('file_url', self.target),
+                        'recommendation': finding['recommendation'],
+                        'source': 'ExposedConfigAnalyzer',
+                        'confidence': 'high',
+                        'cwe': finding.get('cwe')
+                    })
+                
+                phase_results['exposed_configs'] = {
+                    'success': True,
+                    'files_exposed': config_results['files_exposed'],
+                    'findings': len(config_results.get('findings', []))
+                }
+                print(f"{Colors.GREEN}[✓] Config analysis: {len(config_results.get('findings', []))} security findings{Colors.RESET}")
+            else:
+                print(f"{Colors.GREEN}[✓] No exposed configuration files found{Colors.RESET}")
+                phase_results['exposed_configs'] = {'success': True, 'files_exposed': 0, 'findings': 0}
+        except Exception as e:
+            print(f"{Colors.RED}[!] Config analysis failed: {e}{Colors.RESET}")
+            phase_results['exposed_configs'] = {'success': False, 'error': str(e)}
 
         self.results['vulnerability_scanning'] = phase_results
         return phase_results

@@ -1,7 +1,7 @@
 #!/bin/bash
 
-# OpenPenTest Docker Quick Start Script
-# This script helps you quickly deploy OpenPenTest using Docker
+# RedScanAI Docker Quick Start Script
+# This script helps you quickly deploy RedScanAI using Docker
 
 set -e
 
@@ -14,7 +14,7 @@ NC='\033[0m' # No Color
 
 # Print colored message
 print_msg() {
-    echo -e "${GREEN}[OpenPenTest]${NC} $1"
+    echo -e "${GREEN}[RedScanAI]${NC} $1"
 }
 
 print_warn() {
@@ -170,7 +170,7 @@ show_info() {
     
     echo ""
     echo -e "${GREEN}╔════════════════════════════════════════════════════╗${NC}"
-    echo -e "${GREEN}║          OpenPenTest is now running!               ║${NC}"
+    echo -e "${GREEN}║          RedScanAI is now running!               ║${NC}"
     echo -e "${GREEN}╚════════════════════════════════════════════════════╝${NC}"
     echo ""
     echo -e "  ${BLUE}Frontend:${NC}    http://localhost:3000"
@@ -203,7 +203,7 @@ main() {
     echo -e "${GREEN}"
     echo "╔═══════════════════════════════════════════════════════╗"
     echo "║                                                       ║"
-    echo "║              OpenPenTest Docker Setup                 ║"
+    echo "║              RedScanAI Docker Setup                 ║"
     echo "║                                                       ║"
     echo "╚═══════════════════════════════════════════════════════╝"
     echo -e "${NC}"

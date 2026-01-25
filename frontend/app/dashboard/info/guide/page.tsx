@@ -32,7 +32,7 @@ export default function UserGuidePage() {
           User Guide
         </h1>
         <p className="text-slate-600 dark:text-slate-400 mt-2">
-          Learn how to use OpenPenTest (OPT) to perform comprehensive security assessments with AI analysis
+          Learn how to use RedScanAI (RSA) to perform comprehensive security assessments with AI analysis
         </p>
       </div>
 
@@ -41,12 +41,12 @@ export default function UserGuidePage() {
         <CardHeader>
           <CardTitle className="flex items-center text-slate-900 dark:text-white">
             <Shield className="h-5 w-5 mr-2 text-purple-600 dark:text-green-500" />
-            What is OpenPenTest?
+            What is RedScanAI?
           </CardTitle>
         </CardHeader>
         <CardContent className="prose dark:prose-invert max-w-none">
           <p className="text-slate-600 dark:text-slate-300">
-            OpenPenTest (OPT) is an intelligent vulnerability scanner that combines 15+ professional 
+            RedScanAI (RSA) is an intelligent vulnerability scanner that combines 15+ professional 
             security tools with advanced AI analysis. It automatically detects technologies, 
             runs specialized tests, and generates functional exploits/PoCs for each vulnerability found.
           </p>

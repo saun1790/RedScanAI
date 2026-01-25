@@ -1,0 +1,119 @@
+<svg viewBox="50 10 200 200" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- Gradientes RedScanAI - Rojo/Naranja -->
+    <linearGradient id="mainGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#ff3333;stop-opacity:1" />
+      <stop offset="50%" style="stop-color:#ff6600;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#ff3333;stop-opacity:1" />
+    </linearGradient>
+    
+    <radialGradient id="pulseGradient" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" style="stop-color:#ff3333;stop-opacity:0.8" />
+      <stop offset="100%" style="stop-color:#ff6600;stop-opacity:0" />
+    </radialGradient>
+    
+    <linearGradient id="darkGradient" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#1a0a0a;stop-opacity:0.9" />
+      <stop offset="100%" style="stop-color:#0a0505;stop-opacity:1" />
+    </linearGradient>
+    
+    <!-- Filtros -->
+    <filter id="strongGlow">
+      <feGaussianBlur stdDeviation="4" result="coloredBlur"/>
+      <feMerge>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    
+    <filter id="softGlow">
+      <feGaussianBlur stdDeviation="2" result="coloredBlur"/>
+      <feMerge>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  
+  <!-- Fondo oscuro circular -->
+  <circle cx="150" cy="115" r="95" fill="url(#darkGradient)"/>
+  
+  <!-- Anillos orbitales externos -->
+  <circle cx="150" cy="115" r="88" fill="none" stroke="#ff3333" stroke-width="0.5" opacity="0.2" stroke-dasharray="5,10">
+    <animateTransform attributeName="transform" type="rotate" from="0 150 115" to="360 150 115" dur="40s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="150" cy="115" r="80" fill="none" stroke="#ff6600" stroke-width="0.5" opacity="0.2" stroke-dasharray="10,5">
+    <animateTransform attributeName="transform" type="rotate" from="360 150 115" to="0 150 115" dur="35s" repeatCount="indefinite"/>
+  </circle>
+  
+  <!-- Hexágonos de fondo -->
+  <g opacity="0.15" stroke="#ff3333" stroke-width="0.5" fill="none">
+    <polygon points="150,50 185,70 185,110 150,130 115,110 115,70">
+      <animate attributeName="opacity" values="0.1;0.2;0.1" dur="3s" repeatCount="indefinite"/>
+    </polygon>
+    <polygon points="150,35 195,60 195,120 150,145 105,120 105,60">
+      <animate attributeName="opacity" values="0.05;0.15;0.05" dur="4s" repeatCount="indefinite"/>
+    </polygon>
+  </g>
+  
+  <!-- Escudo de seguridad central -->
+  <g filter="url(#strongGlow)">
+    <!-- Forma de escudo -->
+    <path d="M150,45 L195,65 L195,105 Q195,140 150,165 Q105,140 105,105 L105,65 Z" 
+          fill="none" stroke="url(#mainGradient)" stroke-width="3" opacity="0.9">
+      <animate attributeName="stroke-width" values="3;3.5;3" dur="2s" repeatCount="indefinite"/>
+    </path>
+    
+    <!-- Radar/Scanner interno -->
+    <circle cx="150" cy="100" r="35" fill="none" stroke="#ff3333" stroke-width="1.5" opacity="0.6"/>
+    <circle cx="150" cy="100" r="25" fill="none" stroke="#ff6600" stroke-width="1" opacity="0.4"/>
+    <circle cx="150" cy="100" r="15" fill="none" stroke="#ff3333" stroke-width="0.5" opacity="0.3"/>
+    
+    <!-- Línea de escaneo rotativa -->
+    <line x1="150" y1="100" x2="150" y2="65" stroke="#ff3333" stroke-width="2" opacity="0.8">
+      <animateTransform attributeName="transform" type="rotate" from="0 150 100" to="360 150 100" dur="3s" repeatCount="indefinite"/>
+    </line>
+    
+    <!-- Punto central AI -->
+    <circle cx="150" cy="100" r="5" fill="#ff3333" opacity="0.9">
+      <animate attributeName="r" values="4;6;4" dur="1.5s" repeatCount="indefinite"/>
+      <animate attributeName="opacity" values="0.7;1;0.7" dur="1.5s" repeatCount="indefinite"/>
+    </circle>
+  </g>
+  
+  <!-- Puntos de detección -->
+  <g fill="#ff6600" filter="url(#softGlow)">
+    <circle cx="170" cy="85" r="3" opacity="0.8">
+      <animate attributeName="opacity" values="0.4;1;0.4" dur="2s" repeatCount="indefinite"/>
+    </circle>
+    <circle cx="130" cy="115" r="2.5" opacity="0.7">
+      <animate attributeName="opacity" values="0.3;0.9;0.3" dur="2.5s" repeatCount="indefinite"/>
+    </circle>
+    <circle cx="165" cy="120" r="2" opacity="0.6">
+      <animate attributeName="opacity" values="0.5;1;0.5" dur="1.8s" repeatCount="indefinite"/>
+    </circle>
+  </g>
+  
+  <!-- Texto "AI" dentro del escudo -->
+  <text x="150" y="145" font-family="Arial, sans-serif" font-size="14" font-weight="bold" 
+        fill="url(#mainGradient)" text-anchor="middle" filter="url(#softGlow)">
+    AI
+  </text>
+  
+  <!-- Indicadores de escaneo en las esquinas -->
+  <g stroke="#ff3333" stroke-width="1.5" fill="none" opacity="0.6">
+    <path d="M115,55 L105,55 L105,65">
+      <animate attributeName="opacity" values="0.3;0.8;0.3" dur="2s" repeatCount="indefinite"/>
+    </path>
+    <path d="M185,55 L195,55 L195,65">
+      <animate attributeName="opacity" values="0.3;0.8;0.3" dur="2s" repeatCount="indefinite" begin="0.5s"/>
+    </path>
+    <path d="M105,155 L105,165 L115,165">
+      <animate attributeName="opacity" values="0.3;0.8;0.3" dur="2s" repeatCount="indefinite" begin="1s"/>
+    </path>
+    <path d="M185,165 L195,165 L195,155">
+      <animate attributeName="opacity" values="0.3;0.8;0.3" dur="2s" repeatCount="indefinite" begin="1.5s"/>
+    </path>
+  </g>
+</svg>
