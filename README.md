@@ -1,4 +1,4 @@
-# RedScanAI - RedScanAI
+# RedScanAI
 
 **Enterprise-grade AI-powered vulnerability scanner with automated penetration testing, intelligent analysis, and comprehensive security reporting.**
 
