@@ -37,7 +37,7 @@ export default function AgentSelector({
   useEffect(() => {
     const loadAgents = async () => {
       try {
-        const response = await fetch('http://localhost:8000/ai-agents');
+        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/ai-agents`);
         if (response.ok) {
           const data = await response.json();
           

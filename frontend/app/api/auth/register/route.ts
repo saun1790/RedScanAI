@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 
-const BACKEND_API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+const BACKEND_API_URL = process.env.BACKEND_INTERNAL_URL || 'http://localhost:8000';
 
 const registerSchema = z.object({
   name: z.string().min(1, 'Name is required'),

@@ -277,7 +277,7 @@ export default function ToolsPage() {
 
   const fetchAIProviders = async () => {
     try {
-      const response = await fetch('http://localhost:8000/ai/versions')
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/ai/versions`)
       if (response.ok) {
         const data = await response.json()
         setAiProviders(data.tools || [])
@@ -291,7 +291,7 @@ export default function ToolsPage() {
 
   const fetchToolVersions = async () => {
     try {
-      const response = await fetch('http://localhost:8000/tools/versions')
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/tools/versions`)
       if (response.ok) {
         const data = await response.json()
         setToolStatuses(data.tools || [])
@@ -307,9 +307,9 @@ export default function ToolsPage() {
     setCheckingUpdates(true)
     try {
       // Check tool updates
-      const toolsResponse = await fetch('http://localhost:8000/tools/check-updates')
+      const toolsResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/tools/check-updates`)
       // Check AI updates
-      const aiResponse = await fetch('http://localhost:8000/ai/check-updates')
+      const aiResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/ai/check-updates`)
       
       let allUpdates: Record<string, UpdateInfo> = {}
       let updatesAvailable = 0

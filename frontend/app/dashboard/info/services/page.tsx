@@ -51,7 +51,7 @@ export default function ServicesPage() {
     
     // Check Backend API
     try {
-      const response = await fetch('http://localhost:8000/health', { 
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/health`, { 
         cache: 'no-store',
         signal: AbortSignal.timeout(5000)
       })

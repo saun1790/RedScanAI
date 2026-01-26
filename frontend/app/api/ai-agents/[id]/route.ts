@@ -3,7 +3,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getJWTToken } from '@/lib/jwt';
 
-const BACKEND_API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+const BACKEND_API_URL = process.env.BACKEND_INTERNAL_URL || 'http://localhost:8000';
 
 // PUT /api/ai-agents/[id] - Update an AI agent
 export async function PUT(

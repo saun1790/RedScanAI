@@ -89,7 +89,7 @@ export default function AgentManagementPage() {
   const loadAgents = async () => {
     try {
       setIsLoading(true);
-      const response = await fetch('http://localhost:8000/ai-agents');
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/ai-agents`);
       
       if (!response.ok) {
         throw new Error('Error al cargar agentes');

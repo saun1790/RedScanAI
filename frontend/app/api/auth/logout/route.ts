@@ -8,7 +8,7 @@ export async function POST(request: NextRequest) {
     console.log('[Logout] Logging out user:', { user_email, user_id });
 
     // Call backend to log logout
-    const backendUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+    const backendUrl = process.env.BACKEND_INTERNAL_URL || 'http://localhost:8000';
     
     const params = new URLSearchParams();
     if (user_email) params.append('user_email', user_email);
