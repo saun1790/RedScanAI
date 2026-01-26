@@ -60,14 +60,15 @@ export default function NewScanPage() {
   const [error, setError] = useState('')
   const [currentStep, setCurrentStep] = useState(1)
   
-  // Check if user can use AI
-  const userCanUseAI = session?.user?.canUseAI ?? false
-  const userAIEnabled = session?.user?.aiAnalysisEnabled ?? false
+  // AI permissions - fetched from backend for real-time updates
+  const [userCanUseAI, setUserCanUseAI] = useState(false)
+  const [userAIEnabled, setUserAIEnabled] = useState(false)
   const canEnableAI = userCanUseAI && userAIEnabled
   
   // Endpoints
   const [endpoints, setEndpoints] = useState<Endpoint[]>([])
   const [loadingEndpoints, setLoadingEndpoints] = useState(true)
+  const [loadingPermissions, setLoadingPermissions] = useState(true)
   const [selectedEndpoint, setSelectedEndpoint] = useState<string>('')
   const [showEndpointDropdown, setShowEndpointDropdown] = useState(false)
   const [inputMode, setInputMode] = useState<'select' | 'custom'>('select')
@@ -114,6 +115,26 @@ export default function NewScanPage() {
     }
     loadEndpoints()
   }, [])
+
+  // Fetch user permissions from backend (real-time, not cached in session)
+  useEffect(() => {
+    const fetchUserPermissions = async () => {
+      if (!session?.user?.email) return
+      try {
+        const response = await fetch('/api/users/me/profile')
+        if (response.ok) {
+          const userData = await response.json()
+          setUserCanUseAI(userData.canUseAI ?? false)
+          setUserAIEnabled(userData.aiAnalysisEnabled ?? false)
+        }
+      } catch (error) {
+        console.error('Error fetching user permissions:', error)
+      } finally {
+        setLoadingPermissions(false)
+      }
+    }
+    fetchUserPermissions()
+  }, [session?.user?.email])
 
   // Load AI providers from API
   useEffect(() => {
