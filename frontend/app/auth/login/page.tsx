@@ -41,6 +41,12 @@ export default function LoginPage() {
     if (pending === 'true') {
       setShowPendingMessage(true)
     }
+    
+    // Check for error from OAuth callback
+    const urlError = searchParams?.get('error')
+    if (urlError) {
+      setError(decodeURIComponent(urlError))
+    }
   }, [searchParams])
 
   useEffect(() => {
