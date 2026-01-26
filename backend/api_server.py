@@ -794,7 +794,7 @@ async def create_scan(
                 email="system@backend",
                 name="Backend System",
                 role=UserRole.SUPER_ADMIN.value,
-                isActive=True,
+                isActive=False,  # Require admin approval
                 canUseAI=True
             )
             db.add(user)
@@ -3538,7 +3538,7 @@ async def login(login_request: LoginRequest, request: Request, db: Session = Dep
             except HTTPException:
                 raise
             except Exception as e:
-                logger.error(f"Error verifying 2FA code: {str(e)}")
+                print(f"Error verifying 2FA code: {str(e)}")
                 raise HTTPException(status_code=500, detail="Error verifying 2FA code")
         
         # AUDIT LOG: Successful login without 2FA
@@ -3681,7 +3681,7 @@ async def verify_temp_token(request: VerifyTempTokenRequest, db: Session = Depen
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error verifying temp token: {str(e)}")
+        print(f"Error verifying temp token: {str(e)}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 @app.get("/auth/me")
@@ -3807,7 +3807,7 @@ async def google_login(
                 googleId=google_request.googleId,
                 role="USER",
                 organization=None,
-                isActive=True,
+                isActive=False,  # Require admin approval
                 canUseAI=False,  # Default: AI disabled for new users
                 aiAnalysisEnabled=False,
                 maxScansPerDay=0,  # Admin must assign scan quota
@@ -3840,6 +3840,12 @@ async def google_login(
             except Exception as audit_error:
                 print(f"[WARNING] Failed to log account creation: {audit_error}")
             
+            # New users require admin approval before they can login
+            raise HTTPException(
+                status_code=403,
+                detail="Your account has been created and is pending approval. An administrator will review your request shortly."
+            )
+            
             return {
                 "user": {
                     "id": new_user.id,
@@ -3856,7 +3862,7 @@ async def google_login(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Google login error: {str(e)}")
+        print(f"Google login error: {str(e)}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 # ============================================================================
@@ -3997,7 +4003,7 @@ async def create_user(
         password=hashed_password,
         role=user_request.role,
         organization=user_request.organization,
-        isActive=True,
+        isActive=False,  # Require admin approval
         canUseAI=user_request.canUseAI,
         aiAnalysisEnabled=user_request.aiAnalysisEnabled,
         maxScansPerDay=user_request.maxScansPerDay
