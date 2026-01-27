@@ -1,12 +1,12 @@
 {
   "cwe": null,
-  "vuln_type": "Missing Cookie SameSite Strict",
-  "finding_summary": "Identified cookies that lacked the samesite=strict attribute, which prevented enforcement of restrictions on cross-domain cookie transmission.\n",
+  "vuln_type": "Information: Open Port",
+  "finding_summary": "Port 53/tcp is open - domain?",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.62,
+    "confidence": 0.66,
     "explanation": "",
-    "poc": "No concrete PoC can be demonstrated from the provided finding because there is no affected URL and no observed `Set-Cookie` evidence. Validation steps to produce a concrete PoC:\n\n1) Capture headers (including redirects) for the target host and any login/session-establishing endpoints.\n2) Extract every `Set-Cookie` line from each hop.\n3) Flag any cookie where `SameSite` is absent or not `Strict`.\n4) Record: requested URL, hop status code, and the exact offending `Set-Cookie:` line(s).\n\nConcrete evidence to attach (example format):\n- Request: https://example.tld/login\n- Hop: 302\n- Offending header: Set-Cookie: SESSIONID=...; Path=/; Secure; HttpOnly   (no SameSite)\n\nUntil such output is captured, this remains unconfirmed."
+    "poc": "Cannot be executed as-is because the target asset/IP/hostname is not provided (URL is None). To reproduce once the asset is identified:\n1) Obtain the exact in-scope IP/hostname tied to this finding from the scanner inventory/report metadata.\n2) Run a TCP/53 verification scan with reasons and service detection enabled and save the raw output.\n3) If `open`, optionally confirm it behaves like DNS over TCP by issuing a DNS query over TCP.\n4) Retain evidence: nmap output showing `53/tcp open` plus `--reason`, and (optional) a packet capture showing SYN -> SYN/ACK."
   },
-  "timestamp": "2026-01-27T02:46:12.110857+00:00"
+  "timestamp": "2026-01-27T03:54:06.317889+00:00"
 }

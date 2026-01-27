@@ -4,25 +4,26 @@ import { authOptions } from '@/lib/auth'
 
 const BACKEND_API_URL = process.env.BACKEND_INTERNAL_URL || 'http://localhost:8000'
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const session = await getServerSession(authOptions)
     if (!session?.user?.id) {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
     }
 
-    const response = await fetch(`${BACKEND_API_URL}/users/${session.user.id}`, {
-      headers: {
-        'Content-Type': 'application/json',
-      },
+    // Return user data directly from session - no backend call needed
+    // Session already contains canUseAI and aiAnalysisEnabled from login
+    return NextResponse.json({
+      id: session.user.id,
+      email: session.user.email,
+      name: session.user.name,
+      role: session.user.role,
+      organization: session.user.organization,
+      isActive: session.user.isActive,
+      canUseAI: session.user.canUseAI,
+      aiAnalysisEnabled: session.user.aiAnalysisEnabled,
+      maxScansPerDay: session.user.maxScansPerDay,
     })
-
-    if (!response.ok) {
-      return NextResponse.json({ error: 'Failed to fetch profile' }, { status: response.status })
-    }
-
-    const data = await response.json()
-    return NextResponse.json(data)
   } catch (error) {
     console.error('Error fetching profile:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
@@ -41,7 +42,6 @@ export async function PUT(request: Request) {
 
     // Check if username is being changed and validate uniqueness
     if (username !== undefined) {
-      // Check if username is already taken by another user
       const checkResponse = await fetch(`${BACKEND_API_URL}/users/check-username?username=${encodeURIComponent(username)}&exclude_user_id=${session.user.id}`)
       
       if (checkResponse.ok) {
@@ -52,7 +52,6 @@ export async function PUT(request: Request) {
       }
     }
 
-    // Update the user profile
     const response = await fetch(`${BACKEND_API_URL}/users/${session.user.id}`, {
       method: 'PUT',
       headers: {

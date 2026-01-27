@@ -4348,6 +4348,32 @@ async def change_password(
     return {"message": "Password changed successfully"}
 
 
+
+@app.get("/users/me/profile")
+async def get_my_profile(
+    current_user: Dict[str, Any] = Depends(get_current_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """Get current user's profile including AI permissions"""
+    user = db.query(DBUser).filter(DBUser.id == current_user["user_id"]).first()
+    
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    return {
+        "id": user.id,
+        "name": user.name,
+        "username": user.username,
+        "email": user.email,
+        "role": user.role,
+        "organization": user.organization,
+        "isActive": user.isActive,
+        "canUseAI": user.canUseAI,
+        "aiAnalysisEnabled": user.aiAnalysisEnabled,
+        "aiKeySource": getattr(user, 'aiKeySource', 'organization'),
+        "maxScansPerDay": user.maxScansPerDay,
+    }
+
 @app.get("/users/me/scan-usage")
 async def get_user_scan_usage(
     current_user: Dict[str, Any] = Depends(get_current_user_from_token),

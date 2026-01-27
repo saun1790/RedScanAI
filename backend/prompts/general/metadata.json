@@ -38,8 +38,9 @@
       "CVE: Rank Math SEO < 1.0.229 - Unauthenticated User and Term Metadata Insert/Update/Deletion",
       "WordPress Readme File",
       "Missing Subresource Integrity",
-      "Missing Cookie SameSite Strict"
+      "Missing Cookie SameSite Strict",
+      "WordPress REST API User Enumeration"
     ]
   },
-  "total": 181
+  "total": 188
 }

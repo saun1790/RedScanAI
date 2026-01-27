@@ -257,7 +257,7 @@ export const authOptions: NextAuthOptions = {
         token.canUseAI = user.canUseAI;
         token.aiAnalysisEnabled = user.aiAnalysisEnabled;
         token.maxScansPerDay = user.maxScansPerDay;
-        console.log('✅ JWT: User data added to token');
+        console.log('✅ JWT: User data added to token', { canUseAI: user.canUseAI, aiAnalysisEnabled: user.aiAnalysisEnabled });
       }
       
       // Handle session update
