@@ -1,12 +1,12 @@
 {
   "cwe": null,
-  "vuln_type": "Web Security: Server Version Disclosure",
-  "finding_summary": "Server header exposes: nginx/1.29.2",
+  "vuln_type": "Missing Cookie SameSite Strict",
+  "finding_summary": "Identified cookies that lacked the samesite=strict attribute, which prevented enforcement of restrictions on cross-domain cookie transmission.\n",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.3,
+    "confidence": 0.62,
     "explanation": "",
-    "poc": "1) Send an HTTP request to http://localhost:3002/login and print only response headers. 2) Confirm the response contains a `Server` header with value `nginx/1.29.2`. 3) Save the header output as evidence."
+    "poc": "No concrete PoC can be demonstrated from the provided finding because there is no affected URL and no observed `Set-Cookie` evidence. Validation steps to produce a concrete PoC:\n\n1) Capture headers (including redirects) for the target host and any login/session-establishing endpoints.\n2) Extract every `Set-Cookie` line from each hop.\n3) Flag any cookie where `SameSite` is absent or not `Strict`.\n4) Record: requested URL, hop status code, and the exact offending `Set-Cookie:` line(s).\n\nConcrete evidence to attach (example format):\n- Request: https://example.tld/login\n- Hop: 302\n- Offending header: Set-Cookie: SESSIONID=...; Path=/; Secure; HttpOnly   (no SameSite)\n\nUntil such output is captured, this remains unconfirmed."
   },
-  "timestamp": "2026-01-25T15:56:37.764867+00:00"
+  "timestamp": "2026-01-27T02:46:12.110857+00:00"
 }

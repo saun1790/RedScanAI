@@ -546,7 +546,7 @@ export default function UsersAdminPage() {
                           {new Date(user.createdAt).toLocaleDateString()}
                         </TableCell>
                         <TableCell>
-                          {user.googleId ? (
+                          {(user as any).googleId ? (
                             <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
                               Google
                             </span>

@@ -34,8 +34,12 @@
       "Cross-Site Scripting (XSS)",
       "Certificate Name Mismatch",
       "Web Security: Exposed Admin Panel",
-      "HTTP Missing Security Headers"
+      "HTTP Missing Security Headers",
+      "CVE: Rank Math SEO < 1.0.229 - Unauthenticated User and Term Metadata Insert/Update/Deletion",
+      "WordPress Readme File",
+      "Missing Subresource Integrity",
+      "Missing Cookie SameSite Strict"
     ]
   },
-  "total": 176
+  "total": 181
 }
