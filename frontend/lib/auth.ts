@@ -3,7 +3,7 @@ import CredentialsProvider from 'next-auth/providers/credentials';
 import GoogleProvider from 'next-auth/providers/google';
 import type { UserRoleType } from './roles';
 
-const BACKEND_API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+const BACKEND_API_URL = process.env.BACKEND_INTERNAL_URL || 'http://localhost:8000';
 
 // Extend NextAuth types to include role
 declare module 'next-auth' {

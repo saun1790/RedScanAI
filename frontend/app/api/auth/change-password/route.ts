@@ -47,8 +47,8 @@ export async function POST(request: NextRequest) {
       {
         method: 'POST',
         body: JSON.stringify({
-          current_password: currentPassword,
-          new_password: newPassword,
+          currentPassword: currentPassword,
+          newPassword: newPassword,
         }),
       },
       token
