@@ -416,6 +416,55 @@ celery_app.conf.update(
 )
 
 
+def _kill_duplicate_beat_processes():
+    """Kill any standalone celery beat processes to avoid conflicts with embedded beat (-B)."""
+    import subprocess
+    import os
+    
+    current_pid = os.getpid()
+    killed = 0
+    
+    try:
+        # Find all celery beat processes
+        result = subprocess.run(
+            ["pgrep", "-f", "celery.*beat"],
+            capture_output=True,
+            text=True
+        )
+        
+        if result.returncode == 0:
+            pids = [int(p.strip()) for p in result.stdout.strip().split("\n") if p.strip()]
+            
+            for pid in pids:
+                # Do not kill ourselves or our parent
+                if pid == current_pid or pid == os.getppid():
+                    continue
+                
+                # Check if this is a standalone beat (not embedded -B)
+                try:
+                    cmdline_result = subprocess.run(
+                        ["ps", "-p", str(pid), "-o", "args="],
+                        capture_output=True,
+                        text=True
+                    )
+                    cmdline = cmdline_result.stdout.strip()
+                    
+                    # Kill if it is a standalone beat (contains beat but not worker)
+                    if "beat" in cmdline and "worker" not in cmdline:
+                        os.kill(pid, 9)  # SIGKILL
+                        killed += 1
+                        print(f"[BOOT] Killed duplicate beat process: PID {pid}")
+                except (ProcessLookupError, PermissionError):
+                    pass
+    except Exception as exc:
+        print(f"[BOOT] Error checking for duplicate beat processes: {exc}")
+    
+    if killed:
+        print(f"[BOOT] Killed {killed} duplicate beat process(es)")
+    return killed
+
+
+
 def _cancel_stale_scans_on_startup():
     """Cancel scans stuck in QUEUED/RUNNING for too long to avoid ghost tasks."""
     from sqlalchemy import text
@@ -451,6 +500,7 @@ def bootstrap_worker(**kwargs):
         except Exception as exc:  # noqa: BLE001
             print(f"[BOOT] Queue purge failed: {exc}")
 
+    _kill_duplicate_beat_processes()
     _cancel_stale_scans_on_startup()
 
 

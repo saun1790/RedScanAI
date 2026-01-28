@@ -37,8 +37,8 @@ engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,      # Verify connections before using (detect stale connections)
     pool_recycle=300,        # Recycle connections every 5 minutes (was 1 hour - too long)
-    pool_size=5,             # Maintain 5 connections in the pool
-    max_overflow=10,         # Allow up to 10 additional connections
+    pool_size=10,             # Maintain 5 connections in the pool
+    max_overflow=20,         # Allow up to 10 additional connections
     pool_timeout=30,         # Wait up to 30 seconds for a connection
     echo=False,              # Set to True for SQL query logging
     connect_args={

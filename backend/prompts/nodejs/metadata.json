@@ -1,0 +1,19 @@
+{
+  "by_cwe": {
+    "unknown": [
+      "Security Misconfiguration: Missing CSP Header",
+      "HTTP Missing Security Headers",
+      "Web Security: Clickjacking Vulnerability",
+      "Security Misconfiguration: Missing HSTS Header",
+      "Security Misconfiguration: Missing X-Content-Type-Options",
+      "Web Security: Server Version Disclosure",
+      "SSH: SSH SHA-1 HMAC Algorithms Enabled",
+      "Information: Open Port",
+      "Web Security: Technology Disclosure",
+      "Microsoft Azure Domain Tenant ID - Detect",
+      "CVE: React Server Components - Remote Code Execution",
+      "Web Security: Active Test Finding"
+    ]
+  },
+  "total": 26
+}
