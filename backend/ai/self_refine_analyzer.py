@@ -368,8 +368,10 @@ class SelfRefineAnalyzer:
             "vulnerability_id": finding.get("id") or finding.get("fingerprint") or "",
             "vulnerability_type": finding.get("type") or "unknown",
             "original_vulnerability": {
-                "url": finding.get("url") or finding.get("location"),
+                "url": finding.get("url") or finding.get("location") or finding.get("matched_at") or target,
                 "description": finding.get("description"),
+                "severity": finding.get("severity"),
+                "source": finding.get("source"),
             },
             "validated": False,
             "is_false_positive": False,
@@ -410,12 +412,15 @@ class SelfRefineAnalyzer:
             for ex in few_shot
         ])
 
+        # Get URL with fallback to target from scan_context
+        vuln_url = finding.get("url") or finding.get("location") or finding.get("matched_at") or scan_context.get("target", "")
+        
         finding_block = json.dumps(
             {
                 "id": finding.get("id"),
                 "type": finding.get("type"),
                 "severity": finding.get("severity"),
-                "url": finding.get("url") or finding.get("location"),
+                "url": vuln_url,
                 "description": finding.get("description"),
                 "evidence": finding.get("evidence") or finding.get("details"),
                 "source": finding.get("source"),
@@ -432,10 +437,11 @@ class SelfRefineAnalyzer:
             f"explanation (string), poc (string), poc_command (string), severity_adjustment (CRITICAL/HIGH/MEDIUM/LOW/INFO), "
             f"exploit_code (string).\n"
             f"If information is insufficient, set is_false_positive=false and confidence<=0.35, and explain what is missing.\n\n"
+            f"**LANGUAGE: ENGLISH ONLY. Do NOT use Spanish, Portuguese, or any other language.**\n"
             f"**CRITICAL: Be CONCISE in explanations, but COMPLETE in commands/code:**\n"
             f"- explanation/validation_reasoning: MAX 2-3 sentences. Technical, direct, no fluff.\n"
             f"- poc (description): MAX 3-4 sentences. Just the steps to reproduce.\n"
-            f"- poc_command: COMPLETE working command(s). Include all necessary flags/params.\n"
+            f"- poc_command: COMPLETE working command(s) using the REAL target URL. NEVER use placeholders like <RESOURCE_URL>, <AUTH>, <TOKEN>. Use the actual URL from the finding.\n"
             f"- exploit_code: COMPLETE working code. Include imports and error handling.\n"
             f"- DO NOT pad explanations with caveats, disclaimers, or hypotheticals.\n"
             f"- State facts: 'Header missing' NOT 'The header appears to potentially be absent...'\n\n"
@@ -584,8 +590,10 @@ class SelfRefineAnalyzer:
             "vulnerability_id": finding.get("id") or finding.get("fingerprint") or "",
             "vulnerability_type": finding.get("type") or "unknown",
             "original_vulnerability": {
-                "url": finding.get("url") or finding.get("location"),
+                "url": finding.get("url") or finding.get("location") or finding.get("matched_at") or target,
                 "description": finding.get("description"),
+                "severity": finding.get("severity"),
+                "source": finding.get("source"),
             },
             "validated": not is_fp,
             "is_false_positive": is_fp,

@@ -4,9 +4,9 @@
   "finding_summary": "Port 22/tcp is open - ssh OpenSSH 9.6p1 Ubuntu 3ubuntu13.11 (Ubuntu Linux; protocol 2.0)",
   "analysis": {
     "is_false_positive": false,
-    "confidence": 0.66,
+    "confidence": 0.72,
     "explanation": "",
-    "poc": "PoC reproducible (para generar evidencia adjuntable):\n- Registrar timestamp e IP resuelta del objetivo.\n- Ejecutar un escaneo de versi\u00f3n en 22/tcp y guardar la salida donde aparezca `22/tcp open ssh`.\n- Capturar el banner SSH real (l\u00ednea `SSH-2.0-...`) v\u00eda `nc` o `ssh -vvv` sin autenticaci\u00f3n.\n- Adjuntar al reporte: (1) IP + timestamp, (2) extracto de nmap, (3) extracto del banner.\n\nEjemplos de evidencia esperada (a adjuntar tras ejecutar):\n- Nmap: `22/tcp open  ssh  OpenSSH 9.6p1 Ubuntu 3ubuntu13.11 (Ubuntu Linux; protocol 2.0)`\n- Banner: `SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.11`"
+    "poc": "Validate the open port and service fingerprint by connecting to TCP/22 and reading the SSH banner. Then confirm with Nmap service/version detection to reproduce the exact OpenSSH identification. If the banner is returned and Nmap reports ssh/OpenSSH, the port is open and externally reachable."
   },
-  "timestamp": "2026-01-28T06:06:34.968009+00:00"
+  "timestamp": "2026-01-29T05:11:41.944877+00:00"
 }

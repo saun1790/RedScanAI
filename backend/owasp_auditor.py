@@ -41,6 +41,7 @@ try:
     from scanners.xxe_scanner import XXEScanner
     from scanners.ssti_scanner import SSTIScanner
     from scanners.graphql_scanner import GraphQLScanner
+    from scanners.jwt_scanner import JWTScanner
     from scanners.springboot_scanner import SpringBootScanner
     from scanners.django_scanner import DjangoScanner
     from scanners.flask_scanner import FlaskScanner
@@ -1448,11 +1449,30 @@ class OWASPAuditor:
             # Create custom API wordlist
             api_wordlist = os.path.join(self.output_dir, 'api_wordlist.txt')
             api_keywords = [
-                'api', 'v1', 'v2', 'v3', 'rest', 'graphql', 'users', 'auth', 'login',
-                'admin', 'config', 'health', 'status', 'ping', 'user', 'account',
-                'password', 'token', 'session', 'data', 'info', 'search', 'upload',
-                'download', 'delete', 'update', 'create', 'list', 'get', 'post',
-                'customers', 'products', 'orders', 'payment', 'cart', 'checkout'
+                # Common API paths
+                'api', 'api/v1', 'api/v2', 'api/v3', 'v1', 'v2', 'v3', 'rest', 'graphql',
+                # Auth endpoints
+                'auth', 'login', 'logout', 'register', 'signup', 'signin', 'oauth', 'token',
+                'refresh', 'verify', 'forgot-password', 'reset-password', 'me', 'profile',
+                # User management
+                'users', 'user', 'account', 'accounts', 'admin', 'administrator', 'members',
+                # Common resources
+                'customers', 'products', 'orders', 'items', 'cart', 'checkout', 'payment',
+                'payments', 'invoices', 'transactions', 'subscriptions',
+                # System endpoints
+                'health', 'healthz', 'ready', 'readiness', 'liveness', 'status', 'ping',
+                'version', 'info', 'config', 'settings', 'metrics', 'debug', 'env',
+                # Documentation
+                'docs', 'swagger', 'swagger.json', 'swagger.yaml', 'openapi', 'openapi.json',
+                'api-docs', 'api-doc', 'redoc', 'graphiql', 'playground',
+                # Common actions
+                'search', 'upload', 'download', 'export', 'import', 'sync', 'webhook',
+                'webhooks', 'callback', 'notify', 'notifications', 'messages', 'events',
+                # Internal/Debug
+                'internal', 'private', 'test', 'dev', 'debug', 'console', 'shell', 'exec',
+                'actuator', 'actuator/health', 'actuator/env', 'actuator/beans', 'manage',
+                # Files
+                'files', 'file', 'media', 'images', 'assets', 'static', 'public', 'uploads'
             ]
             with open(api_wordlist, 'w') as f:
                 f.write('\n'.join(api_keywords))
@@ -1528,7 +1548,7 @@ class OWASPAuditor:
                 '-u', self.target,
                 '-tags', 'api,swagger,graphql,jwt,oauth',
                 '-o', nuclei_output,
-                '-json',
+                '-jsonl',
                 '-silent',
                 '-timeout', '5'
             ]
@@ -1839,6 +1859,20 @@ class OWASPAuditor:
         except Exception as e:
             print(f"{Colors.RED}[!] Error in GraphQL scanning: {e}{Colors.RESET}")
             phase_results['graphql_security'] = {'success': False, 'error': str(e)}
+        # JWT Security Scan
+        print(f"\n{Colors.CYAN}[*] Testing JWT security...{Colors.RESET}")
+        try:
+            jwt_scanner = JWTScanner(self.target, self.output_dir)
+            jwt_vulns = jwt_scanner.scan()
+            if jwt_vulns:
+                print(f"{Colors.GREEN}[+] JWT scan found {len(jwt_vulns)} issues{Colors.RESET}")
+                for v in jwt_vulns:
+                    self.vulnerabilities.append(v)
+            phase_results['jwt_security'] = {'success': True, 'vulnerabilities': len(jwt_vulns)}
+        except Exception as e:
+            print(f"{Colors.YELLOW}[!] JWT scan error: {e}{Colors.RESET}")
+            phase_results['jwt_security'] = {'success': False, 'error': str(e)}
+
 
         # Summary
         print(f"\n{Colors.BOLD}{Colors.GREEN}Phase 10 Summary:{Colors.RESET}")
@@ -2152,6 +2186,7 @@ class OWASPAuditor:
                             'severity': 'MEDIUM',
                             'description': line.strip(),
                             'source': 'Nikto',
+                            'url': self.target,
                             'verification': f"nikto -h {self.target} -Tuning 6",
                             'emoji': '🔍'
                         })
@@ -2192,6 +2227,7 @@ class OWASPAuditor:
                                 'severity': 'CRITICAL',
                                 'description': line.strip(),
                                 'source': 'SQLMap',
+                                'url': self.target,
                                 'verification': f"sqlmap -u {self.target} --batch --dbs",
                                 'manual': [
                                     f"1. Test payload: {self.target}?id=1' OR '1'='1",
@@ -2402,6 +2438,7 @@ class OWASPAuditor:
                                     'source': 'Nuclei',
                                     'template_id': template_id,
                                     'matched_at': finding.get('matched-at', ''),
+                                    'url': finding.get('matched-at') or finding.get('host') or finding.get('url') or self.target,
                                     'verification': f"nuclei -u {self.target} -t {template_id}",
                                     'emoji': '⚠️'
                                 })
@@ -2679,8 +2716,8 @@ class OWASPAuditor:
                             # Add verification if available
                             if vuln.get('verification'):
                                 vuln_entry['verification'] = vuln['verification']
-                            if vuln.get('url'):
-                                vuln_entry['url'] = vuln['url']
+                            # Use URL from vulnerability or from document root
+                            vuln_entry['url'] = vuln.get('url') or data.get('url') or self.target
                             if vuln.get('recommendation'):
                                 vuln_entry['manual'] = [vuln['recommendation']]
 

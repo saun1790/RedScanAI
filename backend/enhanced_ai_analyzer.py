@@ -105,6 +105,24 @@ def sanitize_ai_response(data: Any, target_url: str) -> Any:
         '{TARGET}',
         '<target>',
         '<TARGET>',
+        'REPLACE_WITH_REAL_HOST',
+        'https://REPLACE_WITH_REAL_HOST',
+        'http://REPLACE_WITH_REAL_HOST',
+        '[TARGET]',
+        '[URL]',
+        '[HOST]',
+        'VICTIM',
+        'TARGET_URL',
+        'YOUR_TARGET',
+        '<RESOURCE_URL>',
+        '<AUTH>',
+        '<TOKEN>',
+        '<API_KEY>',
+        '<ENDPOINT>',
+        '<PATH>',
+        '[RESOURCE]',
+        '[AUTH]',
+        '[TOKEN]',
     ]
     
     if isinstance(data, str):
@@ -373,6 +391,8 @@ class EnhancedAIAnalyzer:
     
     SYSTEM_PROMPT = """You are an elite offensive security researcher and red team specialist with 15+ years of experience.
 Your role is to analyze vulnerabilities and CREATE ACTIONABLE EXPLOITS for REAL security issues.
+
+CRITICAL: ALL responses MUST be in ENGLISH. Do NOT use Spanish, Portuguese, or any other language. This is mandatory.
 
 CRITICAL REQUIREMENTS:
 1. Generate exploits ONLY for vulnerabilities that can be actively exploited (SQLi, XSS, RCE, etc.)
@@ -990,6 +1010,12 @@ INFORMATIONAL FINDINGS (Validate carefully):
   * If no CVEs found but EOL, severity = LOW/MEDIUM
   * If CVEs exist, severity = HIGH/CRITICAL
 
+LANGUAGE REQUIREMENT (MANDATORY):
+- ALL text MUST be in ENGLISH
+- Do NOT write in Spanish, Portuguese, French, or any other language
+- Use English for: validation_reasoning, poc, poc_command, exploit_code, ai_notes
+- Violation of this rule makes the response invalid
+
 IMPORTANT POC RULES:
 1. Each vulnerability MUST have a UNIQUE poc_command that specifically EXPLOITS this vulnerability
 2. NEVER use generic "curl -I {target}" - this is verification, not exploitation
@@ -1037,8 +1063,8 @@ RESPOND WITH VALID JSON ONLY (no markdown, no code blocks):
     "is_false_positive": false,
     "confidence": 0.85,
     "validation_reasoning": "Technical explanation of why this is exploitable",
-    "exploit_code": "FULL Python/Bash script that exploits this vulnerability - 10+ lines minimum with actual malicious payload",
-    "poc_command": "Single command (curl/wget/sqlmap/etc) that proves the vulnerability exists",
+    "exploit_code": "SHORT exploit script (MAX 15 lines). For informational findings like missing headers, use empty string or simple curl command. NO long scripts for simple checks.",
+    "poc_command": "ONE-LINER command using the ACTUAL target URL (no placeholders like <URL>, <AUTH>, <RESOURCE>). Example: curl -sI https://actual-target.com | grep -i header-name",
     "remediation_code": "Code fix with actual configuration or code changes",
     "severity_adjustment": "CRITICAL/HIGH/MEDIUM/LOW/INFO or unchanged",
     "ai_notes": "Attack chain possibilities, data that could be exfiltrated, privilege escalation paths",

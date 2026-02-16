@@ -12,8 +12,12 @@
       "Web Security: Technology Disclosure",
       "Microsoft Azure Domain Tenant ID - Detect",
       "CVE: React Server Components - Remote Code Execution",
-      "Web Security: Active Test Finding"
+      "Web Security: Active Test Finding",
+      "Information Disclosure: X-Powered-By Header",
+      "Web Security: Missing Security Headers",
+      "Security Misconfiguration: Missing X-Frame-Options",
+      "WAF/Firewall: Dangerous HTTP Method Enabled"
     ]
   },
-  "total": 26
+  "total": 80
 }

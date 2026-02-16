@@ -1,12 +1,12 @@
 {
   "cwe": null,
   "vuln_type": "Information: Open Port",
-  "finding_summary": "Port 53/tcp is open - domain?",
+  "finding_summary": "Port 80/tcp is open - http Cloudflare http proxy",
   "analysis": {
     "is_false_positive": false,
     "confidence": 0.66,
     "explanation": "",
-    "poc": "Cannot be executed as-is because the target asset/IP/hostname is not provided (URL is None). To reproduce once the asset is identified:\n1) Obtain the exact in-scope IP/hostname tied to this finding from the scanner inventory/report metadata.\n2) Run a TCP/53 verification scan with reasons and service detection enabled and save the raw output.\n3) If `open`, optionally confirm it behaves like DNS over TCP by issuing a DNS query over TCP.\n4) Retain evidence: nmap output showing `53/tcp open` plus `--reason`, and (optional) a packet capture showing SYN -> SYN/ACK."
+    "poc": "Evidence-driven validation (collect outputs as proof):\n1) Resolve DNS (A/AAAA) to document which IPs were tested.\n2) Prove TCP reachability to port 80 (successful connect).\n3) Capture an HTTP response from port 80 (HEAD/GET) and retain status line + headers.\n4) Corroborate with a port scan that includes state reason and service fingerprint.\n\nAcceptance criteria (what to paste into the report):\n- dig output listing A/AAAA records\n- nmap output line for 80/tcp showing 'open' plus --reason\n- curl -I output showing HTTP status and headers from :80"
   },
-  "timestamp": "2026-01-27T03:54:06.317889+00:00"
+  "timestamp": "2026-02-04T03:44:57.191051+00:00"
 }

@@ -39,8 +39,10 @@
       "WordPress Readme File",
       "Missing Subresource Integrity",
       "Missing Cookie SameSite Strict",
-      "WordPress REST API User Enumeration"
+      "WordPress REST API User Enumeration",
+      "Cookies without HttpOnly attribute - Detect",
+      "XSS: XSS-Protection Header - Cross-Site Scripting"
     ]
   },
-  "total": 188
+  "total": 202
 }

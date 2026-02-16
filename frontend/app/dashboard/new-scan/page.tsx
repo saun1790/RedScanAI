@@ -801,7 +801,12 @@ export default function NewScanPage() {
                           id="useExploitAgent"
                           checked={formData.useExploitAgent}
                           onCheckedChange={(checked) =>
-                            setFormData({ ...formData, useExploitAgent: checked === true })
+                            setFormData({ 
+                              ...formData, 
+                              useExploitAgent: checked === true,
+                              // Auto-select active agent when enabling exploit mode
+                              aiAgentId: checked === true ? 'active-exploit-v1' : 'passive-recon-v1'
+                            })
                           }
                           className="mt-1"
                         />
