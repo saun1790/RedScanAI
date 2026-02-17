@@ -1192,11 +1192,13 @@ def run_scan(self, scan_id: str, target: str, use_ai: bool, ai_provider: str, ai
 
             def update_progress(phase: str, progress: int):
                 abort_if_revoked(phase)
-                update_scan(db, scan_id, {
-                    'currentPhase': phase,
-                    'progress': progress,
-                    'updatedAt': datetime.utcnow()
-                })
+                # Use fresh DB session for each update to avoid stale connections during long scans
+                with db_session() as fresh_db:
+                    update_scan(fresh_db, scan_id, {
+                        'currentPhase': phase,
+                        'progress': progress,
+                        'updatedAt': datetime.utcnow()
+                    })
                 self.update_state(state='PROGRESS', meta={'progress': progress, 'phase': phase})
 
             print(f"[SCAN {scan_id}] Phase 0: Intelligent Detection")

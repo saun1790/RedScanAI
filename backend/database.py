@@ -313,22 +313,46 @@ def create_scan(db, scan_data: dict) -> Scan:
     return scan
 
 
-def update_scan(db, scan_id: str, update_data: dict) -> Optional[Scan]:
-    """Update scan record with proper error handling"""
-    try:
-        scan = get_scan_by_id(db, scan_id)
-        if scan:
-            for key, value in update_data.items():
-                setattr(scan, key, value)
-            scan.updatedAt = datetime.utcnow()
-            db.commit()
-            db.refresh(scan)
-        return scan
-    except Exception as e:
-        # Rollback on any error to prevent PendingRollbackError
-        db.rollback()
-        print(f"[DB ERROR] update_scan failed for {scan_id}: {e}")
-        raise
+def update_scan(db, scan_id: str, update_data: dict, retries: int = 3) -> Optional[Scan]:
+    """Update scan record with proper error handling and retry logic for connection issues"""
+    import time
+    from sqlalchemy.exc import OperationalError, DisconnectionError
+
+    last_error = None
+    for attempt in range(retries):
+        try:
+            scan = get_scan_by_id(db, scan_id)
+            if scan:
+                for key, value in update_data.items():
+                    setattr(scan, key, value)
+                scan.updatedAt = datetime.utcnow()
+                db.commit()
+                db.refresh(scan)
+            return scan
+        except (OperationalError, DisconnectionError) as e:
+            # Connection lost - rollback and retry with exponential backoff
+            last_error = e
+            db.rollback()
+            if attempt < retries - 1:
+                wait_time = (attempt + 1) * 2  # 2s, 4s, 6s
+                print(f"[DB RETRY] Connection lost during update_scan for {scan_id}, retrying in {wait_time}s (attempt {attempt+1}/{retries})")
+                time.sleep(wait_time)
+                # Force connection refresh
+                try:
+                    db.close()
+                    db = _session_factory()
+                except Exception:
+                    pass
+            else:
+                print(f"[DB ERROR] update_scan failed after {retries} retries for {scan_id}: {e}")
+        except Exception as e:
+            # Other errors - rollback and raise immediately
+            last_error = e
+            db.rollback()
+            print(f"[DB ERROR] update_scan failed for {scan_id}: {e}")
+            break
+
+    raise Exception(f"Task failed after retries: {last_error}")
 
 
 def get_all_scans(db, user_id: Optional[str] = None, status: Optional[str] = None):
