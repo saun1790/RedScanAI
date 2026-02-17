@@ -473,24 +473,30 @@ def update_scan(db, scan_id: str, update_data: dict, retries: int = 3) -> Option
 ```
 
 ### Apply the Fix
-After updating the code, restart the backend service:
+After updating the code, restart both backend and celery services:
 
 ```bash
-sudo systemctl restart redscanai-backend
+sudo systemctl restart redscanai-backend redscanai-celery
 ```
 
 ### Verify
-Check backend logs to ensure it restarted cleanly:
+Check celery logs to ensure it restarted cleanly:
 
 ```bash
-sudo journalctl -u redscanai-backend -n 50
+sudo journalctl -u redscanai-celery -n 50
 ```
 
 The fix will:
 - Create a fresh database connection for each progress update
 - Automatically retry failed database operations up to 3 times
 - Use exponential backoff (2s, 4s, 6s) between retries
+- Handle `InvalidRequestError` by creating completely fresh sessions
 - Only fail the scan if all retry attempts are exhausted
+
+### Common Error Messages Fixed:
+- `Lost connection to MySQL server during query`
+- `Can't reconnect until invalid transaction is rolled back`
+- `InvalidRequestError: This Session's transaction has been rolled back`
 
 ---
 
