@@ -316,41 +316,65 @@ def create_scan(db, scan_data: dict) -> Scan:
 def update_scan(db, scan_id: str, update_data: dict, retries: int = 3) -> Optional[Scan]:
     """Update scan record with proper error handling and retry logic for connection issues"""
     import time
-    from sqlalchemy.exc import OperationalError, DisconnectionError
+    from sqlalchemy.exc import OperationalError, DisconnectionError, InvalidRequestError
 
     last_error = None
+    current_db = db
+
     for attempt in range(retries):
         try:
-            scan = get_scan_by_id(db, scan_id)
+            scan = get_scan_by_id(current_db, scan_id)
             if scan:
                 for key, value in update_data.items():
                     setattr(scan, key, value)
                 scan.updatedAt = datetime.utcnow()
-                db.commit()
-                db.refresh(scan)
+                current_db.commit()
+                current_db.refresh(scan)
             return scan
-        except (OperationalError, DisconnectionError) as e:
-            # Connection lost - rollback and retry with exponential backoff
+        except (OperationalError, DisconnectionError, InvalidRequestError) as e:
+            # Connection lost or invalid transaction - need fresh session
             last_error = e
-            db.rollback()
+            error_msg = str(e)
+
+            # Always rollback the failed transaction
+            try:
+                current_db.rollback()
+            except Exception:
+                pass
+
             if attempt < retries - 1:
                 wait_time = (attempt + 1) * 2  # 2s, 4s, 6s
-                print(f"[DB RETRY] Connection lost during update_scan for {scan_id}, retrying in {wait_time}s (attempt {attempt+1}/{retries})")
+                print(f"[DB RETRY] Database error during update_scan for {scan_id}: {error_msg[:100]}")
+                print(f"[DB RETRY] Retrying with fresh session in {wait_time}s (attempt {attempt+1}/{retries})")
                 time.sleep(wait_time)
-                # Force connection refresh
+
+                # Close old session and create completely fresh one
                 try:
-                    db.close()
-                    db = _session_factory()
+                    if current_db != db:  # Don't close the original session
+                        current_db.close()
                 except Exception:
                     pass
+
+                # Create brand new session for retry
+                current_db = _session_factory()
             else:
-                print(f"[DB ERROR] update_scan failed after {retries} retries for {scan_id}: {e}")
+                print(f"[DB ERROR] update_scan failed after {retries} retries for {scan_id}: {error_msg}")
         except Exception as e:
-            # Other errors - rollback and raise immediately
+            # Other unexpected errors - rollback and raise immediately
             last_error = e
-            db.rollback()
-            print(f"[DB ERROR] update_scan failed for {scan_id}: {e}")
+            try:
+                current_db.rollback()
+            except Exception:
+                pass
+            print(f"[DB ERROR] update_scan failed for {scan_id}: {str(e)[:200]}")
             break
+        finally:
+            # Clean up any extra sessions we created
+            if attempt == retries - 1 and current_db != db:
+                try:
+                    current_db.close()
+                except Exception:
+                    pass
 
     raise Exception(f"Task failed after retries: {last_error}")
 
